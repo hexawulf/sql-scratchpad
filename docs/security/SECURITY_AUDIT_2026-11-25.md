@@ -1651,3 +1651,9 @@ At the time of this follow-up the published 0.3.9 images had 29 (app) and 26 (db
 ## Follow-up 2026-12-02 — live-MariaDB regression tests (§8.4)
 
 §8.4 asked for live-MariaDB coverage of several Phase 4 fixes. `server/src/audit-regressions.int.test.ts` (5 tests, run by `pnpm test:int` in CI) now covers INJECTION-004 (exec and import), AUTHZ-004, AUTHZ-006, API-001 and LOGIC-002 against MariaDB 11.4. A mutation check reverted each fix in turn (advisory-lock rule, DATA/INDEX DIRECTORY rule, dynamic-SQL rule, wall-clock deadline, per-owner create reservation); every revert made at least one of these tests fail. Details are in `docs/SECURITY-TESTS.md` ("Audit Regression Suite"). No production code changed.
+
+## Follow-up 2026-12-02 — fixable image CVEs (new finding, fixed)
+
+| Item | Change | Evidence |
+|---|---|---|
+| Published 0.3.9 images carried fixable CRITICAL/HIGH CVEs (new; High for supply chain, low reachability) | **Fixed.** App runtime: `apt-get upgrade` keyed to `APT_REFRESH`, npm/corepack removed (23 HIGH in npm's bundled `tar`, `undici`, `brace-expansion`; 6 HIGH in Debian `libpam*`, `libzstd1`, `zlib1g`). DB: upstream `gosu` (Go 1.24.6 stdlib, 1 CRITICAL + 25 HIGH) deleted and replaced by a `setpriv` shim in `/usr/local/sbin/gosu`; `apt-get upgrade` keyed to `APT_REFRESH`. Base digests bumped (node `f3690d9d…`, mariadb 11.4.14 `221c31c8…`); newer upstream digests alone fixed none of the findings. | Trivy 0.76.2 fixable C/H, linux/arm64 local builds: app 29 → 0, db 26 → 0; start test with compose hardening passes (entrypoint drops to `mysql` through the shim, both init scripts run, healthcheck healthy) |

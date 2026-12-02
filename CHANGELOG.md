@@ -13,6 +13,10 @@ All notable changes to SQL Scratchpad are documented in this file.
 
 - **Release gate and verifiable artifacts:** `release.yml` builds app and db for linux/amd64 and linux/arm64 in a credential-free `scan` job, runs Trivy (pinned by digest) on all four, uploads SARIF, and blocks the Docker Hub push on any fixable CRITICAL or HIGH. The `publish` job (`id-token` + `attestations: write` only) attests both pushed indexes with `actions/attest-build-provenance`. A new `release` job creates the GitHub release from this CHANGELOG with an SPDX SBOM per image and architecture and a `SHA256SUMS` file. `scripts/release-workflow.test.ts` pins this contract and runs in the CI security job. SELF-HOSTING explains how to verify a digest.
 
+### Added
+
+- **Read-only live smoke test:** `e2e/live-smoke.spec.ts` checks security headers, `/api/health`, `/api/datasets`, `robots.txt`, `sitemap.xml`, dotfile refusal, the rendered UI and the About attribution. It aborts every non-GET API call and every `/api/workspaces` call in the browser, so `pnpm test:e2e:live` is safe against https://sql-scratchpad.com. It also runs in the normal E2E suite.
+
 ## [0.3.9] - 2026-11-26
 
 Hardening follow-ups to the 0.3.8 security release (#17).

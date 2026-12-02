@@ -150,18 +150,23 @@ function isForeignKeyColumn(table: SchemaTable, columnName: string): boolean {
 
                   <ul v-if="expanded[`table:${table.name}`]" class="tree-branch" role="group">
                     <!-- Columns -->
-                    <li>
+                    <li role="treeitem" :aria-expanded="expanded[`cols:${table.name}`] !== false">
                       <button type="button" class="tree-row" @click="toggle(`cols:${table.name}`)">
                         <span class="caret">{{
                           expanded[`cols:${table.name}`] !== false ? '▾' : '▸'
                         }}</span>
                         <span>Columns ({{ table.columns.length }})</span>
                       </button>
-                      <ul v-if="expanded[`cols:${table.name}`] !== false" class="tree-branch">
+                      <ul
+                        v-if="expanded[`cols:${table.name}`] !== false"
+                        class="tree-branch"
+                        role="group"
+                      >
                         <li
                           v-for="col in table.columns"
                           :key="col.name"
                           class="tree-leaf col-leaf"
+                          role="treeitem"
                           @click="emit('insert-ident', col.name)"
                         >
                           <span class="col-name">{{ col.name }}</span>
@@ -184,14 +189,25 @@ function isForeignKeyColumn(table: SchemaTable, columnName: string): boolean {
                     </li>
 
                     <!-- Indexes -->
-                    <li>
+                    <li role="treeitem" :aria-expanded="!!expanded[`idx:${table.name}`]">
                       <button type="button" class="tree-row" @click="toggle(`idx:${table.name}`)">
                         <span class="caret">{{ expanded[`idx:${table.name}`] ? '▾' : '▸' }}</span>
                         <span>Indexes ({{ table.indexes.length }})</span>
                       </button>
-                      <ul v-if="expanded[`idx:${table.name}`]" class="tree-branch">
-                        <li v-if="table.indexes.length === 0" class="tree-leaf muted">(none)</li>
-                        <li v-for="idx in table.indexes" :key="idx.name" class="tree-leaf">
+                      <ul v-if="expanded[`idx:${table.name}`]" class="tree-branch" role="group">
+                        <li
+                          v-if="table.indexes.length === 0"
+                          class="tree-leaf muted"
+                          role="treeitem"
+                        >
+                          (none)
+                        </li>
+                        <li
+                          v-for="idx in table.indexes"
+                          :key="idx.name"
+                          class="tree-leaf"
+                          role="treeitem"
+                        >
                           <span>{{ idx.name }}</span>
                           <span class="col-type"> ({{ idx.columns.join(', ') }})</span>
                         </li>
@@ -199,14 +215,25 @@ function isForeignKeyColumn(table: SchemaTable, columnName: string): boolean {
                     </li>
 
                     <!-- Triggers -->
-                    <li>
+                    <li role="treeitem" :aria-expanded="!!expanded[`trg:${table.name}`]">
                       <button type="button" class="tree-row" @click="toggle(`trg:${table.name}`)">
                         <span class="caret">{{ expanded[`trg:${table.name}`] ? '▾' : '▸' }}</span>
                         <span>Triggers ({{ table.triggers.length }})</span>
                       </button>
-                      <ul v-if="expanded[`trg:${table.name}`]" class="tree-branch">
-                        <li v-if="table.triggers.length === 0" class="tree-leaf muted">(none)</li>
-                        <li v-for="trg in table.triggers" :key="trg" class="tree-leaf">
+                      <ul v-if="expanded[`trg:${table.name}`]" class="tree-branch" role="group">
+                        <li
+                          v-if="table.triggers.length === 0"
+                          class="tree-leaf muted"
+                          role="treeitem"
+                        >
+                          (none)
+                        </li>
+                        <li
+                          v-for="trg in table.triggers"
+                          :key="trg"
+                          class="tree-leaf"
+                          role="treeitem"
+                        >
                           {{ trg }}
                         </li>
                       </ul>
@@ -227,6 +254,7 @@ function isForeignKeyColumn(table: SchemaTable, columnName: string): boolean {
                   v-for="view in schema.views"
                   :key="view.name"
                   class="tree-leaf col-leaf"
+                  role="treeitem"
                   @dblclick="emit('preview-table', view.name)"
                 >
                   {{ view.name }}

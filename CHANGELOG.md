@@ -21,6 +21,10 @@ All notable changes to SQL Scratchpad are documented in this file.
 
 - **Neutral product wording:** the README, page description, About tagline, Docker Hub descriptions and image labels now say "desktop-style SQL playground" instead of borrowing the name of a third-party SQL editor.
 
+### Fixed
+
+- **Accessibility (WCAG 2.1 AA):** axe-core reported 6–8 rule failures per view (light/dark, 1440/390 px); now 0. The SQL editor has an accessible name, the file-tab `tablist` holds only tabs, every schema-tree row is a `treeitem`, the hidden import input and the tab-rename input are labelled, the status log is a focusable, named region, and the resize splitters expose `aria-valuenow`/`min`/`max`. Light-mode accent text moves from `#0d9488` (3.7:1) to `#0f766e` (5.5:1), About links are underlined, and dark mode uses its own syntax colours (each ≥ 4.5:1) instead of a brightness filter.
+
 ## [0.3.9] - 2026-11-26
 
 Hardening follow-ups to the 0.3.8 security release (#17).

@@ -276,11 +276,12 @@ onBeforeUnmount(() => {
 
 .about-row a {
   color: var(--accent);
-  text-decoration: none;
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 .about-row a:hover {
-  text-decoration: underline;
+  text-decoration-thickness: 2px;
 }
 
 .about-disclaimer {

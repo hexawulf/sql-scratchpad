@@ -2,7 +2,7 @@ const SOURCE_URL = 'https://github.com/hexawulf/sql-scratchpad';
 const SISTER_PROJECT_URL = 'https://py-scratchpad.com';
 
 export const ABOUT_INFO = {
-  tagline: 'SQL Scratchpad — a Letos-style SQL playground backed by MariaDB 11.4',
+  tagline: 'SQL Scratchpad — a desktop-style SQL playground backed by MariaDB 11.4',
   version: __APP_VERSION__,
   gitSha: __GIT_SHA__,
   developerName: 'Erling Wulf Weinreich (0xWulf)',

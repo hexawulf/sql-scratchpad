@@ -4,6 +4,10 @@ All notable changes to SQL Scratchpad are documented in this file.
 
 ## [Unreleased]
 
+### Changed
+
+- **Neutral product wording:** the README, page description, About tagline, Docker Hub descriptions and image labels now say "desktop-style SQL playground" instead of borrowing the name of a third-party SQL editor.
+
 ## [0.3.9] - 2026-11-26
 
 Hardening follow-ups to the 0.3.8 security release (#17).

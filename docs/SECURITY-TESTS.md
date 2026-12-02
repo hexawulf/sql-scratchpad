@@ -59,3 +59,16 @@ Every vector below is verified to be **denied or bounded** with a sensible error
 | TTLs & idle session rollback | Default `2 h` idle / `12 h` absolute workspace TTL, `10 min` idle pinned-session close (rolls back open transactions), `5 min` janitor | PASS |
 | Privacy in logs & memory | Client IPs are normalised before hashing; request logs use a 16-hex truncated SHA-256 hash with a daily-rotated (UTC) in-memory salt; rate-limit/ownership maps use a separate process-lifetime in-memory random salt (never logged); grep of hostile-corpus app logs shows **0 hits** for SQL corpus keywords and **0 hits** for raw IPv4 addresses | PASS |
 | Maintenance kill switch (`MAINTENANCE=1`) | `/api/*` returns HTTP `503` (`MAINTENANCE`), `/api/health` returns `{"status":"maintenance",...}`, static UI (`GET /`) loads normally and displays maintenance banner | PASS |
+
+## Audit Regression Suite (live MariaDB)
+
+`server/src/audit-regressions.int.test.ts` re-checks fixes from the 2026-11-25 audit against a real MariaDB 11.4 server (they were unit-tested with a mocked engine before). Each test fails when its fix is reverted.
+
+| Finding | Vector | Expected & Observed Outcome | Result |
+|---|---|---|---|
+| `INJECTION-004` | `GET_LOCK` hidden between backtick identifiers with quotes or `/*`, inside `/*M!100000 … */`, inside `PREPARE … FROM` / `EXECUTE IMMEDIATE`, and after a trailing backslash with `NO_BACKSLASH_ESCAPES` | `PLAYGROUND_DENIED`; `IS_USED_LOCK()` on the admin pool stays `NULL` | PASS |
+| `AUTHZ-004` | `GET_LOCK`, `IS_USED_LOCK`, `RELEASE_ALL_LOCKS`, `SHOW GLOBAL STATUS/VARIABLES`, `information_schema.GLOBAL_VARIABLES/PLUGINS`, `SET @@PERSIST.` | `PLAYGROUND_DENIED`; `SHOW SESSION VARIABLES` still works | PASS |
+| `AUTHZ-006` | `CREATE TABLE … DATA DIRECTORY` / `INDEX DIRECTORY` on `/exec` and as line 2 of an `/import` | `PLAYGROUND_DENIED` (import reports line 2); only the line-1 table exists | PASS |
+| `INJECTION-004` (import) | `/*!50003 SELECT GET_LOCK(…) */` in an imported script | `PLAYGROUND_DENIED`; no lock taken | PASS |
+| `API-001` | `SELECT SLEEP(2)` ×3 + `SELECT 1` with `EXEC_TIMEOUT_MS=3000`, `stopOnError=false` | Response in < 4.5 s with `EXEC_TIMEOUT`; the last statement never runs; the session answers the next request | PASS |
+| `LOGIC-002` | 10 parallel `POST /api/workspaces` from one IP | exactly 6 × `201`, 4 × `429` (`MAX_WORKSPACES_PER_IP=6`) | PASS |

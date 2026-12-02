@@ -1635,3 +1635,7 @@ The audit did not run the MariaDB integration suite. CI on the pull request did 
 After both fixes: integration 23/23 and `seeds:verify` against MariaDB 11.4 on arm64, and all CI jobs green (lint, build, unit, integration, E2E, security scans).
 
 Follow-up (not fixed): AUTHZ-005 removes `TRIGGER` on `tpl_*` from the init script, but `WorkspaceManager` clones template triggers through `information_schema.TRIGGERS`, which needs that privilege. No template has triggers today. A future template with triggers would clone without them and without an error. CI still grants `TRIGGER` on `tpl_*`, so tests would not catch it.
+
+## Follow-up 2026-12-02 — live-MariaDB regression tests (§8.4)
+
+§8.4 asked for live-MariaDB coverage of several Phase 4 fixes. `server/src/audit-regressions.int.test.ts` (5 tests, run by `pnpm test:int` in CI) now covers INJECTION-004 (exec and import), AUTHZ-004, AUTHZ-006, API-001 and LOGIC-002 against MariaDB 11.4. A mutation check reverted each fix in turn (advisory-lock rule, DATA/INDEX DIRECTORY rule, dynamic-SQL rule, wall-clock deadline, per-owner create reservation); every revert made at least one of these tests fail. Details are in `docs/SECURITY-TESTS.md` ("Audit Regression Suite"). No production code changed.

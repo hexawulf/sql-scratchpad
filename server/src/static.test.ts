@@ -160,8 +160,9 @@ describe('registerStaticSpa', () => {
     const html = readFileSync(resolve(webRoot, 'index.html'), 'utf8');
     expect(html).toContain('<link rel="canonical" href="https://sql-scratchpad.com/" />');
     expect(html).toContain(
-      'content="A lightweight, Letos-style SQL playground in the browser backed by real MariaDB 11.4 LTS isolated workspaces."',
+      'content="A lightweight SQL playground in the browser with a desktop-style layout, backed by real MariaDB 11.4 LTS isolated workspaces."',
     );
+    expect(html).not.toMatch(/letos/i);
   });
 
   it('returns false when distDir has no index.html', () => {

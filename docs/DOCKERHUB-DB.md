@@ -1,6 +1,6 @@
 # SQL Scratchpad DB (`0xwulf/sql-scratchpad-db`)
 
-Database companion image for **[SQL Scratchpad](https://sql-scratchpad.com)** — a lightweight, Letos-style SQL playground in the browser backed by isolated MariaDB workspaces.
+Database companion image for **[SQL Scratchpad](https://sql-scratchpad.com)** — a lightweight SQL playground in the browser with a desktop-style layout, backed by isolated MariaDB workspaces.
 
 ## What Is Inside
 

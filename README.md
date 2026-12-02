@@ -1,6 +1,6 @@
 # SQL Scratchpad
 
-> A lightweight, Letos-style SQL playground in the browser backed by real **MariaDB 11.4 LTS** isolated workspaces.
+> A lightweight SQL playground in the browser with a desktop-style layout, backed by real **MariaDB 11.4 LTS** isolated workspaces.
 
 [![Website](https://img.shields.io/badge/website-sql--scratchpad.com-blue)](https://sql-scratchpad.com)
 [![Source](https://img.shields.io/badge/source-hexawulf%2Fsql--scratchpad-181717?logo=github&logoColor=white)](https://github.com/hexawulf/sql-scratchpad)
@@ -13,7 +13,7 @@
 
 ## Features
 
-- **Desktop-style layout:** resizable schema tree (tables, columns with PK/FK/UNI badges, indexes, triggers, views), multi-tab SQL editor, virtualized result grid, Messages pane, and Letos-style status log.
+- **Desktop-style layout:** resizable schema tree (tables, columns with PK/FK/UNI badges, indexes, triggers, views), multi-tab SQL editor, virtualized result grid, Messages pane, and timestamped status log.
 - **CodeMirror 6 SQL editor:** MySQL/MariaDB syntax highlighting, schema-aware table/column autocomplete, error-line highlighting, SQL formatting (`Ctrl+Shift+F`), run selection/script (`F9` / `Ctrl+Shift+Enter`), and run statement under cursor (`Ctrl+Enter`).
 - **Real MariaDB 11.4 isolation:** each workspace gets its own MariaDB database and dedicated least-privilege database user (`ws_<hex>`) with pinned connections so transactions, session variables, and temporary tables persist across runs.
 - **Session toggles:** toggle `sql_safe_updates`, `ONLY_FULL_GROUP_BY`, `STRICT_TRANS_TABLES`, `autocommit`, and transaction isolation levels directly from the Session drawer.

@@ -17,6 +17,10 @@ All notable changes to SQL Scratchpad are documented in this file.
 
 - **Read-only live smoke test:** `e2e/live-smoke.spec.ts` checks security headers, `/api/health`, `/api/datasets`, `robots.txt`, `sitemap.xml`, dotfile refusal, the rendered UI and the About attribution. It aborts every non-GET API call and every `/api/workspaces` call in the browser, so `pnpm test:e2e:live` is safe against https://sql-scratchpad.com. It also runs in the normal E2E suite.
 
+### Changed
+
+- **Neutral product wording:** the README, page description, About tagline, Docker Hub descriptions and image labels now say "desktop-style SQL playground" instead of borrowing the name of a third-party SQL editor.
+
 ## [0.3.9] - 2026-11-26
 
 Hardening follow-ups to the 0.3.8 security release (#17).

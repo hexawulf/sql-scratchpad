@@ -286,7 +286,7 @@ jobs:
             latest=auto
           labels: |
             org.opencontainers.image.title=SQL Scratchpad
-            org.opencontainers.image.description=Letos-style SQL playground in the browser backed by isolated MariaDB 11.4 workspaces
+            org.opencontainers.image.description=Desktop-style SQL playground in the browser backed by isolated MariaDB 11.4 workspaces
             org.opencontainers.image.source=https://github.com/hexawulf/sql-scratchpad
             org.opencontainers.image.url=https://sql-scratchpad.com
             org.opencontainers.image.version=${{ steps.rev.outputs.version }}
@@ -398,7 +398,7 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
           repository: 0xwulf/sql-scratchpad
-          short-description: Letos-style SQL playground in the browser backed by isolated MariaDB 11.4 workspaces
+          short-description: Desktop-style SQL playground in the browser backed by isolated MariaDB 11.4 workspaces
           readme-filepath: ./README.md
           enable-url-completion: true
 

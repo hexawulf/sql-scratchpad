@@ -27,7 +27,6 @@ import {
   completionKeymap,
 } from '@codemirror/autocomplete';
 import { highlightSelectionMatches, searchKeymap } from '@codemirror/search';
-import { formatDialect, mariadb } from 'sql-formatter';
 import type { SchemaTree } from '@sql-scratchpad/shared';
 import { extractStatementAtCursor } from '../utils/sql-statement';
 
@@ -185,22 +184,32 @@ function runCurrentStatement(): boolean {
   return true;
 }
 
+// sql-formatter is only used by Format, so it is a separate chunk loaded on first use.
+let formatterPromise: Promise<typeof import('../utils/sql-format')> | null = null;
+function loadFormatter(): Promise<typeof import('../utils/sql-format')> {
+  formatterPromise ??= import('../utils/sql-format').catch((err: unknown) => {
+    formatterPromise = null;
+    throw err;
+  });
+  return formatterPromise;
+}
+
 function formatDocument(): boolean {
   if (!view) return false;
   const raw = view.state.doc.toString();
   if (!raw.trim()) return true;
-  try {
-    const formatted = formatDialect(raw, {
-      dialect: mariadb,
-      keywordCase: 'upper',
-      tabWidth: 2,
+  void loadFormatter()
+    .then(({ formatSql }) => {
+      // Skip if the editor is gone or the text changed while the chunk loaded.
+      if (!view || view.state.doc.toString() !== raw) return;
+      const formatted = formatSql(raw);
+      view.dispatch({
+        changes: { from: 0, to: view.state.doc.length, insert: formatted },
+      });
+    })
+    .catch(() => {
+      // Keep original SQL if the formatter cannot parse incomplete syntax or failed to load
     });
-    view.dispatch({
-      changes: { from: 0, to: view.state.doc.length, insert: formatted },
-    });
-  } catch {
-    // Keep original SQL if formatter cannot parse incomplete syntax
-  }
   return true;
 }
 

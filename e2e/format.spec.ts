@@ -1,0 +1,47 @@
+import { expect, test } from '@playwright/test';
+
+// The SQL formatter is only needed when the user clicks Format (or Ctrl+Shift+F),
+// so it ships as its own chunk and is fetched on first use.
+
+test.afterEach(async ({ page, request }) => {
+  const wsId = await page
+    .evaluate(() => {
+      try {
+        const raw = window.localStorage.getItem('sql-scratchpad:v1');
+        return raw ? ((JSON.parse(raw) as { wsId?: string | null }).wsId ?? null) : null;
+      } catch {
+        return null;
+      }
+    })
+    .catch(() => null);
+  if (wsId) await request.delete(`/api/workspaces/${wsId}`).catch(() => {});
+});
+
+test('Format loads the formatter chunk on first use and formats the editor text', async ({
+  page,
+}) => {
+  const scripts: string[] = [];
+  page.on('request', (req) => {
+    if (req.resourceType() === 'script') scripts.push(new URL(req.url()).pathname);
+  });
+
+  await page.goto('/');
+  await expect(page.getByTestId('welcome-empty-state')).toBeVisible();
+  const loadedAtStart = [...scripts];
+
+  const editor = page.locator('.cm-content');
+  await editor.click();
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.type('select book_id,title from Books where book_id=101');
+
+  await page.getByTestId('format-btn').click();
+  await expect(editor).toContainText('SELECT');
+  await expect(page.locator('.cm-line')).toHaveCount(7);
+  await expect(page.locator('.cm-line').nth(0)).toHaveText('SELECT');
+  await expect(page.locator('.cm-line').nth(3)).toHaveText('FROM');
+  await expect(page.locator('.cm-line').nth(6)).toHaveText('  book_id = 101');
+
+  const fetchedForFormat = scripts.filter((s) => !loadedAtStart.includes(s));
+  expect(loadedAtStart).toHaveLength(1);
+  expect(fetchedForFormat.length).toBeGreaterThanOrEqual(1);
+});

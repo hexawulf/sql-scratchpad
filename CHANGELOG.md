@@ -4,6 +4,10 @@ All notable changes to SQL Scratchpad are documented in this file.
 
 ## [Unreleased]
 
+### Changed
+
+- **Smaller first load:** the SQL formatter (MariaDB dialect) loads as its own 63 KB chunk the first time you press Format or `Ctrl+Shift+F`. The main JS chunk shrinks from 637 KB to 576 KB (gzip 208 KB → 191 KB). Formatting output is unchanged.
+
 ## [0.3.9] - 2026-11-26
 
 Hardening follow-ups to the 0.3.8 security release (#17).

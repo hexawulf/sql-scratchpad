@@ -1,6 +1,6 @@
 {
   "name": "sql-scratchpad",
-  "version": "0.3.9",
+  "version": "0.4.0",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@12.21.0+sha512.66fd8278ee28935ce951792d34367ff3af5c432a2756445823029533835b8da529bbe0be5130afd56ed0713fb8789e47bad82d93bd5ae2fe54b15562d6276ef0",
@@ -16,6 +16,7 @@
     "test": "vitest run --passWithNoTests",
     "test:int": "vitest run --passWithNoTests --project integration",
     "test:e2e": "playwright test",
+    "test:e2e:live": "SQLSCRATCHPAD_BASE_URL=https://sql-scratchpad.com playwright test e2e/live-smoke.spec.ts --project=chromium",
     "test:golden": "vitest run --passWithNoTests --project golden",
     "seeds:verify": "tsx scripts/verify-seeds.ts"
   },

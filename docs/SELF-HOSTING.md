@@ -2,8 +2,8 @@
 
 SQL Scratchpad runs as two prebuilt multi-arch (`linux/amd64`, `linux/arm64`) Docker images published on Docker Hub — no local Node.js or build toolchain is required:
 
-- **`0xwulf/sql-scratchpad-db:0.3.9`** — MariaDB 11.4 LTS with conservative memory settings and the `sample-library` template database.
-- **`0xwulf/sql-scratchpad:0.3.9`** — Node 24 Fastify API + prebuilt Vue 3 static SPA.
+- **`0xwulf/sql-scratchpad-db:0.4.0`** — MariaDB 11.4 LTS with conservative memory settings and the `sample-library` template database.
+- **`0xwulf/sql-scratchpad:0.4.0`** — Node 24 Fastify API + prebuilt Vue 3 static SPA.
 
 ## Resource Requirements
 
@@ -48,10 +48,20 @@ SQL Scratchpad runs as two prebuilt multi-arch (`linux/amd64`, `linux/arm64`) Do
 
    ```bash
    curl -s http://127.0.0.1:5050/api/health
-   # Expected: {"status":"ok","db":"ok","version":"0.3.9"}
+   # Expected: {"status":"ok","db":"ok","version":"0.4.0"}
    ```
 
    Open `http://127.0.0.1:5050` in your browser.
+
+## Verifying Release Images
+
+Every release (from 0.4.0) scans both images for linux/amd64 and linux/arm64 with Trivy and is blocked before the Docker Hub push if any fixable CRITICAL or HIGH finding exists. Both pushed multi-arch indexes carry a GitHub artifact attestation, and the GitHub release has one SPDX SBOM per image and architecture plus `SHA256SUMS`. Check a digest before you pin it (requires the GitHub CLI):
+
+```bash
+gh attestation verify oci://index.docker.io/0xwulf/sql-scratchpad@sha256:<digest> --owner hexawulf
+gh attestation verify oci://index.docker.io/0xwulf/sql-scratchpad-db@sha256:<digest> --owner hexawulf
+gh release download vX.Y.Z -R hexawulf/sql-scratchpad -D sqlsp-release ; cd sqlsp-release ; sha256sum -c SHA256SUMS
+```
 
 ## Building From Source
 

@@ -121,8 +121,8 @@ describe('sql-statement utilities', () => {
   });
 });
 
-describe('status-format (Letos wording)', () => {
-  it('formats row result in exact Letos wording', () => {
+describe('status-format (status log wording)', () => {
+  it('formats row result in the exact status log wording', () => {
     const res: StatementResult = {
       index: 0,
       sql: 'SELECT * FROM Books;',

@@ -13,7 +13,7 @@ import MessagesPanel from './MessagesPanel.vue';
 import { createDefaultSettings } from '../utils/storage';
 
 describe('Vue components', () => {
-  it('StatusLog renders Letos lines, error/warning classes, and emits clear', async () => {
+  it('StatusLog renders status lines, error/warning classes, and emits clear', async () => {
     const wrapper = mount(StatusLog, {
       props: {
         entries: [
@@ -144,7 +144,7 @@ describe('Vue components', () => {
     });
 
     expect(wrapper.text()).toContain(
-      'SQL Scratchpad — a Letos-style SQL playground backed by MariaDB 11.4',
+      'SQL Scratchpad — a desktop-style SQL playground backed by MariaDB 11.4',
     );
     expect(wrapper.get('[data-testid="about-version"]').text()).toContain(
       'Version 0.0.0-test · build testsha',

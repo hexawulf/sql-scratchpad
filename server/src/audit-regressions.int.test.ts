@@ -1,0 +1,190 @@
+import { resolve, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import dotenv from 'dotenv';
+import type { RowDataPacket } from 'mysql2/promise';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import type { ExecResponse, ImportResponse } from '@sql-scratchpad/shared';
+import { buildApp, loadConfig, type AppContext } from './index.js';
+
+// Live-MariaDB regressions for fixes from the 2026-11-25 audit that were only
+// covered by unit tests with a mocked engine: INJECTION-004 (denylist bypasses),
+// AUTHZ-004 (advisory locks, global metadata), AUTHZ-006 (DATA/INDEX DIRECTORY),
+// API-001 (/exec wall-clock budget) and LOGIC-002 (concurrent create burst).
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+dotenv.config({ path: resolve(__dirname, '..', '..', '.env'), quiet: true });
+
+const CLIENT_IP = '203.0.113.71';
+const BURST_IP = '203.0.113.72';
+const LOCK_NAME = 'sqlsp_audit_regression_lock';
+
+describe('audit regressions against real MariaDB 11.4', () => {
+  let ctx: AppContext;
+  const created = new Map<string, string>();
+
+  async function createWs(dataset = 'empty', remoteAddress = CLIENT_IP) {
+    const res = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/workspaces',
+      remoteAddress,
+      payload: { dataset },
+    });
+    if (res.statusCode === 201) {
+      const body = JSON.parse(res.body) as { wsId: string; database: string };
+      created.set(body.wsId, remoteAddress);
+      return { status: res.statusCode, ...body };
+    }
+    return { status: res.statusCode, wsId: '', database: '' };
+  }
+
+  async function exec(wsId: string, sql: string, stopOnError = true): Promise<ExecResponse> {
+    const res = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/workspaces/${wsId}/exec`,
+      remoteAddress: CLIENT_IP,
+      payload: { sql, session: 'A', stopOnError },
+    });
+    expect(res.statusCode, res.body).toBe(200);
+    return JSON.parse(res.body) as ExecResponse;
+  }
+
+  async function lockHolder(): Promise<unknown> {
+    const [rows] = await ctx.adminPool.query<RowDataPacket[]>('SELECT IS_USED_LOCK(?) AS holder', [
+      LOCK_NAME,
+    ]);
+    return rows[0]?.holder ?? null;
+  }
+
+  beforeAll(async () => {
+    const config = loadConfig({
+      ...process.env,
+      LOG_LEVEL: 'silent',
+      TRUST_PROXY: '',
+      EXEC_TIMEOUT_MS: '3000',
+    });
+    ctx = await buildApp({ config, enableRateLimit: false });
+  });
+
+  afterEach(async () => {
+    for (const [wsId, ip] of [...created]) {
+      created.delete(wsId);
+      await ctx.app.inject({ method: 'DELETE', url: `/api/workspaces/${wsId}`, remoteAddress: ip });
+    }
+  });
+
+  afterAll(async () => {
+    await ctx.app.close();
+  });
+
+  it('INJECTION-004 / AUTHZ-004: denylist bypasses are refused on /exec and nothing runs', async () => {
+    const ws = await createWs();
+    const cases = [
+      `SELECT \`a'\`, GET_LOCK('${LOCK_NAME}', 0), \`'b\``,
+      `SELECT \`x/*\`, GET_LOCK('${LOCK_NAME}', 0), \`*/y\``,
+      `SELECT /*M!100000 GET_LOCK('${LOCK_NAME}', 0) */ 1`,
+      `PREPARE s FROM 'SELECT GET_LOCK(''${LOCK_NAME}'', 0)'`,
+      `EXECUTE IMMEDIATE 'SELECT GET_LOCK(''${LOCK_NAME}'', 0)'`,
+      `SELECT GET_LOCK('${LOCK_NAME}', 0)`,
+      `SELECT IS_USED_LOCK('${LOCK_NAME}')`,
+      'SELECT RELEASE_ALL_LOCKS()',
+      'SHOW GLOBAL STATUS',
+      'SHOW GLOBAL VARIABLES',
+      'SELECT * FROM information_schema.GLOBAL_VARIABLES',
+      'SELECT * FROM information_schema.PLUGINS',
+      'SET @@PERSIST.max_connections = 999',
+    ];
+    for (const sql of cases) {
+      const body = await exec(ws.wsId, sql);
+      expect(body.results[0]?.error?.code, sql).toBe('PLAYGROUND_DENIED');
+    }
+    expect(await lockHolder()).toBeNull();
+
+    // NO_BACKSLASH_ESCAPES: a trailing backslash must not hide a denied call
+    await exec(
+      ws.wsId,
+      "SET SESSION sql_mode = CONCAT(@@SESSION.sql_mode, ',NO_BACKSLASH_ESCAPES')",
+    );
+    const nbe = await exec(ws.wsId, `SELECT '\\', GET_LOCK('${LOCK_NAME}', 0), ''`);
+    expect(nbe.results[0]?.error?.code).toBe('PLAYGROUND_DENIED');
+    expect(await lockHolder()).toBeNull();
+
+    // Session-scoped metadata stays available
+    const session = await exec(ws.wsId, "SHOW SESSION VARIABLES LIKE 'max_statement_time'");
+    expect(session.results[0]?.kind).toBe('rows');
+  });
+
+  it('AUTHZ-006: DATA/INDEX DIRECTORY tables are refused on /exec and /import', async () => {
+    const ws = await createWs();
+    for (const sql of [
+      "CREATE TABLE dd (id INT) DATA DIRECTORY = '/tmp'",
+      "CREATE TABLE di (id INT) INDEX DIRECTORY = '/tmp'",
+    ]) {
+      const body = await exec(ws.wsId, sql);
+      expect(body.results[0]?.error?.code, sql).toBe('PLAYGROUND_DENIED');
+    }
+
+    const imp = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/workspaces/${ws.wsId}/import`,
+      remoteAddress: CLIENT_IP,
+      payload: {
+        mode: 'append',
+        sql: "CREATE TABLE ok_before (id INT);\nCREATE TABLE dd2 (id INT) DATA DIRECTORY = '/tmp';\n",
+      },
+    });
+    expect(imp.statusCode, imp.body).toBe(200);
+    const body = JSON.parse(imp.body) as ImportResponse;
+    expect(body.ok).toBe(false);
+    expect(body.error?.code).toBe('PLAYGROUND_DENIED');
+    expect(body.error?.startLine).toBe(2);
+
+    const tables = await exec(ws.wsId, 'SHOW TABLES');
+    const names = (tables.results[0]?.rows ?? []).map((r) => String(r[0]));
+    expect(names).toEqual(['ok_before']);
+  });
+
+  it('INJECTION-004 on /import: a GET_LOCK hidden in a conditional comment is refused', async () => {
+    const ws = await createWs();
+    const imp = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/workspaces/${ws.wsId}/import`,
+      remoteAddress: CLIENT_IP,
+      payload: { mode: 'append', sql: `/*!50003 SELECT GET_LOCK('${LOCK_NAME}', 0) */;\n` },
+    });
+    expect(imp.statusCode, imp.body).toBe(200);
+    const body = JSON.parse(imp.body) as ImportResponse;
+    expect(body.error?.code).toBe('PLAYGROUND_DENIED');
+    expect(await lockHolder()).toBeNull();
+  });
+
+  it('API-001: a batch of slow statements stops at the /exec wall-clock budget', async () => {
+    const ws = await createWs();
+    const started = Date.now();
+    const body = await exec(
+      ws.wsId,
+      'SELECT SLEEP(2) AS a; SELECT SLEEP(2) AS b; SELECT SLEEP(2) AS c; SELECT 1 AS d;',
+      false,
+    );
+    const elapsed = Date.now() - started;
+    expect(elapsed).toBeLessThan(4500);
+    const codes = body.results.map((r) => r.error?.code ?? r.kind);
+    expect(codes[0]).toBe('rows');
+    expect(codes).toContain('EXEC_TIMEOUT');
+    expect(body.results.some((r) => r.error === undefined && r.sql.includes('SELECT 1 AS d'))).toBe(
+      false,
+    );
+
+    // The pinned session is usable again right away
+    const after = await exec(ws.wsId, 'SELECT 42 AS ok');
+    expect(after.results[0]?.rows).toEqual([[42]]);
+  });
+
+  it('LOGIC-002: a burst of parallel creates cannot exceed the per-IP live-workspace cap', async () => {
+    const results = await Promise.all(
+      Array.from({ length: 10 }, () => createWs('empty', BURST_IP)),
+    );
+    const statuses = results.map((r) => r.status).sort();
+    expect(statuses.filter((s) => s === 201)).toHaveLength(6);
+    expect(statuses.filter((s) => s === 429)).toHaveLength(4);
+  });
+});

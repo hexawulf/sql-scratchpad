@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { Pane, Splitpanes } from 'splitpanes';
 import type {
   DatasetMeta,
@@ -36,6 +36,7 @@ import {
   formatStatementStatusLines,
 } from './utils/status-format';
 import { openSqlFile, saveSqlFile } from './utils/sql-file';
+import { syncSplitterAria } from './utils/splitter-aria';
 import SchemaTree from './components/SchemaTree.vue';
 import SqlEditor from './components/SqlEditor.vue';
 import ResultGrid from './components/ResultGrid.vue';
@@ -771,7 +772,16 @@ function handlePageHide(event: PageTransitionEvent): void {
   }
 }
 
+function syncPaneAria(): void {
+  void nextTick(() => {
+    if (typeof document !== 'undefined') {
+      syncSplitterAria(document.querySelector('.workspace-area'));
+    }
+  });
+}
+
 onMounted(() => {
+  syncPaneAria();
   if (typeof window !== 'undefined') {
     window.addEventListener('pagehide', handlePageHide);
   }
@@ -859,6 +869,7 @@ onBeforeUnmount(() => {
           type="button"
           class="tb-btn"
           title="Format SQL (Ctrl+Shift+F)"
+          data-testid="format-btn"
           @click="editorRef?.formatDocument()"
         >
           Format
@@ -956,7 +967,7 @@ onBeforeUnmount(() => {
 
     <!-- Main Workspace -->
     <main class="workspace-area">
-      <Splitpanes>
+      <Splitpanes @ready="syncPaneAria" @resize="syncPaneAria" @resized="syncPaneAria">
         <!-- Left Sidebar -->
         <Pane :size="20" :min-size="14" :max-size="38">
           <div class="sidebar-pane">
@@ -974,7 +985,12 @@ onBeforeUnmount(() => {
 
         <!-- Right Main Stack -->
         <Pane :size="80" :min-size="50">
-          <Splitpanes horizontal>
+          <Splitpanes
+            horizontal
+            @ready="syncPaneAria"
+            @resize="syncPaneAria"
+            @resized="syncPaneAria"
+          >
             <!-- Top: Query | History -->
             <Pane :size="44" :min-size="20">
               <div class="pane-shell">
@@ -1184,6 +1200,7 @@ onBeforeUnmount(() => {
       type="file"
       accept=".sql,.txt,application/sql,text/plain"
       class="sr-only"
+      aria-label="Import .sql file"
       data-testid="import-file-input"
       @change="handleImportInputChange"
     />

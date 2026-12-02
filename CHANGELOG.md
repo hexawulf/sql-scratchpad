@@ -4,6 +4,33 @@ All notable changes to SQL Scratchpad are documented in this file.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-02
+
+S+ release: Trivy-gated, attested images with SBOM and checksum assets, fresh OS packages in both images, WCAG 2.1 AA fixes, and live-MariaDB regression tests.
+
+### Security
+
+- **Fresh, scanned images:** both images run `apt-get upgrade` in a layer keyed to a per-release `APT_REFRESH` build argument, so OS fixes published after the base digest always ship. The app image no longer contains npm or corepack (the app never runs them; they carried 23 fixable HIGH findings in npm's bundled `tar`, `undici` and `brace-expansion`). The DB image replaces upstream `gosu`, a Go binary built with Go 1.24.6 (1 CRITICAL, 25 HIGH), with a small `setpriv` shim in `/usr/local/sbin/gosu`. Trivy (fixable CRITICAL/HIGH) on the linux/arm64 builds: app 29 → 0, db 26 → 0.
+- **Base images:** `node:24-bookworm-slim` → `sha256:f3690d9d…`, `mariadb:11.4` → `sha256:221c31c8…` (MariaDB 11.4.14). CI integration and E2E services use the same MariaDB digest.
+- **Live-MariaDB audit regressions:** `server/src/audit-regressions.int.test.ts` checks INJECTION-004, AUTHZ-004, AUTHZ-006, API-001 and LOGIC-002 against a real MariaDB 11.4 server instead of a mocked engine. Reverting any of those fixes makes the suite fail. See `docs/SECURITY-TESTS.md`.
+
+### CI
+
+- **Release gate and verifiable artifacts:** `release.yml` builds app and db for linux/amd64 and linux/arm64 in a credential-free `scan` job, runs Trivy (pinned by digest) on all four, uploads SARIF, and blocks the Docker Hub push on any fixable CRITICAL or HIGH. The `publish` job (`id-token` + `attestations: write` only) attests both pushed indexes with `actions/attest-build-provenance`. A new `release` job creates the GitHub release from this CHANGELOG with an SPDX SBOM per image and architecture and a `SHA256SUMS` file. `scripts/release-workflow.test.ts` pins this contract and runs in the CI security job. SELF-HOSTING explains how to verify a digest.
+
+### Added
+
+- **Read-only live smoke test:** `e2e/live-smoke.spec.ts` checks security headers, `/api/health`, `/api/datasets`, `robots.txt`, `sitemap.xml`, dotfile refusal, the rendered UI and the About attribution. It aborts every non-GET API call and every `/api/workspaces` call in the browser, so `pnpm test:e2e:live` is safe against https://sql-scratchpad.com. It also runs in the normal E2E suite.
+
+### Changed
+
+- **Neutral product wording:** the README, page description, About tagline, Docker Hub descriptions and image labels now say "desktop-style SQL playground" instead of borrowing the name of a third-party SQL editor.
+- **Smaller first load:** the SQL formatter (MariaDB dialect) loads as its own 63 KB chunk the first time you press Format or `Ctrl+Shift+F`. The main JS chunk shrinks from 637 KB to 576 KB (gzip 208 KB → 191 KB). Formatting output is unchanged.
+
+### Fixed
+
+- **Accessibility (WCAG 2.1 AA):** axe-core reported 6–8 rule failures per view (light/dark, 1440/390 px); now 0. The SQL editor has an accessible name, the file-tab `tablist` holds only tabs, every schema-tree row is a `treeitem`, the hidden import input and the tab-rename input are labelled, the status log is a focusable, named region, and the resize splitters expose `aria-valuenow`/`min`/`max`. Light-mode accent text moves from `#0d9488` (3.7:1) to `#0f766e` (5.5:1), About links are underlined, and dark mode uses its own syntax colours (each ≥ 4.5:1) instead of a brightness filter.
+
 ## [0.3.9] - 2026-11-26
 
 Hardening follow-ups to the 0.3.8 security release (#17).

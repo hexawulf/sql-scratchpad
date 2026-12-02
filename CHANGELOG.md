@@ -4,6 +4,22 @@ All notable changes to SQL Scratchpad are documented in this file.
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-03
+
+Maintenance release: dependency updates and one more export regression test.
+
+### Changed
+
+- Dependencies (Dependabot #19 and #11): vite 8.4.0, vue 3.5.46, sql-formatter 15.10.0,
+  @codemirror/view 6.44.2, @codemirror/commands 6.11.2, @codemirror/search 6.7.3,
+  @tanstack/vue-virtual 3.13.54, @fastify/rate-limit 11.3.0, typescript-eslint 8.74.0, vitest 5.1.2,
+  @types/node 26.6.11, and @eslint/js 10.0.1 (matches eslint 10).
+
+### Tests
+
+- Regression test for CR, LF and CRLF line breaks in TSV and Markdown grid export (from #13). The fix
+  itself shipped in 0.3.8 (WEB-004), so #13's code change was not needed.
+
 ## [0.4.0] - 2026-12-02
 
 S+ release: Trivy-gated, attested images with SBOM and checksum assets, fresh OS packages in both images, WCAG 2.1 AA fixes, and live-MariaDB regression tests.

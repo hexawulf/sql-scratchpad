@@ -26,7 +26,7 @@ jobs:
 
     services:
       mariadb:
-        image: mariadb:11.4@sha256:5e73baf8179b29f115101bb102763a47a017361f3e9792daccba6646c3ab1532
+        image: mariadb:11.4@sha256:221c31c85c2243416cd7067326bc803694243bcf1d1edd3e655bee3e3124a476
         env:
           MARIADB_ROOT_PASSWORD: ci-root-password
         ports:
@@ -110,7 +110,7 @@ jobs:
 
     services:
       mariadb:
-        image: mariadb:11.4@sha256:5e73baf8179b29f115101bb102763a47a017361f3e9792daccba6646c3ab1532
+        image: mariadb:11.4@sha256:221c31c85c2243416cd7067326bc803694243bcf1d1edd3e655bee3e3124a476
         env:
           MARIADB_ROOT_PASSWORD: ci-root-password
         ports:

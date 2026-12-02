@@ -1647,3 +1647,7 @@ Decision on the deferred CICD-006: GitHub artifact attestation (`actions/attest-
 | Release assets | The `release` job publishes notes from `CHANGELOG.md`, one SPDX SBOM per image and architecture, and `SHA256SUMS`. | contract test |
 
 At the time of this follow-up the published 0.3.9 images had 29 (app) and 26 (db) fixable CRITICAL/HIGH findings (Trivy 0.76.2, both architectures), so this gate would have blocked them.
+
+## Follow-up 2026-12-02 — live-MariaDB regression tests (§8.4)
+
+§8.4 asked for live-MariaDB coverage of several Phase 4 fixes. `server/src/audit-regressions.int.test.ts` (5 tests, run by `pnpm test:int` in CI) now covers INJECTION-004 (exec and import), AUTHZ-004, AUTHZ-006, API-001 and LOGIC-002 against MariaDB 11.4. A mutation check reverted each fix in turn (advisory-lock rule, DATA/INDEX DIRECTORY rule, dynamic-SQL rule, wall-clock deadline, per-owner create reservation); every revert made at least one of these tests fail. Details are in `docs/SECURITY-TESTS.md` ("Audit Regression Suite"). No production code changed.

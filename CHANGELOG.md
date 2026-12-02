@@ -29,6 +29,8 @@ All notable changes to SQL Scratchpad are documented in this file.
 
 - **Smaller first load:** the SQL formatter (MariaDB dialect) loads as its own 63 KB chunk the first time you press Format or `Ctrl+Shift+F`. The main JS chunk shrinks from 637 KB to 576 KB (gzip 208 KB → 191 KB). Formatting output is unchanged.
 
+- **Live-MariaDB audit regressions:** `server/src/audit-regressions.int.test.ts` checks INJECTION-004, AUTHZ-004, AUTHZ-006, API-001 and LOGIC-002 against a real MariaDB 11.4 server instead of a mocked engine. Reverting any of those fixes makes the suite fail. See `docs/SECURITY-TESTS.md`.
+
 ## [0.3.9] - 2026-11-26
 
 Hardening follow-ups to the 0.3.8 security release (#17).

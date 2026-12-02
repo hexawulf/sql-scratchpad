@@ -869,6 +869,7 @@ onBeforeUnmount(() => {
           type="button"
           class="tb-btn"
           title="Format SQL (Ctrl+Shift+F)"
+          data-testid="format-btn"
           @click="editorRef?.formatDocument()"
         >
           Format

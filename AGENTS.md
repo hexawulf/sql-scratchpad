@@ -28,6 +28,7 @@ Requires Node.js >= 24 and `pnpm@12.21.0` (`corepack enable`).
 - Integration tests (requires dev MariaDB on `127.0.0.1:3307`): `pnpm test:int`
 - Seed check (requires dev MariaDB): `pnpm seeds:verify`
 - E2E tests (Playwright): `pnpm test:e2e`
+- Read-only smoke test against the live site (creates no workspace): `pnpm test:e2e:live`
 - Repeated local E2E or screenshot runs can hit the per-IP workspace limits (20 creates/h). For a local test server only, set `LOADTEST_ALLOW_IPS=127.0.0.1` (comma-separated IPs, exempt from rate limits and the per-IP cap). Never set it in production.
 
 ## Non-Negotiable Engineering Rules

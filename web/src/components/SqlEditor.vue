@@ -18,7 +18,13 @@ import {
   indentWithTab,
   toggleComment,
 } from '@codemirror/commands';
-import { bracketMatching, defaultHighlightStyle, syntaxHighlighting } from '@codemirror/language';
+import {
+  HighlightStyle,
+  bracketMatching,
+  defaultHighlightStyle,
+  syntaxHighlighting,
+} from '@codemirror/language';
+import { tags as t } from '@lezer/highlight';
 import { MySQL, sql, type SQLNamespace } from '@codemirror/lang-sql';
 import {
   autocompletion,
@@ -103,6 +109,18 @@ function buildSqlExtension(schema: SchemaTree | null) {
   });
 }
 
+// Dark-mode token colours, each >= 4.5:1 on the dark editor surface (#151b23) and on
+// the active-line tint. Light mode keeps CodeMirror's default style.
+const darkHighlightStyle = HighlightStyle.define([
+  { tag: [t.keyword, t.operatorKeyword, t.modifier], color: '#ff7b72' },
+  { tag: [t.string, t.special(t.string)], color: '#a5d6ff' },
+  { tag: [t.number, t.bool, t.null, t.atom], color: '#79c0ff' },
+  { tag: [t.comment, t.lineComment, t.blockComment], color: '#8b949e', fontStyle: 'italic' },
+  { tag: [t.typeName, t.standard(t.name), t.function(t.variableName)], color: '#d2a8ff' },
+  { tag: [t.propertyName, t.special(t.name)], color: '#ffa657' },
+  { tag: t.invalid, color: '#ff9492' },
+]);
+
 function buildThemeExtension(theme: 'light' | 'dark') {
   const isDark = theme === 'dark';
   return [
@@ -148,17 +166,12 @@ function buildThemeExtension(theme: 'light' | 'dark') {
           backgroundColor: 'var(--accent-fill)',
           color: 'var(--accent-text)',
         },
-        ...(isDark
-          ? {
-              '.cm-line span': {
-                filter: 'brightness(1.75) saturate(1.15)',
-              },
-            }
-          : {}),
       },
       { dark: isDark },
     ),
-    syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
+    isDark
+      ? syntaxHighlighting(darkHighlightStyle)
+      : syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
   ];
 }
 
@@ -278,6 +291,7 @@ onMounted(() => {
       highlightSelectionMatches(),
       autocompletion(),
       errorLineField,
+      EditorView.contentAttributes.of({ 'aria-label': 'SQL editor', tabindex: '0' }),
       sqlCompartment.of(buildSqlExtension(props.schema)),
       themeCompartment.of(buildThemeExtension(props.theme)),
       customKeymap,

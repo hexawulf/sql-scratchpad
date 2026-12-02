@@ -36,7 +36,14 @@ watch(
         Clear
       </button>
     </div>
-    <div ref="listEl" class="status-body" role="log" aria-live="polite">
+    <div
+      ref="listEl"
+      class="status-body"
+      role="log"
+      aria-live="polite"
+      aria-label="Status log"
+      tabindex="0"
+    >
       <div v-if="entries.length === 0" class="status-empty">Ready.</div>
       <div
         v-for="entry in entries"

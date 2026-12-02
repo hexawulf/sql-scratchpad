@@ -32,36 +32,39 @@ function commitRename(id: string): void {
 </script>
 
 <template>
-  <footer class="tab-bar" role="tablist" aria-label="SQL files" data-testid="tab-bar">
-    <div
-      v-for="tab in tabs"
-      :key="tab.id"
-      class="file-tab"
-      :class="{ active: tab.id === activeTabId }"
-      role="tab"
-      :aria-selected="tab.id === activeTabId"
-      @click="emit('select', tab.id)"
-      @dblclick="startRename(tab)"
-    >
-      <input
-        v-if="editingId === tab.id"
-        v-model="draftTitle"
-        class="tab-rename-input"
-        @click.stop
-        @keydown.enter.prevent="commitRename(tab.id)"
-        @keydown.escape.prevent="editingId = null"
-        @blur="commitRename(tab.id)"
-      />
-      <span v-else class="tab-title">{{ tab.title }}</span>
-      <button
-        v-if="tabs.length > 1"
-        type="button"
-        class="tab-close"
-        :aria-label="`Close ${tab.title}`"
-        @click.stop="emit('close', tab.id)"
+  <footer class="tab-bar" data-testid="tab-bar">
+    <div class="tab-list" role="tablist" aria-label="SQL files">
+      <div
+        v-for="tab in tabs"
+        :key="tab.id"
+        class="file-tab"
+        :class="{ active: tab.id === activeTabId }"
+        role="tab"
+        :aria-selected="tab.id === activeTabId"
+        @click="emit('select', tab.id)"
+        @dblclick="startRename(tab)"
       >
-        ×
-      </button>
+        <input
+          v-if="editingId === tab.id"
+          v-model="draftTitle"
+          class="tab-rename-input"
+          aria-label="Tab name"
+          @click.stop
+          @keydown.enter.prevent="commitRename(tab.id)"
+          @keydown.escape.prevent="editingId = null"
+          @blur="commitRename(tab.id)"
+        />
+        <span v-else class="tab-title">{{ tab.title }}</span>
+        <button
+          v-if="tabs.length > 1"
+          type="button"
+          class="tab-close"
+          :aria-label="`Close ${tab.title}`"
+          @click.stop="emit('close', tab.id)"
+        >
+          ×
+        </button>
+      </div>
     </div>
     <button
       type="button"
@@ -87,6 +90,12 @@ function commitRename(id: string): void {
   border-top: 1px solid var(--border);
   overflow-x: auto;
   flex-shrink: 0;
+}
+
+.tab-list {
+  display: flex;
+  align-items: center;
+  gap: 2px;
 }
 
 .file-tab {

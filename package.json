@@ -1,6 +1,6 @@
 {
   "name": "sql-scratchpad",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@12.21.0+sha512.66fd8278ee28935ce951792d34367ff3af5c432a2756445823029533835b8da529bbe0be5130afd56ed0713fb8789e47bad82d93bd5ae2fe54b15562d6276ef0",
@@ -21,14 +21,14 @@
     "seeds:verify": "tsx scripts/verify-seeds.ts"
   },
   "devDependencies": {
-    "@eslint/js": "^9.39.0",
+    "@eslint/js": "^10.0.1",
     "@playwright/test": "^1.56.0",
-    "@types/node": "^26.6.6",
+    "@types/node": "^26.6.11",
     "eslint": "^10.15.0",
     "prettier": "^3.6.0",
     "tsx": "^4.20.0",
     "typescript": "^6.0.3",
-    "typescript-eslint": "^8.46.0",
-    "vitest": "^5.1.1"
+    "typescript-eslint": "^8.74.0",
+    "vitest": "^5.1.2"
   }
 }

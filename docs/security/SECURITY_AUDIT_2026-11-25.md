@@ -1635,3 +1635,15 @@ The audit did not run the MariaDB integration suite. CI on the pull request did 
 After both fixes: integration 23/23 and `seeds:verify` against MariaDB 11.4 on arm64, and all CI jobs green (lint, build, unit, integration, E2E, security scans).
 
 Follow-up (not fixed): AUTHZ-005 removes `TRIGGER` on `tpl_*` from the init script, but `WorkspaceManager` clones template triggers through `information_schema.TRIGGERS`, which needs that privilege. No template has triggers today. A future template with triggers would clone without them and without an error. CI still grants `TRIGGER` on `tpl_*`, so tests would not catch it.
+
+## Follow-up 2026-12-02 — release gate and verifiable artifacts (CICD-006, §8.3, §8.4)
+
+Decision on the deferred CICD-006: GitHub artifact attestation (`actions/attest-build-provenance`), no Cosign keys, as in the operator's other repositories.
+
+| Item | Change | Evidence |
+|---|---|---|
+| CICD-006 (Low, was Deferred) | **Fixed.** `release.yml` `publish` job has `id-token: write` and `attestations: write` (and `contents: read`, nothing else) and attests both pushed multi-arch indexes (`subject-name: index.docker.io/0xwulf/sql-scratchpad[-db]`, `push-to-registry: true`). BuildKit SBOM and `provenance: mode=max` stay. | `scripts/release-workflow.test.ts` (51 checks) |
+| §8.4 image-scan gate before push | **Fixed.** A new `scan` job without secrets builds app and db for linux/amd64 and linux/arm64 with the same Dockerfile, build args and cache as the push, runs Trivy 0.76.2 (pinned by digest), uploads SARIF, and fails on any fixable CRITICAL or HIGH. `publish` needs `scan`, so a finding stops the release before the Docker Hub login. | contract test; a mutation that drops `HIGH` from the gate or the db arm64 scan makes it fail |
+| Release assets | The `release` job publishes notes from `CHANGELOG.md`, one SPDX SBOM per image and architecture, and `SHA256SUMS`. | contract test |
+
+At the time of this follow-up the published 0.3.9 images had 29 (app) and 26 (db) fixable CRITICAL/HIGH findings (Trivy 0.76.2, both architectures), so this gate would have blocked them.

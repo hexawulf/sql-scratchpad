@@ -53,6 +53,16 @@ SQL Scratchpad runs as two prebuilt multi-arch (`linux/amd64`, `linux/arm64`) Do
 
    Open `http://127.0.0.1:5050` in your browser.
 
+## Verifying Release Images
+
+Every release (from 0.4.0) scans both images for linux/amd64 and linux/arm64 with Trivy and is blocked before the Docker Hub push if any fixable CRITICAL or HIGH finding exists. Both pushed multi-arch indexes carry a GitHub artifact attestation, and the GitHub release has one SPDX SBOM per image and architecture plus `SHA256SUMS`. Check a digest before you pin it (requires the GitHub CLI):
+
+```bash
+gh attestation verify oci://index.docker.io/0xwulf/sql-scratchpad@sha256:<digest> --owner hexawulf
+gh attestation verify oci://index.docker.io/0xwulf/sql-scratchpad-db@sha256:<digest> --owner hexawulf
+gh release download vX.Y.Z -R hexawulf/sql-scratchpad -D sqlsp-release ; cd sqlsp-release ; sha256sum -c SHA256SUMS
+```
+
 ## Building From Source
 
 Contributors or operators who prefer to build images locally instead of pulling from Docker Hub can use `deploy/docker-compose.build.yml` (same hardening and network isolation, tagged `sql-scratchpad:local` and `sql-scratchpad-db:local`):

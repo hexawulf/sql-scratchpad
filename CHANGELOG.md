@@ -9,6 +9,10 @@ All notable changes to SQL Scratchpad are documented in this file.
 - **Fresh, scanned images:** both images run `apt-get upgrade` in a layer keyed to a per-release `APT_REFRESH` build argument, so OS fixes published after the base digest always ship. The app image no longer contains npm or corepack (the app never runs them; they carried 23 fixable HIGH findings in npm's bundled `tar`, `undici` and `brace-expansion`). The DB image replaces upstream `gosu`, a Go binary built with Go 1.24.6 (1 CRITICAL, 25 HIGH), with a small `setpriv` shim in `/usr/local/sbin/gosu`. Trivy (fixable CRITICAL/HIGH) on the linux/arm64 builds: app 29 → 0, db 26 → 0.
 - **Base images:** `node:24-bookworm-slim` → `sha256:f3690d9d…`, `mariadb:11.4` → `sha256:221c31c8…` (MariaDB 11.4.14). CI integration and E2E services use the same MariaDB digest.
 
+### CI
+
+- **Release gate and verifiable artifacts:** `release.yml` builds app and db for linux/amd64 and linux/arm64 in a credential-free `scan` job, runs Trivy (pinned by digest) on all four, uploads SARIF, and blocks the Docker Hub push on any fixable CRITICAL or HIGH. The `publish` job (`id-token` + `attestations: write` only) attests both pushed indexes with `actions/attest-build-provenance`. A new `release` job creates the GitHub release from this CHANGELOG with an SPDX SBOM per image and architecture and a `SHA256SUMS` file. `scripts/release-workflow.test.ts` pins this contract and runs in the CI security job. SELF-HOSTING explains how to verify a digest.
+
 ## [0.3.9] - 2026-11-26
 
 Hardening follow-ups to the 0.3.8 security release (#17).

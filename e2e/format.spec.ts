@@ -1,5 +1,18 @@
 import { expect, test } from '@playwright/test';
 
+// Since 0.5.0 a DELETE needs the workspace's ownership cookie. Workspaces created by the app
+// have it in the browser jar (page.request); ones created with the request fixture have it in
+// that fixture's own jar. Try the browser jar first, then the fixture.
+async function deleteWorkspace(
+  page: import('@playwright/test').Page,
+  request: import('@playwright/test').APIRequestContext,
+  wsId: string,
+): Promise<void> {
+  const res = await page.request.delete(`/api/workspaces/${wsId}`).catch(() => null);
+  if (res?.ok()) return;
+  await request.delete(`/api/workspaces/${wsId}`).catch(() => {});
+}
+
 // The SQL formatter is only needed when the user clicks Format (or Ctrl+Shift+F),
 // so it ships as its own chunk and is fetched on first use.
 
@@ -14,7 +27,7 @@ test.afterEach(async ({ page, request }) => {
       }
     })
     .catch(() => null);
-  if (wsId) await request.delete(`/api/workspaces/${wsId}`).catch(() => {});
+  if (wsId) await deleteWorkspace(page, request, wsId);
 });
 
 test('Format loads the formatter chunk on first use and formats the editor text', async ({

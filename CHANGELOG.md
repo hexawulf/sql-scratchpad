@@ -4,6 +4,22 @@ All notable changes to SQL Scratchpad are documented in this file.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-03
+
+Feature + security release: a workspace ownership cookie that closes the deferred AUTHZ-001 finding, and a responsive mobile layout below 768 px.
+
+### Security
+
+- **Workspace ownership cookie (AUTHZ-001):** `POST /api/workspaces` now sets an `HttpOnly; SameSite=Strict; Path=/api/workspaces/<wsId>` cookie `sqlsp_ws` whose value is `base64url(HMAC-SHA256(key, wsId))` under a 32-byte key generated at app start and kept only in process memory (`Secure` is added over HTTPS; `Max-Age` is capped at the 12 h absolute workspace lifetime). A shared pre-handler verifies the cookie with a timing-safe compare on all seven workspace routes (`exec`, `import`, `reset`, `schema`, `kill`, `close`, `DELETE`); a missing, wrong, or another workspace's cookie returns exactly the same `404` as an unknown `wsId`, so a leaked `wsId` cannot be used to read, modify, reset or delete a workspace and reveals nothing about its existence. Each workspace has its own cookie, scoped to its own path, so a second tab with its own workspace never overwrites the first one's cookie; `close` and `DELETE` expire it (`Max-Age=0`). `/close` now relies on the cookie instead of the IP-hash owner check that broke roaming/mobile clients, and `DELETE` carries the same check, removing the asymmetry. No new secret, env file, compose or deploy step: a restart loses the in-memory key and also drops every workspace.
+
+### Added
+
+- **Mobile layout (below 768 px):** the toolbar collapses to one row (dataset picker, Run, Stmt, Stop) with a `⋯` overflow menu (`role="menu"`, arrow-key navigation, Esc to close, focus returning to the trigger) holding Format, Reset DB, Open, Import .sql…, Save, theme, Session and About. The schema tree moves out of the split view into a left drawer behind a `☰ Schema` button (85 vw overlay, focus trap, Esc/backdrop close, picking a table closes it). The editor, result grid and status log stack vertically, and the status log collapses to a one-line "Show log" toggle. No horizontal page scroll at 390 px. Desktop (≥ 768 px) is unchanged.
+
+### Tests
+
+- Unit and integration coverage for the ownership cookie (HMAC/timing-safe helpers, cookie attributes, and a per-route `404`-equality matrix against real MariaDB), an end-to-end cookie spec, and a 390 px Playwright spec for the mobile toolbar, overflow menu, schema drawer, status-log toggle and the absence of horizontal scroll, plus a guard that the mobile layer stays hidden on desktop.
+
 ## [0.4.1] - 2026-12-03
 
 Maintenance release: dependency updates and one more export regression test.

@@ -97,6 +97,25 @@ const resultTab = ref<'grid' | 'messages'>('grid');
 const settingsOpen = ref(false);
 const aboutOpen = ref(false);
 
+// --- Mobile layout (< 768 px) state ---
+const isMobile = ref(false);
+const mobileMenuOpen = ref(false);
+const schemaDrawerOpen = ref(false);
+const statusLogExpanded = ref(false);
+const moreBtnRef = ref<HTMLButtonElement | null>(null);
+const mobileMenuRef = ref<HTMLDivElement | null>(null);
+const schemaBtnRef = ref<HTMLButtonElement | null>(null);
+const schemaDrawerRef = ref<HTMLDivElement | null>(null);
+let mobileMediaQuery: MediaQueryList | null = null;
+const handleMobileMediaChange = (e: MediaQueryListEvent | MediaQueryList): void => {
+  isMobile.value = e.matches;
+  if (!isMobile.value) {
+    // Leaving mobile: close any mobile-only overlays so desktop is unaffected.
+    mobileMenuOpen.value = false;
+    schemaDrawerOpen.value = false;
+  }
+};
+
 const MAX_IMPORT_BYTES = 6 * 1024 * 1024;
 const MAX_OPEN_IN_EDITOR_BYTES = 256 * 1024;
 
@@ -780,10 +799,121 @@ function syncPaneAria(): void {
   });
 }
 
+// --- Mobile overflow menu (role="menu", arrow keys, Esc, focus return) ---
+function menuItemEls(): HTMLElement[] {
+  if (!mobileMenuRef.value) return [];
+  return Array.from(mobileMenuRef.value.querySelectorAll<HTMLElement>('[role="menuitem"]'));
+}
+
+function openMobileMenu(): void {
+  mobileMenuOpen.value = true;
+  void nextTick(() => {
+    menuItemEls()[0]?.focus();
+  });
+}
+
+function closeMobileMenu(returnFocus = true): void {
+  if (!mobileMenuOpen.value) return;
+  mobileMenuOpen.value = false;
+  if (returnFocus) {
+    void nextTick(() => moreBtnRef.value?.focus());
+  }
+}
+
+function toggleMobileMenu(): void {
+  if (mobileMenuOpen.value) {
+    closeMobileMenu();
+  } else {
+    openMobileMenu();
+  }
+}
+
+function onMenuKeydown(e: KeyboardEvent): void {
+  const items = menuItemEls();
+  if (items.length === 0) return;
+  const current = document.activeElement as HTMLElement | null;
+  const idx = current ? items.indexOf(current) : -1;
+  if (e.key === 'ArrowDown') {
+    e.preventDefault();
+    items[(idx + 1) % items.length]?.focus();
+  } else if (e.key === 'ArrowUp') {
+    e.preventDefault();
+    items[(idx - 1 + items.length) % items.length]?.focus();
+  } else if (e.key === 'Home') {
+    e.preventDefault();
+    items[0]?.focus();
+  } else if (e.key === 'End') {
+    e.preventDefault();
+    items[items.length - 1]?.focus();
+  } else if (e.key === 'Escape') {
+    e.preventDefault();
+    closeMobileMenu();
+  } else if (e.key === 'Tab') {
+    // Keep focus inside the menu; Tab closes it like a native menu.
+    closeMobileMenu();
+  }
+}
+
+function runMenuAction(action: () => void): void {
+  closeMobileMenu(false);
+  action();
+}
+
+// --- Mobile schema drawer (overlay, focus trap, Esc/backdrop close) ---
+function drawerFocusableEls(): HTMLElement[] {
+  if (!schemaDrawerRef.value) return [];
+  return Array.from(
+    schemaDrawerRef.value.querySelectorAll<HTMLElement>(
+      'a[href], button:not([disabled]), input, select, textarea, [tabindex]:not([tabindex="-1"])',
+    ),
+  ).filter((el) => el.offsetParent !== null);
+}
+
+function openSchemaDrawer(): void {
+  schemaDrawerOpen.value = true;
+  void nextTick(() => {
+    (drawerFocusableEls()[0] ?? schemaDrawerRef.value)?.focus();
+  });
+}
+
+function closeSchemaDrawer(returnFocus = true): void {
+  if (!schemaDrawerOpen.value) return;
+  schemaDrawerOpen.value = false;
+  if (returnFocus) {
+    void nextTick(() => schemaBtnRef.value?.focus());
+  }
+}
+
+function onDrawerKeydown(e: KeyboardEvent): void {
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    closeSchemaDrawer();
+    return;
+  }
+  if (e.key !== 'Tab') return;
+  const els = drawerFocusableEls();
+  if (els.length === 0) return;
+  const first = els[0]!;
+  const last = els[els.length - 1]!;
+  const active = document.activeElement as HTMLElement | null;
+  if (e.shiftKey && active === first) {
+    e.preventDefault();
+    last.focus();
+  } else if (!e.shiftKey && active === last) {
+    e.preventDefault();
+    first.focus();
+  }
+}
+
 onMounted(() => {
   syncPaneAria();
   if (typeof window !== 'undefined') {
     window.addEventListener('pagehide', handlePageHide);
+    if (typeof window.matchMedia === 'function') {
+      mobileMediaQuery = window.matchMedia('(max-width: 767px)');
+      handleMobileMediaChange(mobileMediaQuery);
+      mobileMediaQuery.addEventListener('change', handleMobileMediaChange);
+    }
   }
   bootstrapPromise = bootstrap().finally(() => {
     bootstrapPromise = null;
@@ -793,6 +923,10 @@ onMounted(() => {
 onBeforeUnmount(() => {
   if (typeof window !== 'undefined') {
     window.removeEventListener('pagehide', handlePageHide);
+  }
+  if (mobileMediaQuery) {
+    mobileMediaQuery.removeEventListener('change', handleMobileMediaChange);
+    mobileMediaQuery = null;
   }
 });
 </script>
@@ -833,7 +967,7 @@ onBeforeUnmount(() => {
           :disabled="running"
           @click="handleRunScriptClick"
         >
-          ▶ Run (F9)
+          ▶<span class="tb-label"> Run</span><span class="tb-hint"> (F9)</span>
         </button>
         <button
           type="button"
@@ -843,7 +977,7 @@ onBeforeUnmount(() => {
           :disabled="running"
           @click="handleRunStatementClick"
         >
-          ▶| Stmt
+          ▶|<span class="tb-label"> Stmt</span>
         </button>
         <button
           type="button"
@@ -853,11 +987,11 @@ onBeforeUnmount(() => {
           :disabled="!running"
           @click="handleStopClick"
         >
-          ■ Stop
+          ■<span class="tb-label"> Stop</span>
         </button>
         <button
           type="button"
-          class="tb-btn"
+          class="tb-btn tb-overflow"
           title="Reset workspace database"
           data-testid="reset-btn"
           :disabled="running"
@@ -867,7 +1001,7 @@ onBeforeUnmount(() => {
         </button>
         <button
           type="button"
-          class="tb-btn"
+          class="tb-btn tb-overflow"
           title="Format SQL (Ctrl+Shift+F)"
           data-testid="format-btn"
           @click="editorRef?.formatDocument()"
@@ -876,7 +1010,118 @@ onBeforeUnmount(() => {
         </button>
       </div>
 
-      <div class="toolbar-group toolbar-right">
+      <!-- Mobile-only toolbar controls: schema drawer toggle + overflow menu -->
+      <div class="toolbar-group toolbar-mobile-only">
+        <button
+          ref="schemaBtnRef"
+          type="button"
+          class="tb-btn"
+          title="Show schema"
+          data-testid="mobile-schema-btn"
+          :aria-expanded="schemaDrawerOpen"
+          aria-haspopup="dialog"
+          @click="openSchemaDrawer"
+        >
+          ☰<span class="tb-label"> Schema</span>
+        </button>
+        <div class="menu-anchor">
+          <button
+            ref="moreBtnRef"
+            type="button"
+            class="tb-btn"
+            title="More actions"
+            data-testid="mobile-more-btn"
+            aria-haspopup="menu"
+            :aria-expanded="mobileMenuOpen"
+            @click="toggleMobileMenu"
+          >
+            ⋯
+          </button>
+          <div
+            v-show="mobileMenuOpen"
+            ref="mobileMenuRef"
+            class="mobile-menu"
+            role="menu"
+            aria-label="More actions"
+            data-testid="mobile-menu"
+            @keydown="onMenuKeydown"
+          >
+            <button
+              type="button"
+              role="menuitem"
+              class="menu-item"
+              @click="runMenuAction(() => editorRef?.formatDocument())"
+            >
+              Format
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              class="menu-item"
+              :disabled="running"
+              @click="runMenuAction(() => resetWorkspaceTo(currentDataset))"
+            >
+              Reset DB
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              class="menu-item"
+              @click="runMenuAction(() => handleOpenFile())"
+            >
+              Open
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              class="menu-item"
+              data-testid="mobile-menu-import"
+              :disabled="running || importing"
+              @click="runMenuAction(() => triggerImportPicker())"
+            >
+              Import .sql…
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              class="menu-item"
+              @click="runMenuAction(() => handleSaveFile())"
+            >
+              Save
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              class="menu-item"
+              data-testid="mobile-menu-theme"
+              @click="
+                runMenuAction(() => (settings.theme = settings.theme === 'dark' ? 'light' : 'dark'))
+              "
+            >
+              {{ settings.theme === 'dark' ? '☀ Light theme' : '☾ Dark theme' }}
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              class="menu-item"
+              @click="runMenuAction(() => (settingsOpen = true))"
+            >
+              ⚙ Session
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              class="menu-item"
+              data-testid="mobile-menu-about"
+              @click="runMenuAction(() => (aboutOpen = true))"
+            >
+              About
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div class="toolbar-group toolbar-right tb-overflow">
         <button
           type="button"
           class="tb-btn"
@@ -1159,12 +1404,81 @@ onBeforeUnmount(() => {
 
             <!-- Bottom: Status log -->
             <Pane :size="18" :min-size="10">
-              <StatusLog :entries="statusEntries" @clear="statusEntries = []" />
+              <div
+                class="status-pane-wrap"
+                :class="{ 'log-collapsed': isMobile && !statusLogExpanded }"
+              >
+                <button
+                  v-if="isMobile"
+                  type="button"
+                  class="tb-btn show-log-toggle"
+                  data-testid="mobile-show-log"
+                  :aria-expanded="statusLogExpanded"
+                  @click="statusLogExpanded = !statusLogExpanded"
+                >
+                  {{ statusLogExpanded ? 'Hide log' : 'Show log' }}
+                </button>
+                <StatusLog :entries="statusEntries" @clear="statusEntries = []" />
+              </div>
             </Pane>
           </Splitpanes>
         </Pane>
       </Splitpanes>
     </main>
+
+    <!-- Mobile-only schema drawer (overlay, focus-trapped) -->
+    <div
+      v-if="isMobile && schemaDrawerOpen"
+      class="drawer-backdrop"
+      data-testid="mobile-schema-backdrop"
+      @click="closeSchemaDrawer()"
+    ></div>
+    <div
+      v-if="isMobile"
+      v-show="schemaDrawerOpen"
+      ref="schemaDrawerRef"
+      class="schema-drawer"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Schema"
+      tabindex="-1"
+      data-testid="mobile-schema-drawer"
+      @keydown="onDrawerKeydown"
+    >
+      <div class="drawer-head">
+        <span class="drawer-title">Schema</span>
+        <button
+          type="button"
+          class="tb-btn"
+          aria-label="Close schema"
+          data-testid="mobile-schema-close"
+          @click="closeSchemaDrawer()"
+        >
+          ✕
+        </button>
+      </div>
+      <div class="drawer-body">
+        <SchemaTree
+          :schema="schema"
+          :loading="schemaLoading"
+          :error="workspaceError"
+          @refresh="refreshSchema(true, true)"
+          @insert-ident="
+            (ident) => {
+              editorRef?.insertText(ident);
+              closeSchemaDrawer();
+            }
+          "
+          @preview-table="
+            (name) => {
+              handlePreviewTable(name);
+              closeSchemaDrawer();
+            }
+          "
+          @drop-sql-file="handleImportFileSelected"
+        />
+      </div>
+    </div>
 
     <!-- Bottom File Tabs -->
     <TabBar
@@ -1249,6 +1563,20 @@ onBeforeUnmount(() => {
 
 .toolbar-right {
   margin-left: auto;
+}
+
+/* Mobile-only controls are hidden on desktop; the @media block below reveals them. */
+.toolbar-mobile-only {
+  display: none;
+}
+
+.menu-anchor {
+  position: relative;
+  display: inline-flex;
+}
+
+.show-log-toggle {
+  display: none;
 }
 
 .brand {
@@ -1458,5 +1786,209 @@ onBeforeUnmount(() => {
   clip: rect(0, 0, 0, 0);
   white-space: nowrap;
   border: 0;
+}
+
+/* ===========================================================================
+   Mobile layout (< 768 px). Desktop (>= 768 px) is untouched: every rule here
+   lives inside this media query, and the mobile-only DOM is display:none above.
+   =========================================================================== */
+.mobile-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 60;
+  min-width: 190px;
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18);
+}
+
+.menu-item {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 9px 12px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.menu-item:hover:not(:disabled),
+.menu-item:focus-visible {
+  background: var(--bg-hover);
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.menu-item:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  background: rgba(0, 0, 0, 0.45);
+}
+
+.schema-drawer {
+  position: fixed;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  z-index: 71;
+  width: 85vw;
+  max-width: 420px;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-surface);
+  border-right: 1px solid var(--border);
+  box-shadow: 2px 0 20px rgba(0, 0, 0, 0.22);
+}
+
+.drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  background: var(--bg-header);
+  border-bottom: 1px solid var(--border);
+}
+
+.drawer-title {
+  font-weight: 700;
+  font-size: 14px;
+}
+
+.drawer-body {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.status-pane-wrap {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+@media (max-width: 767px) {
+  /* One toolbar row: dataset, Run, Stmt, Stop, Schema, more. Overflow goes to the menu. */
+  .toolbar {
+    flex-wrap: nowrap;
+    gap: 6px;
+  }
+
+  /* Icon-only buttons on phones; the words stay for screen readers (sr-only rules). */
+  .toolbar .tb-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+  }
+
+  .toolbar .tb-hint {
+    display: none;
+  }
+
+  /* The dataset picker takes the space that is left and may shrink. */
+  .toolbar-group:has(.tb-select) {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .select-wrap {
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+
+  .tb-select {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .toolbar .brand {
+    display: none;
+  }
+
+  .tb-overflow {
+    display: none !important;
+  }
+
+  .toolbar-mobile-only {
+    display: inline-flex;
+    margin-left: auto;
+  }
+
+  .toolbar-group {
+    flex-wrap: nowrap;
+    flex-shrink: 0;
+  }
+
+  .tb-btn {
+    padding: 7px 10px;
+    font-size: 13px;
+    min-height: 40px;
+  }
+
+  .tb-select {
+    min-height: 40px;
+    font-size: 13px;
+  }
+
+  /* Stack editor / grid / status vertically; the schema tree leaves the split view. */
+  .workspace-area :deep(.splitpanes),
+  .workspace-area :deep(.splitpanes--vertical),
+  .workspace-area :deep(.splitpanes--horizontal) {
+    flex-direction: column !important;
+  }
+
+  /* Outer (vertical) split: hide the sidebar pane + its splitter; main pane goes full width. */
+  .workspace-area > :deep(.splitpanes--vertical) > .splitpanes__pane:first-child {
+    display: none !important;
+  }
+
+  .workspace-area > :deep(.splitpanes--vertical) > .splitpanes__splitter {
+    display: none !important;
+  }
+
+  .workspace-area > :deep(.splitpanes--vertical) > .splitpanes__pane:last-child {
+    width: 100% !important;
+  }
+
+  /* Inner stack: each region spans the full width. */
+  .workspace-area :deep(.splitpanes--horizontal) > .splitpanes__pane {
+    width: 100% !important;
+  }
+
+  .show-log-toggle {
+    display: block;
+    width: 100%;
+    border-radius: 0;
+    border-left: 0;
+    border-right: 0;
+    border-top: 0;
+    min-height: 36px;
+    text-align: left;
+  }
+
+  /* Collapsed status: show only the one-line toggle, hide the scrolling body/header. */
+  .status-pane-wrap.log-collapsed :deep(.status-panel) {
+    display: none;
+  }
 }
 </style>

@@ -29,6 +29,14 @@ import { ExecEngine } from './exec-engine.js';
 import { ImportByteBudget, ImportEngine } from './import-engine.js';
 import { introspectWorkspaceSchema } from './schema-introspector.js';
 import { applySecurityHeaders, registerStaticSpa } from './static.js';
+import {
+  buildWorkspaceCookieClearHeader,
+  buildWorkspaceCookieHeader,
+  generateWorkspaceCookieKey,
+  readWorkspaceCookie,
+  signWorkspaceId,
+  verifyWorkspaceCookie,
+} from './workspace-cookie.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const PKG_VERSION: string = (() => {
@@ -69,6 +77,8 @@ export interface AppContext {
   execEngine: ExecEngine;
   importEngine: ImportEngine;
   ipHasher: IpHasher;
+  /** Per-process ownership-cookie signing key (AUTHZ-001); exposed for tests. */
+  workspaceCookieKey: Buffer;
 }
 
 const datasetBodySchema = {
@@ -126,6 +136,10 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
   const rateLimitEnabled = options.enableRateLimit !== false;
   const ipHasher = options.ipHasher ?? new IpHasher(new Date(), config.IPV6_PREFIX_BITS);
   const loadtestAllowIps = parseIpAllowList(config.LOADTEST_ALLOW_IPS);
+
+  // Per-process workspace-ownership signing key (AUTHZ-001). In memory only: a restart
+  // loses it and also drops every in-memory workspace, so no stale cookie can unlock one.
+  const workspaceCookieKey = generateWorkspaceCookieKey();
 
   const isLoopbackIp = (ip: string | undefined): boolean => {
     const unwrapped = unwrapMappedIpv4(ip || '');
@@ -275,6 +289,18 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
 
   const workspaceManager = new WorkspaceManager(adminPool, config, datasets, app.log, ipHasher);
   const execEngine = new ExecEngine(workspaceManager, config, app.log, ipHasher);
+
+  // Shared ownership gate for the 7 :wsId routes (AUTHZ-001). A missing or wrong cookie
+  // returns EXACTLY the same 404 as an unknown wsId, so a stranger holding a leaked wsId
+  // cannot tell whether the workspace exists (no oracle). The timing-safe compare lives in
+  // verifyWorkspaceCookie.
+  const requireWorkspaceCookie = async (req: FastifyRequest): Promise<void> => {
+    const wsId = (req.params as { wsId?: string } | undefined)?.wsId;
+    const presented = readWorkspaceCookie(req.headers.cookie);
+    if (typeof wsId !== 'string' || !verifyWorkspaceCookie(workspaceCookieKey, wsId, presented)) {
+      throw new ApiError(404, 'WORKSPACE_NOT_FOUND', 'Workspace not found or expired');
+    }
+  };
   const importEngine = new ImportEngine(workspaceManager, config, app.log, ipHasher);
   const importByteBudget = new ImportByteBudget(config.IMPORT_BYTE_BUDGET_PER_HOUR);
   importByteBudget.startPruner();
@@ -385,6 +411,15 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
         ownerIpHash,
         bypassPerIp,
       );
+      const cookieValue = signWorkspaceId(workspaceCookieKey, created.wsId);
+      void reply.header(
+        'set-cookie',
+        buildWorkspaceCookieHeader(cookieValue, {
+          wsId: created.wsId,
+          secure: req.protocol === 'https',
+          maxAgeMs: config.WORKSPACE_MAX_TTL_MS,
+        }),
+      );
       req.log.info(
         {
           event: 'workspace.create',
@@ -403,6 +438,7 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
     {
       schema: { params: wsIdParamsSchema, body: datasetBodySchema },
       config: rateLimitEnabled ? { rateLimit: { max: 10, timeWindow: '1 hour' } } : undefined,
+      preHandler: requireWorkspaceCookie,
     },
     async (req): Promise<ResetWorkspaceResponse> => {
       const res = await workspaceManager.resetWorkspace(req.params.wsId, req.body.dataset);
@@ -423,6 +459,7 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
     {
       schema: { params: wsIdParamsSchema, body: execBodySchema },
       config: rateLimitEnabled ? { rateLimit: { max: 60, timeWindow: '1 minute' } } : undefined,
+      preHandler: requireWorkspaceCookie,
     },
     async (req): Promise<ExecResponse> => {
       const execReq: ExecRequest = {
@@ -466,6 +503,10 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
             .code(400)
             .send(formatApiError('VALIDATION_ERROR', 'Invalid workspace identifier'));
         }
+        // Ownership cookie (AUTHZ-001): a missing/wrong cookie must look exactly like an
+        // unknown wsId (same 404) and must run BEFORE the getWorkspace existence probe so it
+        // never reveals whether the workspace exists.
+        await requireWorkspaceCookie(req);
         // Throws 404 WORKSPACE_NOT_FOUND / WORKSPACE_EXPIRED before reading request body
         workspaceManager.getWorkspace(wsId);
 
@@ -562,6 +603,7 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
     {
       schema: { params: wsIdParamsSchema },
       config: rateLimitEnabled ? { rateLimit: { max: 120, timeWindow: '1 minute' } } : undefined,
+      preHandler: requireWorkspaceCookie,
     },
     async (req): Promise<SchemaTree> => {
       const ws = workspaceManager.getWorkspace(req.params.wsId);
@@ -575,6 +617,7 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
     {
       schema: { params: killParamsSchema },
       config: rateLimitEnabled ? { rateLimit: { max: 60, timeWindow: '1 minute' } } : undefined,
+      preHandler: requireWorkspaceCookie,
     },
     async (req): Promise<OkResponse> => {
       await workspaceManager.killSessionQuery(req.params.wsId, req.params.session);
@@ -587,10 +630,16 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
     {
       schema: { params: wsIdParamsSchema },
       config: rateLimitEnabled ? { rateLimit: { max: 60, timeWindow: '1 minute' } } : undefined,
+      preHandler: requireWorkspaceCookie,
     },
-    async (req): Promise<OkResponse> => {
-      const callerIpHash = ipHasher.key(req.ip || 'unknown');
-      await workspaceManager.deleteWorkspace(req.params.wsId, undefined, callerIpHash);
+    async (req, reply): Promise<OkResponse> => {
+      // Ownership is now proven by the sqlsp_ws cookie (checked in the preHandler above),
+      // which replaces the IP-hash owner check that broke roaming/mobile clients (AUTHZ-001).
+      await workspaceManager.deleteWorkspace(req.params.wsId);
+      void reply.header(
+        'set-cookie',
+        buildWorkspaceCookieClearHeader(req.params.wsId, req.protocol === 'https'),
+      );
       req.log.info(
         {
           event: 'workspace.delete',
@@ -608,9 +657,14 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
     {
       schema: { params: wsIdParamsSchema },
       config: rateLimitEnabled ? { rateLimit: { max: 60, timeWindow: '1 minute' } } : undefined,
+      preHandler: requireWorkspaceCookie,
     },
-    async (req): Promise<OkResponse> => {
+    async (req, reply): Promise<OkResponse> => {
       await workspaceManager.deleteWorkspace(req.params.wsId);
+      void reply.header(
+        'set-cookie',
+        buildWorkspaceCookieClearHeader(req.params.wsId, req.protocol === 'https'),
+      );
       req.log.info(
         {
           event: 'workspace.delete',
@@ -631,5 +685,14 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
     }
   });
 
-  return { app, adminPool, datasets, workspaceManager, execEngine, importEngine, ipHasher };
+  return {
+    app,
+    adminPool,
+    datasets,
+    workspaceManager,
+    execEngine,
+    importEngine,
+    ipHasher,
+    workspaceCookieKey,
+  };
 }

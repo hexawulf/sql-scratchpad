@@ -176,18 +176,28 @@ jobs:
           SQLSCRATCHPAD_ADMIN_PASSWORD: ci-admin-password
           LOG_LEVEL: warn
           SQLSCRATCHPAD_BASE_URL: http://127.0.0.1:5050
+        # The suite creates ~30 workspaces from one IP, more than the real 20/h create budget.
+        # Pass 1 exempts 127.0.0.1 (test server only, see AGENTS.md); pass 2 runs the per-IP
+        # cap test alone on a fresh server with the real limits.
         run: |
-          node server/dist/server.js &
-          APP_PID=$!
-          trap 'kill "${APP_PID}" 2>/dev/null || true' EXIT
-          for _ in $(seq 1 30); do
-            if curl -fsS http://127.0.0.1:5050/api/health >/dev/null 2>&1; then
-              break
-            fi
-            sleep 1
-          done
-          curl -fsS http://127.0.0.1:5050/api/health
-          pnpm exec playwright test --project=chromium --workers=1
+          start_app() {
+            node server/dist/server.js &
+            APP_PID=$!
+            for _ in $(seq 1 30); do
+              if curl -fsS http://127.0.0.1:5050/api/health >/dev/null 2>&1; then
+                break
+              fi
+              sleep 1
+            done
+            curl -fsS http://127.0.0.1:5050/api/health
+          }
+          trap 'kill "${APP_PID:-}" 2>/dev/null || true' EXIT
+          LOADTEST_ALLOW_IPS=127.0.0.1 start_app
+          pnpm exec playwright test --project=chromium --workers=1 --grep-invert "per-IP workspace cap"
+          kill "${APP_PID}"
+          wait "${APP_PID}" 2>/dev/null || true
+          start_app
+          pnpm exec playwright test --project=chromium --workers=1 --grep "per-IP workspace cap"
 
   security:
     name: Security Scans (Audit, Trivy, Hadolint, Actionlint)

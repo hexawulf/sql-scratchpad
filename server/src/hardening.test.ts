@@ -13,6 +13,7 @@ import {
   normalizeClientIp,
   parseIpAllowList,
   parseTrustProxy,
+  signWorkspaceId,
 } from './index.js';
 
 function makeMockPool(healthy = true): Pool {
@@ -491,6 +492,8 @@ describe('M8-lite hardening unit checks', () => {
         teardownActive: false,
         deleting: false,
       });
+      // The injected workspace needs a valid ownership cookie (AUTHZ-001).
+      const bbbCookie = `sqlsp_ws=${signWorkspaceId(ctx.workspaceCookieKey, 'bbbbbbbbbbbb')}`;
 
       let releaseFirst!: () => void;
       const firstGate = new Promise<void>((resolve) => {
@@ -518,6 +521,7 @@ describe('M8-lite hardening unit checks', () => {
         method: 'POST',
         url: '/api/workspaces/bbbbbbbbbbbb/import',
         remoteAddress: '198.51.100.5',
+        headers: { cookie: bbbCookie },
         payload: { sql: 'SELECT 1;', mode: 'append' },
       });
       await new Promise((r) => setTimeout(r, 25));
@@ -527,6 +531,7 @@ describe('M8-lite hardening unit checks', () => {
         method: 'POST',
         url: '/api/workspaces/bbbbbbbbbbbb/import',
         remoteAddress: '198.51.100.5',
+        headers: { cookie: bbbCookie },
         payload: { sql: 'SELECT 1;', mode: 'append' },
       });
       expect(req2.statusCode).toBe(429);

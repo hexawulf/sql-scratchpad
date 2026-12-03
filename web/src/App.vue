@@ -967,7 +967,7 @@ onBeforeUnmount(() => {
           :disabled="running"
           @click="handleRunScriptClick"
         >
-          ▶ Run (F9)
+          ▶<span class="tb-label"> Run</span><span class="tb-hint"> (F9)</span>
         </button>
         <button
           type="button"
@@ -977,7 +977,7 @@ onBeforeUnmount(() => {
           :disabled="running"
           @click="handleRunStatementClick"
         >
-          ▶| Stmt
+          ▶|<span class="tb-label"> Stmt</span>
         </button>
         <button
           type="button"
@@ -987,7 +987,7 @@ onBeforeUnmount(() => {
           :disabled="!running"
           @click="handleStopClick"
         >
-          ■ Stop
+          ■<span class="tb-label"> Stop</span>
         </button>
         <button
           type="button"
@@ -1022,7 +1022,7 @@ onBeforeUnmount(() => {
           aria-haspopup="dialog"
           @click="openSchemaDrawer"
         >
-          ☰ Schema
+          ☰<span class="tb-label"> Schema</span>
         </button>
         <div class="menu-anchor">
           <button
@@ -1885,8 +1885,40 @@ onBeforeUnmount(() => {
   /* One toolbar row: dataset, Run, Stmt, Stop, Schema, more. Overflow goes to the menu. */
   .toolbar {
     flex-wrap: nowrap;
-    overflow-x: auto;
     gap: 6px;
+  }
+
+  /* Icon-only buttons on phones; the words stay for screen readers (sr-only rules). */
+  .toolbar .tb-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+  }
+
+  .toolbar .tb-hint {
+    display: none;
+  }
+
+  /* The dataset picker takes the space that is left and may shrink. */
+  .toolbar-group:has(.tb-select) {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .select-wrap {
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+
+  .tb-select {
+    width: 100%;
+    min-width: 0;
   }
 
   .toolbar .brand {

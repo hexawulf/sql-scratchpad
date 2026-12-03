@@ -78,6 +78,38 @@ test.describe('mobile layout (390 px)', () => {
     expect(overflow).toBe(false);
   });
 
+  test('every toolbar control is on screen and every menu item is visible (not clipped)', async ({
+    page,
+  }) => {
+    await loadSample(page);
+    // Playwright scrolls hidden elements into view before clicking, so check geometry and
+    // hit-testing directly: a user must see the controls without swiping the toolbar.
+    for (const id of [
+      'dataset-select',
+      'run-btn',
+      'run-stmt-btn',
+      'stop-btn',
+      'mobile-schema-btn',
+      'mobile-more-btn',
+    ]) {
+      const box = await page.getByTestId(id).boundingBox();
+      expect(box, id).not.toBeNull();
+      expect(box!.x, id).toBeGreaterThanOrEqual(0);
+      expect(box!.x + box!.width, id).toBeLessThanOrEqual(390);
+    }
+    await page.getByTestId('mobile-more-btn').click();
+    const hidden = await page.getByTestId('mobile-menu').evaluate((menu) =>
+      [...menu.querySelectorAll('[role="menuitem"]')]
+        .filter((item) => {
+          const r = item.getBoundingClientRect();
+          const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+          return !(hit && (hit === item || item.contains(hit)));
+        })
+        .map((item) => item.textContent?.trim()),
+    );
+    expect(hidden).toEqual([]);
+  });
+
   test('overflow menu opens as a role=menu with arrow-key navigation, Esc closes and returns focus', async ({
     page,
   }) => {

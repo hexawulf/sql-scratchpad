@@ -29,3 +29,11 @@ export {
 } from './exec-engine.js';
 export { introspectWorkspaceSchema } from './schema-introspector.js';
 export { buildApp, BODY_LIMIT_BYTES, type BuildAppOptions, type AppContext } from './app.js';
+export {
+  WORKSPACE_COOKIE_NAME,
+  generateWorkspaceCookieKey,
+  signWorkspaceId,
+  verifyWorkspaceCookie,
+  buildWorkspaceCookieHeader,
+  readWorkspaceCookie,
+} from './workspace-cookie.js';

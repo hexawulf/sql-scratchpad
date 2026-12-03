@@ -12,6 +12,20 @@ dotenv.config({ path: resolve(__dirname, '..', '..', '.env'), quiet: true });
 describe('SQL Scratchpad API integration (real MariaDB 11.4)', () => {
   let ctx: AppContext;
   const createdWsIds = new Set<string>();
+  // AUTHZ-001: every :wsId route now requires the sqlsp_ws ownership cookie set at creation.
+  const wsCookies = new Map<string, string>();
+
+  function cookieHeaderFromInject(res: {
+    cookies: Array<{ name: string; value: string }>;
+  }): string | undefined {
+    const c = res.cookies.find((x) => x.name === 'sqlsp_ws');
+    return c ? `${c.name}=${c.value}` : undefined;
+  }
+
+  function cookieFor(wsId: string): Record<string, string> {
+    const header = wsCookies.get(wsId);
+    return header ? { cookie: header } : {};
+  }
 
   async function createWs(dataset: string): Promise<{ wsId: string; database: string }> {
     const res = await ctx.app.inject({
@@ -22,6 +36,8 @@ describe('SQL Scratchpad API integration (real MariaDB 11.4)', () => {
     expect(res.statusCode).toBe(201);
     const body = JSON.parse(res.body) as { wsId: string; database: string; expiresAt: string };
     createdWsIds.add(body.wsId);
+    const cookie = cookieHeaderFromInject(res);
+    if (cookie) wsCookies.set(body.wsId, cookie);
     return body;
   }
 
@@ -34,6 +50,7 @@ describe('SQL Scratchpad API integration (real MariaDB 11.4)', () => {
     const res = await ctx.app.inject({
       method: 'POST',
       url: `/api/workspaces/${wsId}/exec`,
+      headers: cookieFor(wsId),
       payload: { sql, session, stopOnError },
     });
     expect(res.statusCode).toBe(200);
@@ -48,6 +65,7 @@ describe('SQL Scratchpad API integration (real MariaDB 11.4)', () => {
     const res = await ctx.app.inject({
       method: 'POST',
       url: `/api/workspaces/${wsId}/import`,
+      headers: cookieFor(wsId),
       payload: { sql, mode },
     });
     return {
@@ -64,7 +82,12 @@ describe('SQL Scratchpad API integration (real MariaDB 11.4)', () => {
   afterEach(async () => {
     for (const wsId of [...createdWsIds]) {
       createdWsIds.delete(wsId);
-      await ctx.app.inject({ method: 'DELETE', url: `/api/workspaces/${wsId}` });
+      await ctx.app.inject({
+        method: 'DELETE',
+        url: `/api/workspaces/${wsId}`,
+        headers: cookieFor(wsId),
+      });
+      wsCookies.delete(wsId);
     }
   });
 
@@ -204,6 +227,7 @@ describe('SQL Scratchpad API integration (real MariaDB 11.4)', () => {
     const schemaRes = await ctx.app.inject({
       method: 'GET',
       url: `/api/workspaces/${wsId}/schema`,
+      headers: cookieFor(wsId),
     });
     expect(schemaRes.statusCode).toBe(200);
     const tree = JSON.parse(schemaRes.body) as SchemaTree;
@@ -326,6 +350,7 @@ describe('SQL Scratchpad API integration (real MariaDB 11.4)', () => {
     const sleepPromise = ctx.app.inject({
       method: 'POST',
       url: `/api/workspaces/${wsId}/exec`,
+      headers: cookieFor(wsId),
       payload: { sql: 'SELECT SLEEP(4);', session: 'A', stopOnError: true },
     });
 
@@ -334,6 +359,7 @@ describe('SQL Scratchpad API integration (real MariaDB 11.4)', () => {
     const busyRes = await ctx.app.inject({
       method: 'POST',
       url: `/api/workspaces/${wsId}/exec`,
+      headers: cookieFor(wsId),
       payload: { sql: 'SELECT 1;', session: 'A', stopOnError: true },
     });
     expect(busyRes.statusCode).toBe(409);
@@ -342,6 +368,7 @@ describe('SQL Scratchpad API integration (real MariaDB 11.4)', () => {
     const killRes = await ctx.app.inject({
       method: 'POST',
       url: `/api/workspaces/${wsId}/sessions/A/kill`,
+      headers: cookieFor(wsId),
     });
     expect(killRes.statusCode).toBe(200);
     expect(JSON.parse(killRes.body)).toEqual({ ok: true });
@@ -382,12 +409,14 @@ describe('SQL Scratchpad API integration (real MariaDB 11.4)', () => {
     const resetRes = await ctx.app.inject({
       method: 'POST',
       url: `/api/workspaces/${wsId}/reset`,
+      headers: cookieFor(wsId),
       payload: { dataset: 'empty' },
     });
     expect(resetRes.statusCode).toBe(200);
     const schemaRes = await ctx.app.inject({
       method: 'GET',
       url: `/api/workspaces/${wsId}/schema`,
+      headers: cookieFor(wsId),
     });
     const tree = JSON.parse(schemaRes.body) as SchemaTree;
     expect(tree.tables).toEqual([]);
@@ -453,6 +482,7 @@ describe('SQL Scratchpad API integration (real MariaDB 11.4)', () => {
     const schemaRes = await ctx.app.inject({
       method: 'GET',
       url: `/api/workspaces/${wsId}/schema`,
+      headers: cookieFor(wsId),
     });
     const tree = JSON.parse(schemaRes.body) as SchemaTree;
     expect(tree.views.map((v) => v.name)).toEqual(['v_items']);
@@ -518,6 +548,7 @@ describe('SQL Scratchpad API integration (real MariaDB 11.4)', () => {
     const refused = await ctx.app.inject({
       method: 'POST',
       url: `/api/workspaces/${wsId}/import`,
+      headers: cookieFor(wsId),
       payload: { sql: 'CREATE TABLE should_not_exist (id INT);', mode: 'append' },
     });
     expect(refused.statusCode).toBe(409);
@@ -571,6 +602,7 @@ describe('SQL Scratchpad API integration (real MariaDB 11.4)', () => {
       enableRateLimit: true,
     });
     const rlCreated: string[] = [];
+    let rlCookieHeader: Record<string, string> = {};
     try {
       const wsRes = await rlCtx.app.inject({
         method: 'POST',
@@ -580,12 +612,14 @@ describe('SQL Scratchpad API integration (real MariaDB 11.4)', () => {
       expect(wsRes.statusCode).toBe(201);
       const { wsId } = JSON.parse(wsRes.body) as { wsId: string };
       rlCreated.push(wsId);
+      const rlCookie = cookieHeaderFromInject(wsRes);
+      rlCookieHeader = rlCookie ? { cookie: rlCookie } : {};
 
       // /exec > 256 KB -> 413
       const execBig = await rlCtx.app.inject({
         method: 'POST',
         url: `/api/workspaces/${wsId}/exec`,
-        headers: { 'content-type': 'application/json' },
+        headers: { 'content-type': 'application/json', ...rlCookieHeader },
         payload: JSON.stringify({ sql: 'A'.repeat(260 * 1024), session: 'A', stopOnError: true }),
       });
       expect(execBig.statusCode).toBe(413);
@@ -594,7 +628,7 @@ describe('SQL Scratchpad API integration (real MariaDB 11.4)', () => {
       const importBig = await rlCtx.app.inject({
         method: 'POST',
         url: `/api/workspaces/${wsId}/import`,
-        headers: { 'content-type': 'application/json' },
+        headers: { 'content-type': 'application/json', ...rlCookieHeader },
         payload: JSON.stringify({ mode: 'fresh', sql: 'A'.repeat(6 * 1024 * 1024 + 128) }),
       });
       expect(importBig.statusCode).toBe(413);
@@ -603,6 +637,7 @@ describe('SQL Scratchpad API integration (real MariaDB 11.4)', () => {
       const okSmall = await rlCtx.app.inject({
         method: 'POST',
         url: `/api/workspaces/${wsId}/import`,
+        headers: rlCookieHeader,
         payload: { mode: 'append', sql: `SELECT '${'x'.repeat(1200)}';` },
       });
       expect(okSmall.statusCode).toBe(200);
@@ -610,6 +645,7 @@ describe('SQL Scratchpad API integration (real MariaDB 11.4)', () => {
       const overBudget = await rlCtx.app.inject({
         method: 'POST',
         url: `/api/workspaces/${wsId}/import`,
+        headers: rlCookieHeader,
         payload: { mode: 'append', sql: `SELECT '${'y'.repeat(1200)}';` },
       });
       expect(overBudget.statusCode).toBe(429);
@@ -626,7 +662,11 @@ describe('SQL Scratchpad API integration (real MariaDB 11.4)', () => {
       expect(missingRes.statusCode).toBe(404);
     } finally {
       for (const id of rlCreated) {
-        await rlCtx.app.inject({ method: 'DELETE', url: `/api/workspaces/${id}` });
+        await rlCtx.app.inject({
+          method: 'DELETE',
+          url: `/api/workspaces/${id}`,
+          headers: rlCookieHeader,
+        });
       }
       await rlCtx.app.close();
     }
@@ -637,6 +677,7 @@ describe('SQL Scratchpad API integration (real MariaDB 11.4)', () => {
     const overCapRes = await ctx.app.inject({
       method: 'POST',
       url: `/api/workspaces/${capWs}/import`,
+      headers: cookieFor(capWs),
       payload: { mode: 'fresh', sql: overCapSql },
     });
     expect(overCapRes.statusCode).toBe(400);
@@ -661,7 +702,7 @@ describe('SQL Scratchpad API integration (real MariaDB 11.4)', () => {
     const near6MbRes = await ctx.app.inject({
       method: 'POST',
       url: `/api/workspaces/${envelopeWs}/import`,
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', ...cookieFor(envelopeWs) },
       payload: jsonPayload,
     });
     expect(near6MbRes.statusCode).toBe(200);

@@ -39,6 +39,12 @@ SQL Scratchpad relies on MariaDB's own privilege system rather than regex sandbo
 3. Resource limits are attached directly to the MariaDB account: `MAX_USER_CONNECTIONS 3`, `MAX_QUERIES_PER_HOUR 100000`, `MAX_UPDATES_PER_HOUR 100000`, `MAX_STATEMENT_TIME 5`.
 4. If the API restarts, in-memory workspace credentials are lost and the janitor drops orphaned `ws_*` databases and users on startup; the browser automatically provisions a fresh workspace on the next 404.
 
+### Workspace Ownership Cookie
+
+Knowing a `wsId` is not enough to use a workspace. On `POST /api/workspaces` the server sets an `HttpOnly; SameSite=Strict; Path=/api/workspaces` cookie named `sqlsp_ws` whose value is `base64url(HMAC-SHA256(key, wsId))`. The HMAC key is 32 random bytes generated at app start and kept only in API process memory (no env var, no file) — the same memory the workspace registry lives in, so a restart invalidates every cookie and drops every workspace together. The cookie carries `Secure` when the request is HTTPS (via `req.protocol` behind `TRUST_PROXY`) and a `Max-Age` capped at the workspace's absolute lifetime.
+
+A single pre-handler verifies the cookie with a timing-safe compare on all seven `:wsId` routes (`exec`, `import`, `reset`, `schema`, `kill`, `close`, `DELETE`). A missing, wrong, or another workspace's cookie returns exactly the same `404 WORKSPACE_NOT_FOUND` as an unknown `wsId`, so a leaked `wsId` reveals nothing. Because the cookie binds to the `wsId` rather than the client IP, a phone that changes networks keeps its workspace; the browser falls back to creating a new workspace on any `404`, the same path it already uses for an expired one.
+
 ## Dataset Cloning
 
 Template databases (`tpl_*`) are seeded once during container initialization. Cloning a template into a workspace uses:
@@ -75,7 +81,7 @@ Template databases (`tpl_*`) are seeded once during container initialization. Cl
 | `POST /api/workspaces/:wsId/import` | 6 MB, 20/h & 30 MB/h per key | Bulk-import a `.sql` script into the workspace |
 | `GET /api/workspaces/:wsId/schema` | 120/min per key | Introspect tables, columns, indexes, FKs, triggers, views |
 | `POST /api/workspaces/:wsId/sessions/:session/kill` | 60/min per key | `KILL QUERY` on a running statement |
-| `POST /api/workspaces/:wsId/close` | 60/min per key, IP-owner checked | Best-effort `sendBeacon` workspace close on `pagehide` (same teardown as `DELETE`) |
+| `POST /api/workspaces/:wsId/close` | 60/min per key, cookie-checked | Best-effort `sendBeacon` workspace close on `pagehide` (same teardown as `DELETE`) |
 | `DELETE /api/workspaces/:wsId` | 60/min per key | Drop workspace database and user (kills/waits for busy sessions first) |
 
 ## Janitor

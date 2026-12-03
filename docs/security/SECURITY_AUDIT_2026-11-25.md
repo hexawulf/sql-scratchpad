@@ -1657,3 +1657,20 @@ At the time of this follow-up the published 0.3.9 images had 29 (app) and 26 (db
 | Item | Change | Evidence |
 |---|---|---|
 | Published 0.3.9 images carried fixable CRITICAL/HIGH CVEs (new; High for supply chain, low reachability) | **Fixed.** App runtime: `apt-get upgrade` keyed to `APT_REFRESH`, npm/corepack removed (23 HIGH in npm's bundled `tar`, `undici`, `brace-expansion`; 6 HIGH in Debian `libpam*`, `libzstd1`, `zlib1g`). DB: upstream `gosu` (Go 1.24.6 stdlib, 1 CRITICAL + 25 HIGH) deleted and replaced by a `setpriv` shim in `/usr/local/sbin/gosu`; `apt-get upgrade` keyed to `APT_REFRESH`. Base digests bumped (node `f3690d9d…`, mariadb 11.4.14 `221c31c8…`); newer upstream digests alone fixed none of the findings. | Trivy 0.76.2 fixable C/H, linux/arm64 local builds: app 29 → 0, db 26 → 0; start test with compose hardening passes (entrypoint drops to `mysql` through the shim, both init scripts run, healthcheck healthy) |
+
+## Follow-up 2026-12-03 — AUTHZ-001 fixed in 0.5.0 (workspace ownership cookie)
+
+`AUTHZ-001` (asymmetric `ownerIpHash` enforcement and default-allow fallback across the
+seven `:wsId` routes) was deferred for a product/API decision. 0.5.0 closes it with the
+unified client-bound ownership model the finding recommended.
+
+| Item | Change | Evidence |
+|---|---|---|
+| Leaked-`wsId` hijack and `POST /close` vs `DELETE` asymmetry (`AUTHZ-001`, Medium) | **Fixed.** `POST /api/workspaces` sets an `HttpOnly; SameSite=Strict; Path=/api/workspaces` cookie `sqlsp_ws` = `base64url(HMAC-SHA256(key, wsId))`, with `Secure` when the request is HTTPS (`req.protocol` behind `TRUST_PROXY`) and `Max-Age` capped at the workspace absolute lifetime (`WORKSPACE_MAX_TTL_MS`, 12 h default). A single `preHandler` on all seven `:wsId` routes (`exec`, `import`, `reset`, `schema`, `kill`, `close`, `DELETE`) verifies the cookie with a timing-safe compare; a missing, wrong, or foreign cookie returns **exactly the same** `404 WORKSPACE_NOT_FOUND` (`Workspace not found or expired`) as an unknown `wsId`, so a stranger holding a leaked `wsId` gets no oracle for whether the workspace exists. `/close` now relies on the cookie instead of the IP-hash owner check (which broke roaming/mobile clients), and `DELETE` carries the same check, removing the asymmetry. | `server/src/workspace-cookie.ts`; `server/src/app.ts` (`requireWorkspaceCookie`, `POST /api/workspaces` `Set-Cookie`); `server/src/workspace-cookie.test.ts` (15 unit); `server/src/workspace-cookie.int.test.ts` (per-route no-cookie / wrong-cookie / foreign-cookie → 404 byte-identical to the unknown-`wsId` 404, own-cookie works, `Secure` on HTTPS only, beacon close); updated `hostile.int.test.ts` `/close` test to the cookie model |
+| Signing key | 32 random bytes (`crypto.randomBytes(32)`) generated at app start, kept **in process memory only** — no env variable, no file, no compose or deploy change. This is safe because the workspace registry is also in memory and `cleanupOrphans()` on boot drops every orphaned `ws_*` database and user, so a restart ends every workspace and no stale cookie can unlock one. | `server/src/app.ts` (`generateWorkspaceCookieKey`); `server/src/server.ts` → `workspace-manager.ts` `cleanupOrphans()` |
+| Out of scope for 0.5.0 (unchanged) | `wsId` rotation on `/reset`, one cookie per tab, and any CSRF change are explicitly out of scope; the existing cross-site 403 hook (`WEB-001`) is unchanged. | — |
+
+The client already falls back to creating a new workspace on any `404` (an old browser
+without the cookie, or cleared cookies, behaves exactly like an expired workspace), with a
+notice banner rather than an error toast (`web/src/App.vue` `bootstrap()`/`refreshSchema()`,
+`web/src/engines/mariadb.ts`). No production client code was changed.

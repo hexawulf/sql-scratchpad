@@ -10,7 +10,9 @@ async function loadSample(page: import('@playwright/test').Page): Promise<void> 
     await sampleBtn.click();
   }
   // Wait for the sample workspace to be ready (dataset reflects, schema loaded in the drawer).
-  await expect(page.getByTestId('dataset-select')).toHaveValue('sample-library', { timeout: 15000 });
+  await expect(page.getByTestId('dataset-select')).toHaveValue('sample-library', {
+    timeout: 15000,
+  });
 }
 
 test.describe('mobile layout (390 px)', () => {

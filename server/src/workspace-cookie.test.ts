@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   WORKSPACE_COOKIE_NAME,
+  buildWorkspaceCookieClearHeader,
   buildWorkspaceCookieHeader,
   generateWorkspaceCookieKey,
   readWorkspaceCookie,
@@ -64,13 +65,14 @@ describe('workspace ownership cookie (AUTHZ-001)', () => {
   });
 
   describe('buildWorkspaceCookieHeader', () => {
-    it('sets HttpOnly, SameSite=Strict, Path=/api/workspaces and a bounded Max-Age, Secure over HTTPS', () => {
+    it('sets HttpOnly, SameSite=Strict, Path=/api/workspaces/<wsId> and a bounded Max-Age, Secure over HTTPS', () => {
       const header = buildWorkspaceCookieHeader('VALUE', {
+        wsId: 'abcdefghijklmnopqrstuvwxyz',
         secure: true,
         maxAgeMs: 12 * 60 * 60 * 1000,
       });
       expect(header).toContain(`${WORKSPACE_COOKIE_NAME}=VALUE`);
-      expect(header).toContain('Path=/api/workspaces');
+      expect(header).toContain('Path=/api/workspaces/abcdefghijklmnopqrstuvwxyz;');
       expect(header).toContain('HttpOnly');
       expect(header).toContain('SameSite=Strict');
       expect(header).toContain('Max-Age=43200');
@@ -79,6 +81,7 @@ describe('workspace ownership cookie (AUTHZ-001)', () => {
 
     it('omits Secure over plain HTTP (LAN self-hosting)', () => {
       const header = buildWorkspaceCookieHeader('VALUE', {
+        wsId: 'abcdefghijklmnopqrstuvwxyz',
         secure: false,
         maxAgeMs: 12 * 60 * 60 * 1000,
       });
@@ -89,10 +92,21 @@ describe('workspace ownership cookie (AUTHZ-001)', () => {
 
     it('never sets a Max-Age beyond the given absolute lifetime', () => {
       const maxAgeMs = 3_600_000; // 1 h
-      const header = buildWorkspaceCookieHeader('V', { secure: false, maxAgeMs });
+      const header = buildWorkspaceCookieHeader('V', { wsId: 'w', secure: false, maxAgeMs });
       const m = /Max-Age=(\d+)/.exec(header);
       expect(m).not.toBeNull();
       expect(Number(m![1])).toBeLessThanOrEqual(maxAgeMs / 1000);
+    });
+  });
+
+  describe('buildWorkspaceCookieClearHeader', () => {
+    it('expires the cookie of exactly that workspace (same name and path, Max-Age=0)', () => {
+      const header = buildWorkspaceCookieClearHeader('abcdefghijklmnopqrstuvwxyz', true);
+      expect(header.startsWith(`${WORKSPACE_COOKIE_NAME}=;`)).toBe(true);
+      expect(header).toContain('Path=/api/workspaces/abcdefghijklmnopqrstuvwxyz;');
+      expect(header).toContain('Max-Age=0');
+      expect(header).toContain('Secure');
+      expect(buildWorkspaceCookieClearHeader('w', false)).not.toContain('Secure');
     });
   });
 

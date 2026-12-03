@@ -66,7 +66,7 @@ describe('workspace ownership cookie enforcement against real MariaDB 11.4 (AUTH
     expect(users).toEqual([]);
   });
 
-  it('sets an HttpOnly; SameSite=Strict; Path=/api/workspaces cookie on create (no Secure over plain HTTP)', async () => {
+  it('sets an HttpOnly; SameSite=Strict; Path=/api/workspaces/<wsId> cookie on create (no Secure over plain HTTP)', async () => {
     const res = await ctx.app.inject({
       method: 'POST',
       url: '/api/workspaces',
@@ -78,11 +78,13 @@ describe('workspace ownership cookie enforcement against real MariaDB 11.4 (AUTH
     expect(setCookie).toContain('sqlsp_ws=');
     expect(setCookie).toContain('HttpOnly');
     expect(setCookie).toContain('SameSite=Strict');
-    expect(setCookie).toContain('Path=/api/workspaces');
     // app.inject requests are plain HTTP -> no Secure attribute
     expect(setCookie).not.toContain('Secure');
 
     const wsId = (JSON.parse(res.body) as { wsId: string }).wsId;
+    // One cookie per workspace, scoped to its own path, so a second workspace in the same
+    // browser (a second tab) never overwrites this one's cookie.
+    expect(setCookie).toContain(`Path=/api/workspaces/${wsId};`);
     toClean.push({ wsId, cookie: cookieOf(res) });
   });
 
@@ -235,6 +237,10 @@ describe('workspace ownership cookie enforcement against real MariaDB 11.4 (AUTH
     });
     expect(res.statusCode).toBe(200);
     expect(JSON.parse(res.body)).toEqual({ ok: true });
+    // The response expires exactly this workspace's cookie, so cookies do not pile up.
+    expect(String(res.headers['set-cookie'])).toContain(
+      `sqlsp_ws=; Path=/api/workspaces/${ws.wsId}; HttpOnly; SameSite=Strict; Max-Age=0`,
+    );
     // Workspace is gone now; a second close with the same cookie is the unknown-wsId 404.
     const again = await ctx.app.inject({
       method: 'POST',
@@ -242,5 +248,18 @@ describe('workspace ownership cookie enforcement against real MariaDB 11.4 (AUTH
       headers: { cookie: ws.cookie },
     });
     expect(again.statusCode).toBe(404);
+  });
+
+  it('DELETE expires the workspace cookie too', async () => {
+    const ws = await createWs('empty');
+    const res = await ctx.app.inject({
+      method: 'DELETE',
+      url: `/api/workspaces/${ws.wsId}`,
+      headers: { cookie: ws.cookie },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(String(res.headers['set-cookie'])).toContain(
+      `sqlsp_ws=; Path=/api/workspaces/${ws.wsId}; HttpOnly; SameSite=Strict; Max-Age=0`,
+    );
   });
 });

@@ -18,13 +18,50 @@ async function storedWsId(page: import('@playwright/test').Page): Promise<string
 test.describe('workspace ownership cookie (AUTHZ-001)', () => {
   const tracked = new Set<string>();
 
-  test.afterEach(async ({ page, request }) => {
+  test.afterEach(async ({ page }) => {
     const id = await storedWsId(page);
     if (id) tracked.add(id);
     for (const w of [...tracked]) {
       tracked.delete(w);
-      await request.delete(`/api/workspaces/${w}`).catch(() => {});
+      // page.request shares the page's cookie jar, so DELETE carries the owner cookie.
+      await page.request.delete(`/api/workspaces/${w}`).catch(() => {});
     }
+  });
+
+  test('two tabs with their own workspaces both keep working (one cookie per workspace)', async ({
+    page,
+    context,
+  }) => {
+    const createdIds: string[] = [];
+    context.on('response', async (res) => {
+      if (res.request().method() === 'POST' && res.url().endsWith('/api/workspaces')) {
+        const body = (await res.json().catch(() => null)) as { wsId?: string } | null;
+        if (body?.wsId) createdIds.push(body.wsId);
+      }
+    });
+
+    // Tab A: own workspace with the sample data.
+    await page.goto('/');
+    await page.getByTestId('welcome-sample-btn').click();
+    await expect(page.getByTestId('schema-tree')).toContainText('Books', { timeout: 15000 });
+
+    // Tab B: same browser, empty storage, so it creates a second workspace (new cookie).
+    const tabB = await context.newPage();
+    await tabB.addInitScript(() => window.localStorage.clear());
+    await tabB.goto('/');
+    await tabB.getByTestId('welcome-sample-btn').click();
+    await expect(tabB.getByTestId('schema-tree')).toContainText('Books', { timeout: 15000 });
+    expect(new Set(createdIds).size).toBe(2);
+
+    // Tab A still owns its workspace: the run works and no new workspace is created.
+    await page.getByTestId('run-btn').click();
+    await expect(page.getByTestId('row-count-summary')).toContainText('Total rows loaded: 12');
+    await tabB.getByTestId('run-btn').click();
+    await expect(tabB.getByTestId('row-count-summary')).toContainText('Total rows loaded: 12');
+    expect(new Set(createdIds).size).toBe(2);
+
+    for (const w of createdIds) tracked.add(w);
+    await tabB.close();
   });
 
   test('normal flow still works end to end with the cookie set', async ({ page }) => {

@@ -30,6 +30,7 @@ import { ImportByteBudget, ImportEngine } from './import-engine.js';
 import { introspectWorkspaceSchema } from './schema-introspector.js';
 import { applySecurityHeaders, registerStaticSpa } from './static.js';
 import {
+  buildWorkspaceCookieClearHeader,
   buildWorkspaceCookieHeader,
   generateWorkspaceCookieKey,
   readWorkspaceCookie,
@@ -414,6 +415,7 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
       void reply.header(
         'set-cookie',
         buildWorkspaceCookieHeader(cookieValue, {
+          wsId: created.wsId,
           secure: req.protocol === 'https',
           maxAgeMs: config.WORKSPACE_MAX_TTL_MS,
         }),
@@ -630,10 +632,14 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
       config: rateLimitEnabled ? { rateLimit: { max: 60, timeWindow: '1 minute' } } : undefined,
       preHandler: requireWorkspaceCookie,
     },
-    async (req): Promise<OkResponse> => {
+    async (req, reply): Promise<OkResponse> => {
       // Ownership is now proven by the sqlsp_ws cookie (checked in the preHandler above),
       // which replaces the IP-hash owner check that broke roaming/mobile clients (AUTHZ-001).
       await workspaceManager.deleteWorkspace(req.params.wsId);
+      void reply.header(
+        'set-cookie',
+        buildWorkspaceCookieClearHeader(req.params.wsId, req.protocol === 'https'),
+      );
       req.log.info(
         {
           event: 'workspace.delete',
@@ -653,8 +659,12 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
       config: rateLimitEnabled ? { rateLimit: { max: 60, timeWindow: '1 minute' } } : undefined,
       preHandler: requireWorkspaceCookie,
     },
-    async (req): Promise<OkResponse> => {
+    async (req, reply): Promise<OkResponse> => {
       await workspaceManager.deleteWorkspace(req.params.wsId);
+      void reply.header(
+        'set-cookie',
+        buildWorkspaceCookieClearHeader(req.params.wsId, req.protocol === 'https'),
+      );
       req.log.info(
         {
           event: 'workspace.delete',

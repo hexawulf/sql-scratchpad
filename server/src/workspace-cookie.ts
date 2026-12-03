@@ -11,7 +11,15 @@ import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
  */
 
 export const WORKSPACE_COOKIE_NAME = 'sqlsp_ws';
-const COOKIE_PATH = '/api/workspaces';
+
+/**
+ * Each workspace gets its own cookie, scoped to its own path. The browser then sends only
+ * the matching cookie to /api/workspaces/<wsId>/..., and creating a second workspace (a
+ * second tab) never overwrites the first one's cookie.
+ */
+export function workspaceCookiePath(wsId: string): string {
+  return `/api/workspaces/${wsId}`;
+}
 
 /** 32 random bytes, generated at app start, in memory only. No env var, no file. */
 export function generateWorkspaceCookieKey(): Buffer {
@@ -47,6 +55,8 @@ export function verifyWorkspaceCookie(
 }
 
 export interface BuildCookieOptions {
+  /** The workspace the cookie belongs to; sets Path=/api/workspaces/<wsId>. */
+  wsId: string;
   /** Emit the Secure attribute (HTTPS requests only). */
   secure: boolean;
   /** Absolute workspace lifetime in ms; Max-Age never exceeds it. */
@@ -55,18 +65,36 @@ export interface BuildCookieOptions {
 
 /**
  * Build a Set-Cookie header value for the workspace cookie.
- * HttpOnly; SameSite=Strict; Path=/api/workspaces; Secure only over HTTPS.
+ * HttpOnly; SameSite=Strict; Path=/api/workspaces/<wsId>; Secure only over HTTPS.
  */
 export function buildWorkspaceCookieHeader(value: string, options: BuildCookieOptions): string {
   const maxAgeSec = Math.max(0, Math.floor(options.maxAgeMs / 1000));
   const parts = [
     `${WORKSPACE_COOKIE_NAME}=${value}`,
-    `Path=${COOKIE_PATH}`,
+    `Path=${workspaceCookiePath(options.wsId)}`,
     'HttpOnly',
     'SameSite=Strict',
     `Max-Age=${maxAgeSec}`,
   ];
   if (options.secure) {
+    parts.push('Secure');
+  }
+  return parts.join('; ');
+}
+
+/**
+ * Set-Cookie value that removes a workspace's cookie (same name and path, Max-Age=0).
+ * Sent when the workspace is closed or deleted, so cookies do not pile up.
+ */
+export function buildWorkspaceCookieClearHeader(wsId: string, secure: boolean): string {
+  const parts = [
+    `${WORKSPACE_COOKIE_NAME}=`,
+    `Path=${workspaceCookiePath(wsId)}`,
+    'HttpOnly',
+    'SameSite=Strict',
+    'Max-Age=0',
+  ];
+  if (secure) {
     parts.push('Secure');
   }
   return parts.join('; ');

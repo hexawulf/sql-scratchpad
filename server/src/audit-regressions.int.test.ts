@@ -20,7 +20,12 @@ const LOCK_NAME = 'sqlsp_audit_regression_lock';
 
 describe('audit regressions against real MariaDB 11.4', () => {
   let ctx: AppContext;
-  const created = new Map<string, string>();
+  const created = new Map<string, { ip: string; cookie?: string }>();
+
+  function cookieHeader(wsId: string): Record<string, string> {
+    const c = created.get(wsId)?.cookie;
+    return c ? { cookie: c } : {};
+  }
 
   async function createWs(dataset = 'empty', remoteAddress = CLIENT_IP) {
     const res = await ctx.app.inject({
@@ -31,7 +36,11 @@ describe('audit regressions against real MariaDB 11.4', () => {
     });
     if (res.statusCode === 201) {
       const body = JSON.parse(res.body) as { wsId: string; database: string };
-      created.set(body.wsId, remoteAddress);
+      const c = res.cookies.find((x) => x.name === 'sqlsp_ws');
+      created.set(body.wsId, {
+        ip: remoteAddress,
+        cookie: c ? `${c.name}=${c.value}` : undefined,
+      });
       return { status: res.statusCode, ...body };
     }
     return { status: res.statusCode, wsId: '', database: '' };
@@ -42,6 +51,7 @@ describe('audit regressions against real MariaDB 11.4', () => {
       method: 'POST',
       url: `/api/workspaces/${wsId}/exec`,
       remoteAddress: CLIENT_IP,
+      headers: cookieHeader(wsId),
       payload: { sql, session: 'A', stopOnError },
     });
     expect(res.statusCode, res.body).toBe(200);
@@ -66,9 +76,14 @@ describe('audit regressions against real MariaDB 11.4', () => {
   });
 
   afterEach(async () => {
-    for (const [wsId, ip] of [...created]) {
+    for (const [wsId, meta] of [...created]) {
       created.delete(wsId);
-      await ctx.app.inject({ method: 'DELETE', url: `/api/workspaces/${wsId}`, remoteAddress: ip });
+      await ctx.app.inject({
+        method: 'DELETE',
+        url: `/api/workspaces/${wsId}`,
+        remoteAddress: meta.ip,
+        headers: meta.cookie ? { cookie: meta.cookie } : {},
+      });
     }
   });
 
@@ -127,6 +142,7 @@ describe('audit regressions against real MariaDB 11.4', () => {
       method: 'POST',
       url: `/api/workspaces/${ws.wsId}/import`,
       remoteAddress: CLIENT_IP,
+      headers: cookieHeader(ws.wsId),
       payload: {
         mode: 'append',
         sql: "CREATE TABLE ok_before (id INT);\nCREATE TABLE dd2 (id INT) DATA DIRECTORY = '/tmp';\n",
@@ -149,6 +165,7 @@ describe('audit regressions against real MariaDB 11.4', () => {
       method: 'POST',
       url: `/api/workspaces/${ws.wsId}/import`,
       remoteAddress: CLIENT_IP,
+      headers: cookieHeader(ws.wsId),
       payload: { mode: 'append', sql: `/*!50003 SELECT GET_LOCK('${LOCK_NAME}', 0) */;\n` },
     });
     expect(imp.statusCode, imp.body).toBe(200);

@@ -9,13 +9,36 @@
     />
     <link rel="canonical" href="https://sql-scratchpad.com/" />
     <meta name="theme-color" content="#0d9488" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="SQL Scratchpad" />
+    <meta property="og:title" content="SQL Scratchpad — a SQL playground in your browser" />
+    <meta
+      property="og:description"
+      content="A lightweight SQL playground in the browser with a desktop-style layout, backed by real MariaDB 11.4 LTS isolated workspaces."
+    />
+    <meta property="og:url" content="https://sql-scratchpad.com/" />
+    <meta name="twitter:card" content="summary" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="icon" href="/favicon.ico" sizes="any" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <title>SQL Scratchpad</title>
   </head>
   <body>
-    <div id="app"></div>
+    <div id="app">
+      <!-- Static intro for crawlers and slow loads; Vue replaces it on mount. -->
+      <main id="static-intro">
+        <h1>SQL Scratchpad — a SQL playground in your browser</h1>
+        <p>
+          SQL Scratchpad is a lightweight online SQL playground with a desktop-style layout: a
+          schema tree, a multi-tab SQL editor and a result grid. Every workspace runs on a real
+          MariaDB 11.4 LTS database that is isolated from everyone else's.
+        </p>
+        <p>
+          Start from the built-in sample library dataset or an empty database, or import your own
+          .sql script, and practise queries, joins and transactions without installing anything.
+        </p>
+      </main>
+    </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

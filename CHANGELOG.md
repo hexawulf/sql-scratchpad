@@ -6,7 +6,7 @@ All notable changes to SQL Scratchpad are documented in this file.
 
 ## [0.5.1] - 2026-12-08
 
-Search and AI-agent release. No API, schema or database image change: the app image moves to 0.5.1 and `0xwulf/sql-scratchpad-db` stays on 0.5.0.
+Search and AI-agent release. No API or schema change. Both images are published as 0.5.1; `0xwulf/sql-scratchpad-db` is a rebuild of the same MariaDB 11.4.14 with a fresh OS-package layer.
 
 ### Added
 

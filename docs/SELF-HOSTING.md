@@ -2,7 +2,7 @@
 
 SQL Scratchpad runs as two prebuilt multi-arch (`linux/amd64`, `linux/arm64`) Docker images published on Docker Hub — no local Node.js or build toolchain is required:
 
-- **`0xwulf/sql-scratchpad-db:0.5.0`** — MariaDB 11.4 LTS with conservative memory settings and the `sample-library` template database.
+- **`0xwulf/sql-scratchpad-db:0.5.1`** — MariaDB 11.4 LTS with conservative memory settings and the `sample-library` template database.
 - **`0xwulf/sql-scratchpad:0.5.1`** — Node 24 Fastify API + prebuilt Vue 3 static SPA.
 
 ## Resource Requirements

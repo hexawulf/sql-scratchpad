@@ -4,6 +4,19 @@ All notable changes to SQL Scratchpad are documented in this file.
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-08
+
+Search and AI-agent release. No API, schema or database image change: the app image moves to 0.5.1 and `0xwulf/sql-scratchpad-db` stays on 0.5.0.
+
+### Added
+
+- **`/llms.txt`** ([llmstxt.org](https://llmstxt.org) format): a short summary of SQL Scratchpad for AI search engines and agents, with links to the architecture, self-hosting, security policy and latest audit. It ships from `web/public` and is served as `text/plain` before the SPA fallback (#31).
+- **Static intro and Open Graph tags:** `web/index.html` carries a static `h1` and intro for crawlers and Open Graph/Twitter tags for link previews (#27).
+
+### Dependencies
+
+- Dev only: `cross-spawn` 7.0.6 → 7.1.2 (#24).
+
 ## [0.5.0] - 2026-12-03
 
 Feature + security release: a workspace ownership cookie that closes the deferred AUTHZ-001 finding, and a responsive mobile layout below 768 px.

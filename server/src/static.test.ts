@@ -38,6 +38,7 @@ describe('registerStaticSpa', () => {
     writeFileSync(join(tempDir, '.git', 'config'), '[core]\n\trepositoryformatversion = 0\n');
     writeFileSync(join(tempDir, 'assets', '.hidden'), 'TOPSECRET\n');
     writeFileSync(join(tempDir, 'robots.txt'), readFileSync(resolve(webRoot, 'public/robots.txt')));
+    writeFileSync(join(tempDir, 'llms.txt'), readFileSync(resolve(webRoot, 'public/llms.txt')));
     writeFileSync(
       join(tempDir, 'sitemap.xml'),
       readFileSync(resolve(webRoot, 'public/sitemap.xml')),
@@ -137,6 +138,13 @@ describe('registerStaticSpa', () => {
       expect(robotsHead.statusCode).toBe(200);
       expect(robotsHead.headers['content-type']).toBe('text/plain; charset=utf-8');
       expect(robotsHead.rawPayload.length).toBe(0);
+
+      const llms = await app.inject({ method: 'GET', url: '/llms.txt' });
+      expect(llms.statusCode).toBe(200);
+      expect(llms.headers['content-type']).toBe('text/plain; charset=utf-8');
+      expect(llms.body.startsWith('# SQL Scratchpad\n\n> ')).toBe(true);
+      expect(llms.body).not.toMatch(/\]\((?!https:\/\/)/);
+      expect(llms.body).not.toContain('<!doctype html>');
 
       const sitemap = await app.inject({ method: 'GET', url: '/sitemap.xml' });
       expect(sitemap.statusCode).toBe(200);

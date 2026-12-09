@@ -1,3 +1,5 @@
+export const MAX_IMPORT_BYTES = 6 * 1024 * 1024;
+
 interface FilePickerWindow extends Window {
   showOpenFilePicker?: (options?: {
     multiple?: boolean;

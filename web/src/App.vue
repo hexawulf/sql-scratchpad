@@ -35,7 +35,7 @@ import {
   formatNoticeLine,
   formatStatementStatusLines,
 } from './utils/status-format';
-import { openSqlFile, saveSqlFile } from './utils/sql-file';
+import { MAX_IMPORT_BYTES, openSqlFile, saveSqlFile } from './utils/sql-file';
 import { syncSplitterAria } from './utils/splitter-aria';
 import SchemaTree from './components/SchemaTree.vue';
 import SqlEditor from './components/SqlEditor.vue';
@@ -116,7 +116,6 @@ const handleMobileMediaChange = (e: MediaQueryListEvent | MediaQueryList): void 
   }
 };
 
-const MAX_IMPORT_BYTES = 6 * 1024 * 1024;
 const MAX_OPEN_IN_EDITOR_BYTES = 256 * 1024;
 
 const importFileInputRef = ref<HTMLInputElement | null>(null);

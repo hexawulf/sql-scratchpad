@@ -4,6 +4,14 @@ All notable changes to SQL Scratchpad are documented in this file.
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-12-10
+
+Maintenance release. No API or schema change. Both images are published as 0.5.2; `0xwulf/sql-scratchpad-db` is a rebuild of the same MariaDB 11.4.14 with a fresh OS-package layer.
+
+### Changed
+
+- **Shared import size limit constant:** exported `MAX_IMPORT_BYTES` (6 MB) once from `web/src/utils/sql-file.ts` and imported it in both `web/src/App.vue` and `web/src/components/ImportModal.vue` so the read-ahead check and modal warning cannot drift (#34).
+
 ## [0.5.1] - 2026-12-08
 
 Search and AI-agent release. No API or schema change. Both images are published as 0.5.1; `0xwulf/sql-scratchpad-db` is a rebuild of the same MariaDB 11.4.14 with a fresh OS-package layer.

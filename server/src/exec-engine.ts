@@ -586,7 +586,7 @@ function normalizeCellValue(val: unknown): unknown {
   return val;
 }
 
-function isConnectionLostError(err: { code?: string; fatal?: boolean }): boolean {
+export function isConnectionLostError(err: { code?: string; fatal?: boolean }): boolean {
   if (err.fatal) return true;
   return (
     err.code === 'PROTOCOL_CONNECTION_LOST' ||

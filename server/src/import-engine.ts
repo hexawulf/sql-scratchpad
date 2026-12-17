@@ -12,6 +12,7 @@ import type { AppConfig } from './config.js';
 import { ApiError } from './errors.js';
 import {
   checkDenylistDetail,
+  isConnectionLostError,
   onRawConnectionFailure,
   splitMariaDbStatements,
   stripCommentsAndLiterals,
@@ -406,16 +407,6 @@ export function buildImportErrorHint(
     return `Current dataset is '${dataset}'. This script references a table that doesn't exist — it may be a query script. Open it in an editor tab instead, or import the schema script first.`;
   }
   return `Current dataset is '${dataset}'. This statement references a table that doesn't exist — check that the schema was imported in the right order or select the expected dataset first.`;
-}
-
-function isConnectionLostError(err: { code?: string; fatal?: boolean }): boolean {
-  if (err.fatal) return true;
-  return (
-    err.code === 'PROTOCOL_CONNECTION_LOST' ||
-    err.code === 'ECONNRESET' ||
-    err.code === 'EPIPE' ||
-    err.code === 'PROTOCOL_ENQUEUE_AFTER_FATAL_ERROR'
-  );
 }
 
 interface TableNameRow extends RowDataPacket {

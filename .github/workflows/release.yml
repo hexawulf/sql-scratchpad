@@ -170,7 +170,7 @@ jobs:
       - name: Upload Trivy results (app amd64)
         if: always() && steps.trivy.outcome == 'success'
         continue-on-error: true
-        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: ${{ runner.temp }}/trivy/app-amd64.sarif
           category: trivy-image-app-amd64
@@ -178,7 +178,7 @@ jobs:
       - name: Upload Trivy results (app arm64)
         if: always() && steps.trivy.outcome == 'success'
         continue-on-error: true
-        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: ${{ runner.temp }}/trivy/app-arm64.sarif
           category: trivy-image-app-arm64
@@ -186,7 +186,7 @@ jobs:
       - name: Upload Trivy results (db amd64)
         if: always() && steps.trivy.outcome == 'success'
         continue-on-error: true
-        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: ${{ runner.temp }}/trivy/db-amd64.sarif
           category: trivy-image-db-amd64
@@ -194,7 +194,7 @@ jobs:
       - name: Upload Trivy results (db arm64)
         if: always() && steps.trivy.outcome == 'success'
         continue-on-error: true
-        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: ${{ runner.temp }}/trivy/db-arm64.sarif
           category: trivy-image-db-arm64

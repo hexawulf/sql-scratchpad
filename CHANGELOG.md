@@ -4,6 +4,22 @@ All notable changes to SQL Scratchpad are documented in this file.
 
 ## [Unreleased]
 
+## [0.5.3] - 2026-12-25
+
+Dependency security release. No API or schema change. Both images are published as 0.5.3; `0xwulf/sql-scratchpad-db` is a rebuild of the same MariaDB 11.4.14 with a fresh OS-package layer.
+
+### Security
+
+- **`mysql2` 3.24.6 → 3.27.0:** fixes unsafe client-side escaping when a session uses the `NO_BACKSLASH_ESCAPES` SQL mode ([GHSA-f763-mv98-7rv9](https://github.com/advisories/GHSA-f763-mv98-7rv9)). No way to reach it was found in SQL Scratchpad: the app escapes values only on its own admin connection, where that mode is off (#40).
+
+### Changed
+
+- The exec and import engines share one check for a lost database connection (#39).
+
+### Dependencies
+
+- Runtime: `fastify` 5.12.10, `vue` 3.5.47, `@codemirror/view` 6.44.3, `sql-formatter` 15.10.1, `@tanstack/vue-virtual` 3.14.3. The rest are development tools and CI actions (#37, #40).
+
 ## [0.5.2] - 2026-12-10
 
 Maintenance release. No API or schema change. Both images are published as 0.5.2; `0xwulf/sql-scratchpad-db` is a rebuild of the same MariaDB 11.4.14 with a fresh OS-package layer.

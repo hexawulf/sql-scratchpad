@@ -166,8 +166,8 @@ const ISOLATION_LEVELS: IsolationLevel[] = [
 .drawer-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 40;
-  background: rgba(0, 0, 0, 0.35);
+  z-index: 70;
+  background: rgba(0, 0, 0, 0.45);
   display: flex;
   justify-content: flex-end;
 }

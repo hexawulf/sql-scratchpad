@@ -60,6 +60,10 @@ import TabBar from './components/TabBar.vue';
 import SettingsDrawer from './components/SettingsDrawer.vue';
 import AboutModal from './components/AboutModal.vue';
 import ImportModal from './components/ImportModal.vue';
+import MobileMenu, { type ActionGroup, type AppAction } from './components/MobileMenu.vue';
+import SchemaDrawer from './components/SchemaDrawer.vue';
+import { MAX_OPEN_IN_EDITOR_BYTES, useImportDialog } from './composables/use-import-dialog';
+import { useWindowSync } from './composables/use-window-sync';
 
 const loadShare = () => import('./components/share');
 const ShareModal = defineAsyncComponent(async () => (await loadShare()).ShareModal);
@@ -119,39 +123,18 @@ const aboutOpen = ref(false);
 
 // --- Mobile layout (< 768 px) state ---
 const isMobile = ref(false);
-const mobileMenuOpen = ref(false);
 const schemaDrawerOpen = ref(false);
 const statusLogExpanded = ref(false);
-const moreBtnRef = ref<HTMLButtonElement | null>(null);
-const mobileMenuRef = ref<HTMLDivElement | null>(null);
 const schemaBtnRef = ref<HTMLButtonElement | null>(null);
-const schemaDrawerRef = ref<HTMLDivElement | null>(null);
 let mobileMediaQuery: MediaQueryList | null = null;
 const handleMobileMediaChange = (e: MediaQueryListEvent | MediaQueryList): void => {
   isMobile.value = e.matches;
-  if (!isMobile.value) {
-    // Leaving mobile: close any mobile-only overlays so desktop is unaffected.
-    mobileMenuOpen.value = false;
-    schemaDrawerOpen.value = false;
-  }
+  if (!e.matches) schemaDrawerOpen.value = false;
 };
 
-const MAX_OPEN_IN_EDITOR_BYTES = 256 * 1024;
-
-const importFileInputRef = ref<HTMLInputElement | null>(null);
-const pendingImportFile = ref<File | null>(null);
-const pendingImportSql = ref<string | null>(null);
-const pendingImportQueryOnly = ref(false);
-const importModalOpen = ref(false);
 const importing = ref(false);
 const exporting = ref(false);
-const importModalError = ref<string | null>(null);
 const lastImportSummary = ref<ImportSummaryRecord | null>(null);
-
-const canOpenPendingInEditor = computed(() => {
-  const file = pendingImportFile.value;
-  return file !== null && file.size <= MAX_OPEN_IN_EDITOR_BYTES;
-});
 
 const shareOpen = ref(false);
 const sharedQuery = ref<SharedQuery | null>(null);
@@ -181,9 +164,8 @@ const rowResultSets = computed(() =>
 );
 
 const activeResult = computed<StatementResult | null>(() => {
-  if (rowResultSets.value.length === 0) return null;
   const matched = rowResultSets.value.find((item) => item.idx === selectedResultIdx.value);
-  return (matched ?? rowResultSets.value[rowResultSets.value.length - 1])?.res ?? null;
+  return (matched ?? rowResultSets.value.at(-1))?.res ?? null;
 });
 
 function pushStatus(entry: Omit<StatusLogEntry, 'id'>): void {
@@ -202,144 +184,20 @@ watch(
   { immediate: true },
 );
 
-/** Tabs in which the visitor has typed in this window. */
-const typedTabs = new Set<string>();
-let closedTabs = persisted?.closedTabs ?? [];
-let historyClearedAt = persisted?.historyClearedAt ?? '';
-
-function touch(tab: EditorTab): void {
-  tab.edited = Math.max(Date.now(), tab.edited + 1);
-}
-
-/** Takes over what another window has saved. Returns true if this one has something to add. */
-function mergeStored(stored: Shared): boolean {
-  const active = activeTabId.value;
-  const mine = {
-    tabs: tabs.value,
-    closedTabs,
-    history: historyEntries.value,
-    historyClearedAt,
-  };
-  const merged = mergeWindows(mine, stored, typedTabs.has(active) ? active : null, makeTabId);
-  const differs = (a: unknown, b: unknown): boolean => JSON.stringify(a) !== JSON.stringify(b);
-  if (differs(merged.tabs, tabs.value)) tabs.value = merged.tabs;
-  if (differs(merged.history, historyEntries.value)) historyEntries.value = merged.history;
-  ({ closedTabs, historyClearedAt } = merged);
-  if (merged.moved) {
-    typedTabs.add(merged.moved.to);
-    editorRef.value?.renameShownTab(merged.moved.to);
-    activeTabId.value = merged.moved.to;
-  } else if (!merged.tabs.some((t) => t.id === active)) {
-    activeTabId.value = merged.tabs[0]!.id;
-  }
-  const content = (from: Shared): unknown[] => [
-    from.tabs.map(({ id, edited }) => `${id} ${edited}`).sort(),
-    from.closedTabs,
-    from.history,
-    from.historyClearedAt,
-  ];
-  return differs(content(merged), content(stored));
-}
-
-const dbEdited = ref(persisted?.dbEdited ?? 0);
-let schemaEdited = persisted?.schemaEdited ?? 0;
-
-const databaseState = () => ({
-  wsId: wsId.value,
-  dataset: currentDataset.value,
-  dbChanged: dbChanged.value,
-  txOpen: txOpen.value,
-  dbEdited: dbEdited.value,
-  schemaEdited,
-});
-type DatabaseState = ReturnType<typeof databaseState>;
-
-function setDatabaseState(state: DatabaseState): void {
-  wsId.value = state.wsId;
-  currentDataset.value = state.dataset;
-  dbChanged.value = state.dbChanged;
-  txOpen.value = state.txOpen;
-  dbEdited.value = state.dbEdited;
-  schemaEdited = state.schemaEdited;
-}
-
-/** Another window has changed the database, or has a new one: this window uses it too. */
-function takeOverDatabase(): void {
-  const stored = loadPersistedState();
-  if (!stored?.wsId || stored.dbEdited <= dbEdited.value) return;
-  const isOther = stored.wsId !== wsId.value;
-  const readTables = isOther || stored.schemaEdited !== schemaEdited;
-  if (isOther) {
-    adapter.leaveWithBeacon();
-    adapter.attach(stored.wsId);
-  }
-  setDatabaseState(stored);
-  if (readTables) void refreshSchema(false);
-}
-
-/** Notes what this window did to the database, so that the other windows follow. */
-function noteDatabase(
-  change: Partial<Pick<DatabaseState, 'wsId' | 'dataset' | 'dbChanged' | 'txOpen'>>,
-  tablesChanged: boolean,
-): void {
-  if (change.wsId === undefined) takeOverDatabase();
-  // The fraction keeps two windows apart that open at the same moment.
-  const now = Math.max(Date.now() + Math.random(), dbEdited.value + 1);
-  setDatabaseState({
-    ...databaseState(),
-    ...change,
-    dbEdited: now,
-    ...(tablesChanged ? { schemaEdited: now } : {}),
-  });
-}
-
-/** Set while this window only takes over what is stored, which it must not write again. */
-let nothingToSave = false;
-
-function persistNow(): void {
-  if (nothingToSave) return;
-  const stored = loadPersistedState();
-  if (stored) mergeStored(stored);
-  const mine = databaseState();
-  const { wsId, dataset, dbChanged, txOpen, dbEdited, schemaEdited } =
-    stored && stored.dbEdited > mine.dbEdited ? stored : mine;
-  savePersistedState({
-    engine: 'mariadb',
-    wsId,
-    dataset,
-    dbChanged,
-    txOpen,
-    dbEdited,
-    schemaEdited,
-    tabs: tabs.value,
-    closedTabs,
-    activeTab: activeTabId.value,
-    history: historyEntries.value,
-    historyClearedAt,
-    settings: { ...settings },
-  });
-}
-
-/** The other windows of this browser use the same database and the same session. */
-function handleOtherWindow(event: StorageEvent): void {
-  if (event.key !== STORAGE_KEY || event.newValue === null) return;
-  const stored = loadPersistedState();
-  if (!stored) return;
-  nothingToSave = !mergeStored(stored);
-  void nextTick(() => (nothingToSave = false));
-  Object.assign(settings, stored.settings);
-  void followDatabase();
-}
-
-async function followDatabase(): Promise<void> {
-  await waitForBootstrap();
-  if (!running.value) takeOverDatabase(); // otherwise when the run ends
-}
-
-watch([dbEdited, tabs, activeTabId, historyEntries, settings], persistNow, { deep: true });
-watch(running, (now) => {
-  if (!now) void followDatabase();
-});
+const { noteDatabase, noteTyped, noteClosed, clearHistory } = useWindowSync(
+  persisted,
+  { wsId, currentDataset, dbChanged, txOpen, running, tabs, activeTabId, historyEntries, settings },
+  {
+    ready: waitForBootstrap,
+    makeTabId,
+    renameShownTab: (id) => editorRef.value?.renameShownTab(id),
+    refreshSchema: () => void refreshSchema(false),
+    changeWorkspace: (id) => {
+      adapter.leaveWithBeacon();
+      adapter.attach(id);
+    },
+  },
+);
 
 async function waitForBootstrap(): Promise<void> {
   if (bootstrapPromise) {
@@ -379,6 +237,25 @@ async function recreateWorkspaceWithNotice(datasetId = currentDataset.value): Pr
   await refreshSchema(false);
 }
 
+async function recreateOrReport(): Promise<void> {
+  try {
+    await recreateWorkspaceWithNotice();
+  } catch (err) {
+    surfaceApiError('Workspace creation failed', err, { workspaceFailed: true });
+  }
+}
+
+/** Runs a call again in a fresh workspace if the old one has expired. */
+async function orRecreate<T>(call: () => Promise<T>, datasetId?: string): Promise<T> {
+  try {
+    return await call();
+  } catch (err) {
+    if (!(err instanceof WorkspaceExpiredError)) throw err;
+    await recreateWorkspaceWithNotice(datasetId);
+    return call();
+  }
+}
+
 async function refreshSchema(allowAutoRecreate = true, waitBootstrap = false): Promise<void> {
   if (waitBootstrap) {
     await waitForBootstrap();
@@ -388,14 +265,7 @@ async function refreshSchema(allowAutoRecreate = true, waitBootstrap = false): P
     schema.value = await adapter.schema();
     workspaceError.value = null;
   } catch (err) {
-    if (err instanceof WorkspaceExpiredError && allowAutoRecreate) {
-      try {
-        await recreateWorkspaceWithNotice();
-      } catch (recreateErr) {
-        surfaceApiError('Workspace creation failed', recreateErr, { workspaceFailed: true });
-      }
-      return;
-    }
+    if (err instanceof WorkspaceExpiredError && allowAutoRecreate) return recreateOrReport();
     schema.value = null; // The tree on the screen may be from before a reset.
     surfaceApiError('Failed to load schema', err, { workspaceFailed: true });
   } finally {
@@ -441,14 +311,7 @@ async function bootstrap(): Promise<void> {
       return;
     } catch (err) {
       schemaLoading.value = false;
-      if (err instanceof WorkspaceExpiredError) {
-        try {
-          await recreateWorkspaceWithNotice();
-        } catch (recreateErr) {
-          surfaceApiError('Workspace creation failed', recreateErr, { workspaceFailed: true });
-        }
-        return;
-      }
+      if (err instanceof WorkspaceExpiredError) return recreateOrReport();
       surfaceApiError('Reconnect error', err, { workspaceFailed: true });
       return;
     }
@@ -493,32 +356,20 @@ async function executeSql(
     pushStatus(formatNoticeLine(`Session toggle: ${trimmed}`, 'notice'));
   }
 
-  const runOnce = async (): Promise<ExecResponse> => {
-    return adapter.exec({
-      sql: trimmed,
-      session: 'A',
-      stopOnError: settings.stopOnError,
-      settings: currentSessionSettings(),
-    });
-  };
-
   try {
     if (!adapter.getWorkspaceId()) {
       await openWorkspace(currentDataset.value);
       await refreshSchema(false);
     }
 
-    let response: ExecResponse;
-    try {
-      response = await runOnce();
-    } catch (err) {
-      if (err instanceof WorkspaceExpiredError) {
-        await recreateWorkspaceWithNotice();
-        response = await runOnce();
-      } else {
-        throw err;
-      }
-    }
+    const response = await orRecreate(() =>
+      adapter.exec({
+        sql: trimmed,
+        session: 'A',
+        stopOnError: settings.stopOnError,
+        settings: currentSessionSettings(),
+      }),
+    );
 
     errorBanner.value = null;
     workspaceError.value = null;
@@ -553,11 +404,9 @@ async function executeSql(
       errorLine.value = Math.max(1, firstErr.startLine + lineOffset);
     }
 
-    const rowSets = response.results
-      .map((res, idx) => ({ res, idx }))
-      .filter((item) => item.res.kind === 'rows');
-    if (rowSets.length > 0) {
-      selectedResultIdx.value = rowSets[rowSets.length - 1]!.idx;
+    const lastRowSet = rowResultSets.value.at(-1);
+    if (lastRowSet) {
+      selectedResultIdx.value = lastRowSet.idx;
       resultTab.value = 'grid';
     } else if (firstErr) {
       resultTab.value = 'messages';
@@ -642,53 +491,6 @@ async function handleWelcomePickSample(): Promise<void> {
   await resetWorkspaceTo('sample-library');
 }
 
-function triggerImportPicker(): void {
-  if (running.value || importing.value) return;
-  const input = importFileInputRef.value;
-  if (!input) return;
-  input.value = '';
-  input.click();
-}
-
-function handleImportInputChange(event: Event): void {
-  const input = event.target as HTMLInputElement;
-  const file = input.files?.[0];
-  if (file) {
-    handleImportFileSelected(file);
-  }
-}
-
-function handleImportFileSelected(file: File): void {
-  if (running.value || importing.value) return;
-  pendingImportFile.value = file;
-  pendingImportSql.value = null;
-  pendingImportQueryOnly.value = false;
-  importModalError.value = null;
-  importModalOpen.value = true;
-
-  if (file.size <= MAX_IMPORT_BYTES) {
-    void file
-      .text()
-      .then((text) => {
-        if (pendingImportFile.value !== file) return;
-        pendingImportSql.value = text;
-        pendingImportQueryOnly.value = isQueryOnlyScript(text);
-      })
-      .catch(() => {
-        // Defer read errors to confirm/open action
-      });
-  }
-}
-
-function handleCloseImportModal(): void {
-  if (importing.value) return;
-  importModalOpen.value = false;
-  pendingImportFile.value = null;
-  pendingImportSql.value = null;
-  pendingImportQueryOnly.value = false;
-  importModalError.value = null;
-}
-
 function openTab(title: string, sql: string, origin?: EditorTab['origin']): void {
   const tab: EditorTab = { id: makeTabId(), title, sql, cursor: 0, edited: Date.now() };
   if (origin) tab.origin = origin;
@@ -703,31 +505,14 @@ function openSqlInEditorTab(fileName: string, content: string): void {
   pushStatus(formatNoticeLine(`Opened ${fileName}.`, 'notice'));
 }
 
-async function handleOpenPendingImportInEditor(): Promise<void> {
-  const file = pendingImportFile.value;
-  if (!file || importing.value) return;
-  try {
-    const sqlText = pendingImportSql.value ?? (await file.text());
-    openSqlInEditorTab(file.name, sqlText);
-    handleCloseImportModal();
-  } catch (err) {
-    importModalError.value = (err as Error).message || `Failed to read ${file.name}`;
-  }
-}
-
-async function handleConfirmImport(mode: ImportMode): Promise<void> {
-  const file = pendingImportFile.value;
-  if (!file) return;
-  await waitForBootstrap();
-  if (importing.value || running.value) return;
-  const sqlText = pendingImportSql.value ?? (await file.text());
-  importModalError.value = await importScript(file.name, sqlText, mode);
-  if (importModalError.value !== null) return;
-  importModalOpen.value = false;
-  pendingImportFile.value = null;
-  pendingImportSql.value = null;
-  pendingImportQueryOnly.value = false;
-}
+const importDialog = useImportDialog({
+  running,
+  importing,
+  ready: waitForBootstrap,
+  openInEditor: openSqlInEditorTab,
+  run: importScript,
+});
+const { input: importInput, file: importFile } = importDialog;
 
 /** Returns the message if the script could not be sent. Errors in the script are in Messages. */
 async function importScript(
@@ -744,20 +529,10 @@ async function importScript(
     if (!adapter.getWorkspaceId()) {
       await openWorkspace(targetDataset);
     }
-    const runImportOnce = async (): Promise<ImportResponse> =>
-      adapter.importSql({ sql: sqlText, mode });
-
-    let response: ImportResponse;
-    try {
-      response = await runImportOnce();
-    } catch (err) {
-      if (err instanceof WorkspaceExpiredError) {
-        await recreateWorkspaceWithNotice(targetDataset);
-        response = await runImportOnce();
-      } else {
-        throw err;
-      }
-    }
+    const response = await orRecreate(
+      () => adapter.importSql({ sql: sqlText, mode }),
+      targetDataset,
+    );
 
     errorBanner.value = null;
     workspaceError.value = null;
@@ -858,17 +633,10 @@ async function resetWorkspaceTo(datasetId: string): Promise<boolean> {
   running.value = true;
   errorLine.value = null;
   try {
-    if (adapter.getWorkspaceId()) {
-      try {
-        await adapter.reset(datasetId);
-      } catch (err) {
-        if (err instanceof WorkspaceExpiredError) {
-          await openWorkspace(datasetId);
-        } else {
-          throw err;
-        }
-      }
-    } else {
+    try {
+      await adapter.reset(datasetId); // Without a workspace this is a WorkspaceExpiredError too.
+    } catch (err) {
+      if (!(err instanceof WorkspaceExpiredError)) throw err;
       await openWorkspace(datasetId);
     }
     errorBanner.value = null;
@@ -970,7 +738,7 @@ function handleUpdateSql(nextSql: string): void {
   activeTab.value.sql = nextSql;
   delete activeTab.value.origin;
   touch(activeTab.value);
-  typedTabs.add(activeTabId.value);
+  noteTyped(activeTabId.value);
   if (errorLine.value !== null) {
     errorLine.value = null;
   }
@@ -989,7 +757,7 @@ function handleCloseTab(id: string): void {
   const idx = tabs.value.findIndex((t) => t.id === id);
   if (idx === -1) return;
   tabs.value.splice(idx, 1);
-  closedTabs.push(id);
+  noteClosed(id);
   if (activeTabId.value === id) {
     activeTabId.value = tabs.value[Math.max(0, idx - 1)]!.id;
   }
@@ -1001,6 +769,10 @@ function handleRenameTab(id: string, title: string): void {
   target.title = title;
   touch(target);
   delete target.origin;
+}
+
+function touch(tab: EditorTab): void {
+  tab.edited = Math.max(Date.now(), tab.edited + 1);
 }
 
 /** The visitor has written nothing in this tab, so the app may put another text in it. */
@@ -1042,11 +814,6 @@ function handlePreviewTable(tableName: string): void {
   void executeSql(sqlText);
 }
 
-function handleClearHistory(): void {
-  historyClearedAt = new Date().toISOString();
-  historyEntries.value = [];
-}
-
 async function handleOpenFile(): Promise<void> {
   const file = await openSqlFile();
   if (!file) return;
@@ -1060,42 +827,91 @@ async function handleSaveFile(): Promise<void> {
   }
 }
 
-async function applySessionToggle(sqlText: string, onSuccess: () => void): Promise<void> {
+async function applySessionToggle(sqlText: string, change: Partial<AppSettings>): Promise<void> {
   const res = await executeSql(sqlText, { recordHistory: false, echoSqlInStatus: true });
-  if (res && !res.results.some((r) => r.kind === 'error')) {
-    onSuccess();
-  }
+  if (res && !res.results.some((r) => r.kind === 'error')) Object.assign(settings, change);
 }
 
-function handleToggleSafeUpdates(val: boolean): void {
-  void applySessionToggle(buildSafeUpdatesSql(val), () => {
-    settings.safeUpdates = val;
-  });
-}
+const formatAction: AppAction = {
+  id: 'format',
+  label: 'Format',
+  title: 'Format SQL (Ctrl+Shift+F)',
+  run: () => editorRef.value?.formatDocument(),
+};
 
-function handleToggleOnlyFullGroupBy(val: boolean): void {
-  void applySessionToggle(buildOnlyFullGroupBySql(val), () => {
-    settings.onlyFullGroupBy = val;
-  });
-}
-
-function handleToggleStrict(val: boolean): void {
-  void applySessionToggle(buildStrictModeSql(val), () => {
-    settings.strict = val;
-  });
-}
-
-function handleChangeIsolation(level: IsolationLevel): void {
-  void applySessionToggle(buildIsolationSql(level), () => {
-    settings.isolation = level;
-  });
-}
-
-function handleToggleAutocommit(val: boolean): void {
-  void applySessionToggle(buildAutocommitSql(val), () => {
-    settings.autocommit = val;
-  });
-}
+/** For the toolbar and for the menu of a phone. */
+const actionGroups = computed<ActionGroup[]>(() => {
+  const dark = settings.theme === 'dark';
+  return [
+    {
+      id: 'query',
+      label: 'Query',
+      actions: [
+        { id: 'open', label: 'Open', title: 'Open .sql file in editor tab', run: handleOpenFile },
+        { id: 'save', label: 'Save', title: 'Save .sql file', run: handleSaveFile },
+        {
+          id: 'share',
+          label: 'Share',
+          title: 'Make a link to this query',
+          disabled: !activeTab.value.sql.trim(),
+          run: handleShare,
+        },
+      ],
+    },
+    {
+      id: 'database',
+      label: 'Database',
+      actions: [
+        {
+          id: 'import',
+          label: 'Import .sql…',
+          title: 'Import .sql file into workspace database',
+          disabled: running.value || importing.value,
+          run: importDialog.pick,
+        },
+        {
+          id: 'export',
+          label: exporting.value ? 'Exporting…' : 'Export .sql',
+          title: 'Download the whole workspace database as a .sql file',
+          disabled: exporting.value || importing.value,
+          run: handleExport,
+        },
+        {
+          id: 'reset',
+          label: '↺ Reset DB',
+          menuLabel: 'Reset DB',
+          title: 'Reset workspace database',
+          disabled: running.value,
+          run: () => resetWorkspaceTo(currentDataset.value),
+        },
+      ],
+    },
+    {
+      id: 'app',
+      actions: [
+        {
+          id: 'theme',
+          label: dark ? '☀ Light' : '☾ Dark',
+          menuLabel: dark ? '☀ Light theme' : '☾ Dark theme',
+          title: 'Toggle light/dark theme',
+          run: () => (settings.theme = dark ? 'light' : 'dark'),
+        },
+        {
+          id: 'settings',
+          label: '⚙ Session',
+          title: 'Session settings',
+          run: () => (settingsOpen.value = true),
+        },
+        {
+          id: 'about',
+          label: 'About',
+          title: 'About SQL Scratchpad',
+          run: () => (aboutOpen.value = true),
+        },
+      ],
+    },
+  ];
+});
 
 function formatResultLabel(res: StatementResult, pos: number, total: number): string {
   const firstLine = res.sql.replace(/\s+/g, ' ').trim();
@@ -1115,110 +931,9 @@ function syncPaneAria(): void {
   });
 }
 
-// --- Mobile overflow menu (role="menu", arrow keys, Esc, focus return) ---
-function menuItemEls(): HTMLElement[] {
-  if (!mobileMenuRef.value) return [];
-  return Array.from(mobileMenuRef.value.querySelectorAll<HTMLElement>('[role="menuitem"]'));
-}
-
-function openMobileMenu(): void {
-  mobileMenuOpen.value = true;
-  void nextTick(() => {
-    menuItemEls()[0]?.focus();
-  });
-}
-
-function closeMobileMenu(returnFocus = true): void {
-  if (!mobileMenuOpen.value) return;
-  mobileMenuOpen.value = false;
-  if (returnFocus) {
-    void nextTick(() => moreBtnRef.value?.focus());
-  }
-}
-
-function toggleMobileMenu(): void {
-  if (mobileMenuOpen.value) {
-    closeMobileMenu();
-  } else {
-    openMobileMenu();
-  }
-}
-
-function onMenuKeydown(e: KeyboardEvent): void {
-  const items = menuItemEls();
-  if (items.length === 0) return;
-  const current = document.activeElement as HTMLElement | null;
-  const idx = current ? items.indexOf(current) : -1;
-  if (e.key === 'ArrowDown') {
-    e.preventDefault();
-    items[(idx + 1) % items.length]?.focus();
-  } else if (e.key === 'ArrowUp') {
-    e.preventDefault();
-    items[(idx - 1 + items.length) % items.length]?.focus();
-  } else if (e.key === 'Home') {
-    e.preventDefault();
-    items[0]?.focus();
-  } else if (e.key === 'End') {
-    e.preventDefault();
-    items[items.length - 1]?.focus();
-  } else if (e.key === 'Escape') {
-    e.preventDefault();
-    closeMobileMenu();
-  } else if (e.key === 'Tab') {
-    // Keep focus inside the menu; Tab closes it like a native menu.
-    closeMobileMenu();
-  }
-}
-
-function runMenuAction(action: () => void): void {
-  closeMobileMenu(false);
-  action();
-}
-
-// --- Mobile schema drawer (overlay, focus trap, Esc/backdrop close) ---
-function drawerFocusableEls(): HTMLElement[] {
-  if (!schemaDrawerRef.value) return [];
-  return Array.from(
-    schemaDrawerRef.value.querySelectorAll<HTMLElement>(
-      'a[href], button:not([disabled]), input, select, textarea, [tabindex]:not([tabindex="-1"])',
-    ),
-  ).filter((el) => el.offsetParent !== null);
-}
-
-function openSchemaDrawer(): void {
-  schemaDrawerOpen.value = true;
-  void nextTick(() => {
-    (drawerFocusableEls()[0] ?? schemaDrawerRef.value)?.focus();
-  });
-}
-
-function closeSchemaDrawer(returnFocus = true): void {
-  if (!schemaDrawerOpen.value) return;
+function closeSchemaDrawer(): void {
   schemaDrawerOpen.value = false;
-  if (returnFocus) {
-    void nextTick(() => schemaBtnRef.value?.focus());
-  }
-}
-
-function onDrawerKeydown(e: KeyboardEvent): void {
-  if (e.key === 'Escape') {
-    e.preventDefault();
-    closeSchemaDrawer();
-    return;
-  }
-  if (e.key !== 'Tab') return;
-  const els = drawerFocusableEls();
-  if (els.length === 0) return;
-  const first = els[0]!;
-  const last = els[els.length - 1]!;
-  const active = document.activeElement as HTMLElement | null;
-  if (e.shiftKey && active === first) {
-    e.preventDefault();
-    last.focus();
-  } else if (!e.shiftKey && active === last) {
-    e.preventDefault();
-    first.focus();
-  }
+  void nextTick(() => schemaBtnRef.value?.focus());
 }
 
 onMounted(() => {
@@ -1226,7 +941,6 @@ onMounted(() => {
   if (typeof window !== 'undefined') {
     window.addEventListener('pagehide', handlePageHide);
     window.addEventListener('hashchange', readSharedLink);
-    window.addEventListener('storage', handleOtherWindow);
     if (typeof window.matchMedia === 'function') {
       mobileMediaQuery = window.matchMedia('(max-width: 767px)');
       handleMobileMediaChange(mobileMediaQuery);
@@ -1243,7 +957,6 @@ onBeforeUnmount(() => {
   if (typeof window !== 'undefined') {
     window.removeEventListener('pagehide', handlePageHide);
     window.removeEventListener('hashchange', readSharedLink);
-    window.removeEventListener('storage', handleOtherWindow);
   }
   if (mobileMediaQuery) {
     mobileMediaQuery.removeEventListener('change', handleMobileMediaChange);
@@ -1313,11 +1026,11 @@ onBeforeUnmount(() => {
         <button
           type="button"
           class="tb-btn tb-overflow"
-          title="Format SQL (Ctrl+Shift+F)"
+          :title="formatAction.title"
           data-testid="format-btn"
-          @click="editorRef?.formatDocument()"
+          @click="formatAction.run"
         >
-          Format
+          {{ formatAction.label }}
         </button>
       </div>
 
@@ -1331,220 +1044,35 @@ onBeforeUnmount(() => {
           data-testid="mobile-schema-btn"
           :aria-expanded="schemaDrawerOpen"
           aria-haspopup="dialog"
-          @click="openSchemaDrawer"
+          @click="schemaDrawerOpen = true"
         >
           ☰<span class="tb-label"> Schema</span>
         </button>
-        <div class="menu-anchor">
-          <button
-            ref="moreBtnRef"
-            type="button"
-            class="tb-btn"
-            title="More actions"
-            data-testid="mobile-more-btn"
-            aria-haspopup="menu"
-            :aria-expanded="mobileMenuOpen"
-            @click="toggleMobileMenu"
-          >
-            ⋯
-          </button>
-          <div
-            v-show="mobileMenuOpen"
-            ref="mobileMenuRef"
-            class="mobile-menu"
-            role="menu"
-            aria-label="More actions"
-            data-testid="mobile-menu"
-            @keydown="onMenuKeydown"
-          >
-            <button
-              type="button"
-              role="menuitem"
-              class="menu-item"
-              @click="runMenuAction(() => editorRef?.formatDocument())"
-            >
-              Format
-            </button>
-            <div role="group" aria-labelledby="menu-query">
-              <span id="menu-query" class="menu-group-label">Query</span>
-              <button
-                type="button"
-                role="menuitem"
-                class="menu-item"
-                @click="runMenuAction(() => handleOpenFile())"
-              >
-                Open
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                class="menu-item"
-                @click="runMenuAction(() => handleSaveFile())"
-              >
-                Save
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                class="menu-item"
-                data-testid="mobile-menu-share"
-                :disabled="!activeTab.sql.trim()"
-                @click="runMenuAction(() => handleShare())"
-              >
-                Share
-              </button>
-            </div>
-            <div role="group" aria-labelledby="menu-database">
-              <span id="menu-database" class="menu-group-label">Database</span>
-              <button
-                type="button"
-                role="menuitem"
-                class="menu-item"
-                data-testid="mobile-menu-import"
-                :disabled="running || importing"
-                @click="runMenuAction(() => triggerImportPicker())"
-              >
-                Import .sql…
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                class="menu-item"
-                data-testid="mobile-menu-export"
-                :disabled="exporting || importing"
-                @click="runMenuAction(() => handleExport())"
-              >
-                {{ exporting ? 'Exporting…' : 'Export .sql' }}
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                class="menu-item"
-                :disabled="running"
-                @click="runMenuAction(() => resetWorkspaceTo(currentDataset))"
-              >
-                Reset DB
-              </button>
-            </div>
-            <div class="menu-separator" role="separator"></div>
-            <button
-              type="button"
-              role="menuitem"
-              class="menu-item"
-              data-testid="mobile-menu-theme"
-              @click="
-                runMenuAction(() => (settings.theme = settings.theme === 'dark' ? 'light' : 'dark'))
-              "
-            >
-              {{ settings.theme === 'dark' ? '☀ Light theme' : '☾ Dark theme' }}
-            </button>
-            <button
-              type="button"
-              role="menuitem"
-              class="menu-item"
-              @click="runMenuAction(() => (settingsOpen = true))"
-            >
-              ⚙ Session
-            </button>
-            <button
-              type="button"
-              role="menuitem"
-              class="menu-item"
-              data-testid="mobile-menu-about"
-              @click="runMenuAction(() => (aboutOpen = true))"
-            >
-              About
-            </button>
-          </div>
-        </div>
+        <MobileMenu v-if="isMobile" :first="formatAction" :groups="actionGroups" />
       </div>
 
-      <div class="toolbar-group tb-overflow" role="group" aria-labelledby="tb-query">
-        <span id="tb-query" class="tb-group-label">Query</span>
+      <div
+        v-for="group in actionGroups"
+        :key="group.id"
+        class="toolbar-group tb-overflow"
+        :class="{ 'toolbar-right': !group.label }"
+        :role="group.label && 'group'"
+        :aria-labelledby="group.label && `tb-${group.id}`"
+      >
+        <span v-if="group.label" :id="`tb-${group.id}`" class="tb-group-label">{{
+          group.label
+        }}</span>
         <button
+          v-for="action in group.actions"
+          :key="action.id"
           type="button"
           class="tb-btn"
-          title="Open .sql file in editor tab"
-          @click="handleOpenFile"
+          :title="action.title"
+          :data-testid="`${action.id}-btn`"
+          :disabled="action.disabled"
+          @click="action.run"
         >
-          Open
-        </button>
-        <button type="button" class="tb-btn" title="Save .sql file" @click="handleSaveFile">
-          Save
-        </button>
-        <button
-          type="button"
-          class="tb-btn"
-          title="Make a link to this query"
-          data-testid="share-btn"
-          :disabled="!activeTab.sql.trim()"
-          @click="handleShare"
-        >
-          Share
-        </button>
-      </div>
-
-      <div class="toolbar-group tb-overflow" role="group" aria-labelledby="tb-database">
-        <span id="tb-database" class="tb-group-label">Database</span>
-        <button
-          type="button"
-          class="tb-btn"
-          title="Import .sql file into workspace database"
-          data-testid="import-btn"
-          :disabled="running || importing"
-          @click="triggerImportPicker"
-        >
-          Import .sql…
-        </button>
-        <button
-          type="button"
-          class="tb-btn"
-          title="Download the whole workspace database as a .sql file"
-          data-testid="export-btn"
-          :disabled="exporting || importing"
-          @click="handleExport"
-        >
-          {{ exporting ? 'Exporting…' : 'Export .sql' }}
-        </button>
-        <button
-          type="button"
-          class="tb-btn"
-          title="Reset workspace database"
-          data-testid="reset-btn"
-          :disabled="running"
-          @click="resetWorkspaceTo(currentDataset)"
-        >
-          ↺ Reset DB
-        </button>
-      </div>
-
-      <div class="toolbar-group toolbar-right tb-overflow">
-        <button
-          type="button"
-          class="tb-btn"
-          title="Toggle light/dark theme"
-          data-testid="theme-btn"
-          @click="settings.theme = settings.theme === 'dark' ? 'light' : 'dark'"
-        >
-          {{ settings.theme === 'dark' ? '☀ Light' : '☾ Dark' }}
-        </button>
-        <button
-          type="button"
-          class="tb-btn"
-          title="Session settings"
-          data-testid="settings-btn"
-          @click="settingsOpen = true"
-        >
-          ⚙ Session
-        </button>
-        <button
-          type="button"
-          class="tb-btn"
-          title="About SQL Scratchpad"
-          data-testid="about-btn"
-          @click="aboutOpen = true"
-        >
-          About
+          {{ action.label }}
         </button>
       </div>
     </header>
@@ -1599,7 +1127,7 @@ onBeforeUnmount(() => {
               @refresh="refreshSchema(true, true)"
               @insert-ident="(ident) => editorRef?.insertText(ident)"
               @preview-table="handlePreviewTable"
-              @drop-sql-file="handleImportFileSelected"
+              @drop-sql-file="importDialog.select"
             />
           </div>
         </Pane>
@@ -1664,7 +1192,7 @@ onBeforeUnmount(() => {
                     v-if="editorTab === 'history'"
                     :entries="historyEntries"
                     @load="handleLoadHistory"
-                    @clear="handleClearHistory"
+                    @clear="clearHistory"
                   />
                 </div>
               </div>
@@ -1758,7 +1286,7 @@ onBeforeUnmount(() => {
                         class="tb-btn"
                         data-testid="welcome-import-btn"
                         :disabled="running || importing"
-                        @click="triggerImportPicker"
+                        @click="importDialog.pick"
                       >
                         Import .sql…
                       </button>
@@ -1805,58 +1333,27 @@ onBeforeUnmount(() => {
     </main>
 
     <!-- Mobile-only schema drawer (overlay, focus-trapped) -->
-    <div
-      v-if="isMobile && schemaDrawerOpen"
-      class="drawer-backdrop"
-      data-testid="mobile-schema-backdrop"
-      @click="closeSchemaDrawer()"
-    ></div>
-    <div
-      v-if="isMobile"
-      v-show="schemaDrawerOpen"
-      ref="schemaDrawerRef"
-      class="schema-drawer"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Schema"
-      tabindex="-1"
-      data-testid="mobile-schema-drawer"
-      @keydown="onDrawerKeydown"
-    >
-      <div class="drawer-head">
-        <span class="drawer-title">Schema</span>
-        <button
-          type="button"
-          class="tb-btn"
-          aria-label="Close schema"
-          data-testid="mobile-schema-close"
-          @click="closeSchemaDrawer()"
-        >
-          ✕
-        </button>
-      </div>
-      <div class="drawer-body">
-        <SchemaTree
-          :schema="schema"
-          :loading="schemaLoading"
-          :error="workspaceError"
-          @refresh="refreshSchema(true, true)"
-          @insert-ident="
-            (ident) => {
-              editorRef?.insertText(ident);
-              closeSchemaDrawer();
-            }
-          "
-          @preview-table="
-            (name) => {
-              handlePreviewTable(name);
-              closeSchemaDrawer();
-            }
-          "
-          @drop-sql-file="handleImportFileSelected"
-        />
-      </div>
-    </div>
+    <SchemaDrawer v-if="isMobile" :open="schemaDrawerOpen" @close="closeSchemaDrawer">
+      <SchemaTree
+        :schema="schema"
+        :loading="schemaLoading"
+        :error="workspaceError"
+        @refresh="refreshSchema(true, true)"
+        @insert-ident="
+          (ident) => {
+            editorRef?.insertText(ident);
+            closeSchemaDrawer();
+          }
+        "
+        @preview-table="
+          (name) => {
+            handlePreviewTable(name);
+            closeSchemaDrawer();
+          }
+        "
+        @drop-sql-file="importDialog.select"
+      />
+    </SchemaDrawer>
 
     <!-- Bottom File Tabs -->
     <TabBar
@@ -1875,11 +1372,13 @@ onBeforeUnmount(() => {
       :disabled="running"
       @close="settingsOpen = false"
       @update:stop-on-error="(v) => (settings.stopOnError = v)"
-      @toggle-safe-updates="handleToggleSafeUpdates"
-      @toggle-only-full-group-by="handleToggleOnlyFullGroupBy"
-      @toggle-strict="handleToggleStrict"
-      @change-isolation="handleChangeIsolation"
-      @toggle-autocommit="handleToggleAutocommit"
+      @toggle-safe-updates="(v) => applySessionToggle(buildSafeUpdatesSql(v), { safeUpdates: v })"
+      @toggle-only-full-group-by="
+        (v) => applySessionToggle(buildOnlyFullGroupBySql(v), { onlyFullGroupBy: v })
+      "
+      @toggle-strict="(v) => applySessionToggle(buildStrictModeSql(v), { strict: v })"
+      @change-isolation="(v) => applySessionToggle(buildIsolationSql(v), { isolation: v })"
+      @toggle-autocommit="(v) => applySessionToggle(buildAutocommitSql(v), { autocommit: v })"
       @change-theme="(t) => (settings.theme = t)"
     />
 
@@ -1888,25 +1387,25 @@ onBeforeUnmount(() => {
 
     <!-- Import SQL Modal + Hidden File Input -->
     <input
-      ref="importFileInputRef"
+      ref="importInput"
       type="file"
       accept=".sql,.txt,application/sql,text/plain"
       class="sr-only"
       aria-label="Import .sql file"
       data-testid="import-file-input"
-      @change="handleImportInputChange"
+      @change="importDialog.picked"
     />
     <ImportModal
-      :open="importModalOpen"
-      :file-name="pendingImportFile?.name ?? ''"
-      :file-size-bytes="pendingImportFile?.size ?? 0"
+      :open="importFile !== null"
+      :file-name="importFile?.name ?? ''"
+      :file-size-bytes="importFile?.size ?? 0"
       :importing="importing"
-      :error-message="importModalError"
-      :is-query-only="pendingImportQueryOnly"
-      :can-open-in-editor="canOpenPendingInEditor"
-      @close="handleCloseImportModal"
-      @confirm="handleConfirmImport"
-      @open-in-editor="handleOpenPendingImportInEditor"
+      :error-message="importDialog.error.value"
+      :is-query-only="importDialog.isQueryOnly.value"
+      :can-open-in-editor="importDialog.canOpenInEditor.value"
+      @close="importDialog.close"
+      @confirm="importDialog.confirm"
+      @open-in-editor="importDialog.openInEditor"
     />
 
     <ShareModal
@@ -1981,11 +1480,6 @@ onBeforeUnmount(() => {
   display: none;
 }
 
-.menu-anchor {
-  position: relative;
-  display: inline-flex;
-}
-
 .show-log-toggle {
   display: none;
 }
@@ -2003,42 +1497,6 @@ onBeforeUnmount(() => {
   border-radius: 4px;
   background: var(--bg-surface);
   font-size: 12.5px;
-}
-
-.tb-btn {
-  padding: 4px 9px;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  background: var(--bg-surface);
-  cursor: pointer;
-  font-size: 12.5px;
-  white-space: nowrap;
-}
-
-.tb-btn:hover:not(:disabled) {
-  background: var(--bg-hover);
-}
-
-.tb-btn:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-.tb-btn.primary {
-  background: var(--accent-fill);
-  border-color: var(--accent-fill);
-  color: var(--accent-text);
-  font-weight: 600;
-}
-
-.tb-btn.primary:hover:not(:disabled) {
-  background: var(--accent-fill-hover);
-  border-color: var(--accent-fill-hover);
-}
-
-.tb-btn.danger:not(:disabled) {
-  color: var(--danger);
-  border-color: var(--danger);
 }
 
 .tx-badge {
@@ -2203,100 +1661,6 @@ onBeforeUnmount(() => {
    Mobile layout (< 768 px). Desktop (>= 768 px) is untouched: every rule here
    lives inside this media query, and the mobile-only DOM is display:none above.
    =========================================================================== */
-.mobile-menu {
-  position: absolute;
-  top: calc(100% + 4px);
-  right: 0;
-  z-index: 60;
-  min-width: 190px;
-  display: flex;
-  flex-direction: column;
-  padding: 4px;
-  background: var(--bg-surface);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18);
-}
-
-.menu-group-label {
-  display: block;
-  padding: 8px 12px 2px;
-  color: var(--text-muted);
-  font-size: 11.5px;
-}
-
-.menu-separator {
-  margin: 4px 0;
-  border-top: 1px solid var(--border);
-}
-
-.menu-item {
-  display: block;
-  width: 100%;
-  text-align: left;
-  padding: 9px 12px;
-  border: none;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--text-primary);
-  font-size: 14px;
-  cursor: pointer;
-}
-
-.menu-item:hover:not(:disabled),
-.menu-item:focus-visible {
-  background: var(--bg-hover);
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
-}
-
-.menu-item:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-.drawer-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 70;
-  background: rgba(0, 0, 0, 0.45);
-}
-
-.schema-drawer {
-  position: fixed;
-  top: 0;
-  left: 0;
-  bottom: 0;
-  z-index: 71;
-  width: 85vw;
-  max-width: 420px;
-  display: flex;
-  flex-direction: column;
-  background: var(--bg-surface);
-  border-right: 1px solid var(--border);
-  box-shadow: 2px 0 20px rgba(0, 0, 0, 0.22);
-}
-
-.drawer-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 8px 12px;
-  background: var(--bg-header);
-  border-bottom: 1px solid var(--border);
-}
-
-.drawer-title {
-  font-weight: 700;
-  font-size: 14px;
-}
-
-.drawer-body {
-  flex: 1;
-  min-height: 0;
-  overflow: hidden;
-}
-
 .status-pane-wrap {
   display: flex;
   flex-direction: column;
@@ -2360,12 +1724,6 @@ onBeforeUnmount(() => {
   .toolbar-group {
     flex-wrap: nowrap;
     flex-shrink: 0;
-  }
-
-  .tb-btn {
-    padding: 7px 10px;
-    font-size: 13px;
-    min-height: 40px;
   }
 
   .tb-select {

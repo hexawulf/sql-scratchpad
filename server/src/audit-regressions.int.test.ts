@@ -1,3 +1,4 @@
+import { connect, type Socket } from 'node:net';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
@@ -10,6 +11,7 @@ import { buildApp, loadConfig, type AppContext } from './index.js';
 // covered by unit tests with a mocked engine: INJECTION-004 (denylist bypasses),
 // AUTHZ-004 (advisory locks, global metadata), AUTHZ-006 (DATA/INDEX DIRECTORY),
 // API-001 (/exec wall-clock budget) and LOGIC-002 (concurrent create burst).
+// The second part covers the audit of 2026-12-27.
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: resolve(__dirname, '..', '..', '.env'), quiet: true });
@@ -203,5 +205,215 @@ describe('audit regressions against real MariaDB 11.4', () => {
     const statuses = results.map((r) => r.status).sort();
     expect(statuses.filter((s) => s === 201)).toHaveLength(6);
     expect(statuses.filter((s) => s === 429)).toHaveLength(4);
+  });
+
+  describe('audit of 2026-12-27', () => {
+    const MB = 1024 * 1024;
+
+    it('GAP-001: warnings count as part of the answer, and there are at most 64 for a statement', async () => {
+      const ws = await createWs();
+      const body = await exec(
+        ws.wsId,
+        `SET SESSION max_error_count = 65535, sql_mode = '';
+         CREATE TABLE t (a TINYINT);
+         ${'INSERT INTO t SELECT seq FROM seq_1000_to_9000;'.repeat(3)}`,
+      );
+      expect(body.results.map((r) => r.warnings?.length ?? 0)).toEqual([0, 0, 64, 64, 64]);
+      expect(JSON.stringify(body).length).toBeLessThan(0.1 * MB);
+    });
+
+    it('GAP-002: column names count as part of the answer, and later statements still run', async () => {
+      const ws = await createWs();
+      const columns = Array.from({ length: 900 }, (_, i) => `${'c'.repeat(40)}${i} TINYINT`);
+      const body = await exec(
+        ws.wsId,
+        `CREATE TABLE w (${columns.join(',')}) ENGINE=Aria; INSERT INTO w () VALUES ();
+         ${'SELECT * FROM w a, w b, w c, w d;'.repeat(40)}
+         CREATE TABLE later (id INT); SELECT 1 AS ok;`,
+      );
+      expect(JSON.stringify(body).length).toBeLessThan(5.5 * MB);
+      expect(body.results.filter((r) => r.kind === 'error')).toEqual([]);
+      expect(body.results[2]).toMatchObject({ rowCount: 1, truncated: false });
+      expect(body.results[41]).toMatchObject({ columns: [], rows: [], truncated: true });
+      const tables = await exec(ws.wsId, 'SHOW TABLES');
+      expect(tables.results[0]!.rows).toEqual([['later'], ['w']]);
+    });
+
+    it('LOGIC-101: an import whose visitor leaves gives its place back when it ends', async () => {
+      const url = await ctx.app.listen({ port: 0, host: '127.0.0.1' });
+      const ws = await createWs();
+      const send = (sql: string, signal?: AbortSignal) =>
+        fetch(`${url}/api/workspaces/${ws.wsId}/import`, {
+          method: 'POST',
+          headers: { ...cookieHeader(ws.wsId), 'content-type': 'application/json' },
+          body: JSON.stringify({ sql, mode: 'append' }),
+          signal,
+        });
+      const leave = new AbortController();
+      const left = send('SELECT SLEEP(1);', leave.signal).catch((err: Error) => err.name);
+      await new Promise((r) => setTimeout(r, 300));
+      leave.abort();
+      expect(await left).toBe('AbortError');
+      await new Promise((r) => setTimeout(r, 200));
+      expect((await send('SELECT 1;')).status, 'the first import is still running').toBe(429);
+      await expect.poll(async () => (await send('SELECT 1;')).status, { timeout: 4000 }).toBe(200);
+    });
+
+    it('API-002: one visitor cannot take both places for an export', async () => {
+      const config = loadConfig({ ...process.env, LOG_LEVEL: 'silent', TRUST_PROXY: '127.0.0.1' });
+      const limited = await buildApp({ config, adminPool: ctx.adminPool });
+      try {
+        const url = await limited.app.listen({ port: 0, host: '127.0.0.1' });
+        const visitor = async (ip: string) => {
+          const headers = { 'x-forwarded-for': ip, 'content-type': 'application/json' };
+          const res = await fetch(`${url}/api/workspaces`, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({ dataset: 'empty' }),
+          });
+          const { wsId } = (await res.json()) as { wsId: string };
+          const cookie = res.headers.get('set-cookie')!.split(';')[0]!;
+          const at = (path: string, init?: RequestInit) =>
+            fetch(`${url}/api/workspaces/${wsId}${path}`, {
+              ...init,
+              headers: { ...headers, cookie },
+            });
+          const sql = `CREATE TABLE big (id INT PRIMARY KEY, b VARCHAR(10000));
+            INSERT INTO big SELECT seq, REPEAT('x', 10000) FROM seq_1_to_3000;`;
+          await at('/exec', { method: 'POST', body: JSON.stringify({ sql }) });
+          return () => at('/export');
+        };
+        const [first, second] = [await visitor('203.0.113.80'), await visitor('203.0.113.80')];
+        const other = await visitor('203.0.113.81');
+        const unread = await first();
+        expect(unread.status).toBe(200);
+        expect((await second()).status).toBe(429);
+        const theirs = await other();
+        expect(theirs.status).toBe(200);
+        await Promise.all([unread.body!.cancel(), theirs.body!.cancel()]);
+        await expect.poll(async () => (await second()).status).toBe(200);
+      } finally {
+        await limited.workspaceManager.closeAllWorkspaces(true);
+        await limited.app.close();
+      }
+    });
+
+    it('CONTAINERS-101: large answers that nobody reads are limited for each visitor', async () => {
+      const config = loadConfig({ ...process.env, LOG_LEVEL: 'silent', TRUST_PROXY: '127.0.0.1' });
+      const limited = await buildApp({ config, adminPool: ctx.adminPool });
+      const sockets: Socket[] = [];
+      try {
+        const url = new URL(await limited.app.listen({ port: 0, host: '127.0.0.1' }));
+        const headers = { 'x-forwarded-for': '203.0.113.90', 'content-type': 'application/json' };
+        const created = await fetch(new URL('/api/workspaces', url), {
+          method: 'POST',
+          headers,
+          body: '{"dataset":"empty"}',
+        });
+        const { wsId } = (await created.json()) as { wsId: string };
+        const cookie = created.headers.get('set-cookie')!.split(';')[0]!;
+        const target = `/api/workspaces/${wsId}/exec`;
+        const body = JSON.stringify({ sql: "SELECT REPEAT('x',50000) FROM seq_1_to_90;" });
+        const normal = async () => {
+          const res = await fetch(new URL(target, url), {
+            method: 'POST',
+            headers: { ...headers, cookie },
+            body: '{"sql":"SELECT 1;"}',
+          });
+          return res.status === 200
+            ? 200
+            : ((await res.json()) as { error: { code: string } }).error.code;
+        };
+        // Sends a request and never reads the answer.
+        for (let i = 0; i < 3; i += 1) {
+          const socket = connect(Number(url.port), url.hostname);
+          sockets.push(socket.pause());
+          socket.on('error', () => {});
+          socket.write(
+            `POST ${target} HTTP/1.1\r\nHost: ${url.host}\r\nCookie: ${cookie}\r\n` +
+              'X-Forwarded-For: 203.0.113.90\r\nContent-Type: application/json\r\n' +
+              `Content-Length: ${body.length}\r\n\r\n${body}`,
+          );
+          await new Promise((r) => setTimeout(r, 700));
+        }
+        expect(await normal()).toBe('ANSWERS_UNREAD');
+        for (const socket of sockets) socket.destroy();
+        await expect.poll(normal).toBe(200);
+      } finally {
+        for (const socket of sockets) socket.destroy();
+        await limited.workspaceManager.closeAllWorkspaces(true);
+        await limited.app.close();
+      }
+    });
+
+    it('INJECTION-002: no quoting and no version comment gets a server-wide lock', async () => {
+      const ws = await createWs();
+      const call = `GET_LOCK('${LOCK_NAME}', 0)`;
+      const cases = [
+        call.replace('GET_LOCK', '`GET_LOCK`'),
+        call.replace('GET_LOCK', '"GET_LOCK"'),
+        ...['/*!999999', '/*!80000', '/*M!999999', '/*!110414', '/*!110415'].flatMap((v) => [
+          `1 ${v} ' */, ${call} /* ' */`,
+          `1 ${v} /* */ ' */, ${call} /* ' */`,
+          `1 ${v} , ${call} */`,
+        ]),
+      ];
+      for (const mode of ['', 'ANSI_QUOTES', 'NO_BACKSLASH_ESCAPES', 'ANSI_QUOTES,IGNORE_SPACE']) {
+        await exec(ws.wsId, `SET SESSION sql_mode = '${mode}'`);
+        for (const sql of cases) {
+          await exec(ws.wsId, `SELECT ${sql}`);
+          expect(await lockHolder(), `${mode}: ${sql}`).toBeNull();
+        }
+      }
+    });
+
+    it('INJECTION-003: a routine full of dollar signs is exported at once, and loads again', async () => {
+      const ws = await createWs();
+      const body = `/* $$ ${'$'.repeat(200_000)} */`;
+      const made = await exec(
+        ws.wsId,
+        `CREATE FUNCTION f() RETURNS INT DETERMINISTIC RETURN ${body} 7;`,
+      );
+      expect(made.results[0]!.kind).toBe('ok');
+      const started = performance.now();
+      const file = await ctx.app.inject({
+        method: 'GET',
+        url: `/api/workspaces/${ws.wsId}/export`,
+        headers: cookieHeader(ws.wsId),
+      });
+      expect(performance.now() - started).toBeLessThan(1000);
+      const load = await ctx.app.inject({
+        method: 'POST',
+        url: `/api/workspaces/${ws.wsId}/import`,
+        headers: cookieHeader(ws.wsId),
+        payload: { sql: file.body, mode: 'fresh' },
+      });
+      expect(JSON.parse(load.body)).toMatchObject({ ok: true });
+      expect((await exec(ws.wsId, 'SELECT f()')).results[0]!.rows).toEqual([[7]]);
+    });
+
+    it('LOGIC-102: a script that is not allowed does not empty the database first', async () => {
+      const ws = await createWs();
+      await exec(ws.wsId, 'CREATE TABLE keep (id INT); INSERT INTO keep VALUES (1), (2);');
+      const load = async (sql: string): Promise<ImportResponse> => {
+        const res = await ctx.app.inject({
+          method: 'POST',
+          url: `/api/workspaces/${ws.wsId}/import`,
+          headers: cookieHeader(ws.wsId),
+          payload: { sql, mode: 'fresh' },
+        });
+        return JSON.parse(res.body) as ImportResponse;
+      };
+      const refused = await load('CREATE TABLE fresh (id INT);\nGRANT ALL ON *.* TO x;');
+      expect(refused).toMatchObject({
+        ok: false,
+        statementsRun: 0,
+        error: { code: 'PLAYGROUND_DENIED', index: 1, startLine: 2, alreadyApplied: false },
+      });
+      expect(refused.note).toContain('your database is unchanged');
+      expect((await exec(ws.wsId, 'SELECT COUNT(*) FROM keep')).results[0]!.rows).toEqual([[2]]);
+      expect(await load('CREATE TABLE fresh (id INT);')).toMatchObject({ ok: true });
+      expect((await exec(ws.wsId, 'SHOW TABLES')).results[0]!.rows).toEqual([['fresh']]);
+    });
   });
 });

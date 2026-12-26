@@ -10,7 +10,7 @@ import {
   readShareFragment,
   showHiddenChars,
 } from './share-link';
-import { changesDatabase, countStatements } from './sql-statement';
+import { changesDatabase, countStatements, mayChangeDatabase } from './sql-statement';
 
 const BASE = 'https://sql.example/';
 const KNOWN = ['empty', 'sample-library'];
@@ -28,7 +28,22 @@ describe('share links', () => {
     const { link, length } = await createShareLink(BASE, query);
     expect(link).toMatch(/^https:\/\/sql\.example\/#q=1\.[\w-]+$/);
     expect(link!.length).toBe(length);
-    expect(await readShareFragment(new URL(link!).hash, KNOWN)).toEqual(query);
+    expect(await readShareFragment(new URL(link!).hash, KNOWN)).toEqual({
+      ...query,
+      sql: query.sql.replace('\r\n', '\n'), // as the editor does
+    });
+  });
+
+  it('a carriage return cannot hide a statement [WEB-001]', async () => {
+    const sql = `SELECT 1; -- list${'\r'.repeat(60)}DROP TABLE Loans;`;
+    const hash = pack(JSON.stringify({ ...good, sql, setup: sql }));
+    const query = await readShareFragment(hash, KNOWN);
+    expect(query.sql).toBe(`SELECT 1; -- list${'\n'.repeat(60)}DROP TABLE Loans;`);
+    expect(countStatements(query.sql)).toBe(2);
+    // The tables are loaded as they are, where a \r does not end the comment.
+    expect(query.setup).toBe(sql);
+    expect(showHiddenChars(sql)).toContain('list⟨U+000D⟩⟨U+000D⟩');
+    expect(showHiddenChars('a\r\nb')).toBe('a\r\nb');
   });
 
   it('splits a preview into short blocks without losing a character', () => {
@@ -36,12 +51,34 @@ describe('share links', () => {
     const oneLine = 'א a😀'.repeat(30_000);
     for (const text of [lines, oneLine, lines + oneLine + lines, '\n', 'x', '\n\n\n']) {
       const blocks = previewBlocks(text);
-      expect(blocks.join('')).toBe(text);
-      expect(Math.max(...blocks.map((b) => [...b].length))).toBeLessThanOrEqual(2000);
+      expect(blocks.join('').replaceAll('⟨same line⟩', '')).toBe(text);
+      expect(Math.max(...blocks.map((b) => [...b].length))).toBeLessThanOrEqual(2011);
       expect(blocks.some((b) => /^[\udc00-\udfff]/.test(b))).toBe(false);
     }
     expect(previewBlocks(lines).every((b) => b.endsWith('\n'))).toBe(true);
     expect(previewBlocks('')).toEqual([]);
+  });
+
+  it('marks what could move SQL out of sight [WEB-005]', () => {
+    const show = (text: string): string => previewBlocks(text).join('');
+    expect(show(`SELECT 1;${' '.repeat(500)}DROP TABLE t;`)).toBe(
+      'SELECT 1;⟨500 spaces⟩DROP TABLE t;',
+    );
+    expect(show(`${'\u3000\t'.repeat(100)}DROP`)).toBe('⟨200 spaces⟩DROP');
+    expect(show(`SELECT 1;\n${' \n'.repeat(500)}DROP TABLE t;`)).toBe(
+      'SELECT 1;\n⟨500 empty lines⟩\nDROP TABLE t;',
+    );
+    const normal = `CREATE TABLE t (\n${' '.repeat(40)}id INT\n);\n\n\n\n\n\nSELECT 1;`;
+    expect(show(normal)).toBe(normal);
+    // A cut inside of a line must not look like the start of a line.
+    expect(previewBlocks(`DELETE FROM t -- ${'x'.repeat(1983)}WHERE id = 1`)[1]).toBe(
+      '⟨same line⟩WHERE id = 1',
+    );
+    const started = performance.now();
+    for (const part of [' ', '\t\n', ' '.repeat(40) + 'x', '\n', ' '.repeat(41), '\r']) {
+      show(part.repeat(1_000_000 / part.length));
+    }
+    expect(performance.now() - started).toBeLessThan(3000);
   });
 
   it('makes no link of more than 8,000 characters', async () => {
@@ -93,8 +130,12 @@ describe('share links', () => {
     expect(showHiddenChars('a\u202Eb\u200Bc\u0007\n\t漢 👨‍👩‍👧')).toBe(
       'a⟨U+202E⟩b⟨U+200B⟩c⟨U+0007⟩\n\t漢 👨‍👩‍👧',
     );
-    expect(showHiddenChars('\u{e0041}\u00ad\u3164\u2028')).toBe(
-      '⟨U+E0041⟩⟨U+00AD⟩⟨U+3164⟩⟨U+2028⟩',
+    expect(showHiddenChars('\u{e0041}\u00ad\u3164\u2028\u2800')).toBe(
+      '⟨U+E0041⟩⟨U+00AD⟩⟨U+3164⟩⟨U+2028⟩⟨U+2800⟩',
+    );
+    // They make a second name that looks like the first [WEB-009].
+    expect(showHiddenChars('Loa\u200Dns Loans\uFE0F می\u200Cخواهم ❤\uFE0F')).toBe(
+      'Loa⟨U+200D⟩ns Loans⟨U+FE0F⟩ می\u200Cخواهم ❤\uFE0F',
     );
   });
 
@@ -118,6 +159,8 @@ describe('share links', () => {
     ]) {
       expect(changes(sql), sql).toBe(true);
     }
+    expect(mayChangeDatabase('SELECT 1; INSERT INTO t VALUES (1);')).toBe(true);
+    expect(mayChangeDatabase("SET @a = 1; -- DROP TABLE t\nSELECT 'DROP TABLE t';")).toBe(false);
     // One of these can fail after it has changed something.
     expect(changes('INSERT INTO t VALUES (1)', 'error')).toBe(false);
     expect(changes('CALL p()', 'error')).toBe(true);

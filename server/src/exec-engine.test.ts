@@ -149,6 +149,54 @@ describe('splitMariaDbStatements', () => {
     expect(stmts[1]).toEqual({ sql: 'SELECT 1', startLine: 7 });
   });
 
+  it('takes the same short time for every hostile script [API-001]', () => {
+    const size = 1_000_000;
+    for (const piece of [
+      '/*\n',
+      '/*',
+      '/**/\n',
+      "'\n",
+      '`\n',
+      '-- \n',
+      '--',
+      '#\n',
+      '\\',
+      '/*!\n',
+      'DELIMITER x\n',
+      'delimiter ',
+    ]) {
+      const script = piece.repeat(size / piece.length);
+      const start = performance.now();
+      try {
+        splitMariaDbStatements(script, 500);
+      } catch (err) {
+        expect(err, piece).toBeInstanceOf(ApiError);
+      }
+      expect(performance.now() - start, `ms for ${JSON.stringify(piece)}`).toBeLessThan(2000);
+    }
+  });
+
+  it('counts the statements of every script before it is split [INJECTION-001]', () => {
+    const many = 'a;'.repeat(1000);
+    for (const script of [
+      many,
+      `DELIMITER ;\n${many}`,
+      `DELIMITER //\n${many.replaceAll(';', '//')}`,
+      `SELECT 1;\n  delimiter $$\n${many.replaceAll(';', () => '$$')}`,
+      '/**/;'.repeat(1000),
+      'DELIMITER ;\n/**/;'.repeat(1000),
+    ]) {
+      expect(() => splitMariaDbStatements(script, 500), script.slice(0, 40)).toThrow(
+        /exceeds the limit of 500/,
+      );
+    }
+    // Neither a comment at the end nor text that only looks like a statement counts.
+    const full = 'SELECT 1;\n'.repeat(500);
+    expect(splitMariaDbStatements(`${full}-- the end`, 500)).toHaveLength(500);
+    expect(splitMariaDbStatements(`DELIMITER //\n${many}//`, 1)).toHaveLength(1);
+    expect(splitMariaDbStatements(`SELECT '${many}', "${many}" /* ${many} */;`, 1)).toHaveLength(1);
+  });
+
   it('rejects overlong or control-char custom DELIMITER directives [INJECTION-003]', () => {
     const longDelim = 'A'.repeat(4000) + 'B';
     const hostile = `DELIMITER ${longDelim}\n${'A'.repeat(16_000)}`;
@@ -260,6 +308,42 @@ describe('stripCommentsAndLiterals & checkDenylist', () => {
     // @@PERSIST. / @@PERSIST_ONLY.
     expect(checkDenylist('SET @@PERSIST.max_connections = 999', db)).not.toBeNull();
     expect(checkDenylist('SET @@PERSIST_ONLY.max_connections = 999', db)).not.toBeNull();
+  });
+
+  it('reads quoted names and version comments like the server [INJECTION-002]', () => {
+    const db = 'ws_111111111111';
+    for (const sql of [
+      "SELECT `GET_LOCK`('a', 0)",
+      "SELECT `get_lock` /* x */ ('a', 0)",
+      'SELECT `BENCHMARK`(1000, 1)',
+      'SELECT * FROM `information_schema`.`GLOBAL_VARIABLES`',
+      'SELECT * FROM information_schema . `PLUGINS`',
+      `SELECT "GET_LOCK"('a', 0)`,
+      'SELECT "IS_USED_LOCK" (\'a\')',
+      'SELECT * FROM "information_schema"."GLOBAL_STATUS"',
+      "SELECT 1 /*!999999 ' */, GET_LOCK('a', 0) /* ' */",
+      "SELECT 1 /*!80000 ' */, GET_LOCK('a', 0) /* ' */",
+      "SELECT 1 /*M!999999 ' */, GET_LOCK('a', 0) /* ' */",
+      "SELECT 1 /*!999999 /* */ ' */, GET_LOCK('a', 0) /* ' */",
+      "SELECT 1 /*!999999 ' */ /*!50001 , GET_LOCK('a', 0) */ -- '",
+      "SELECT 1 /*!110414 ' */, GET_LOCK('a', 0) /* ' */",
+      "SELECT 1 /*M!80000 , GET_LOCK('a', 0) */",
+      "SELECT 1 /*!12345 , GET_LOCK('a', 0) */",
+    ]) {
+      expect(checkDenylist(sql, db), sql).not.toBeNull();
+    }
+    for (const sql of [
+      'CREATE TABLE `benchmark` (id INT)',
+      'CREATE TABLE IF NOT EXISTS `get_lock` (id INT)',
+      'INSERT INTO `benchmark` (id) VALUES (1)',
+      'SELECT "GET_LOCK", "GRANT" FROM t',
+      'SELECT "it\'s (GET_LOCK)"',
+      "SELECT 1 /*!80000 it's for MySQL 8: GET_LOCK('a', 0) */",
+      '/*!50003 CREATE TRIGGER t BEFORE INSERT ON x FOR EACH ROW SET NEW.a = 1 */',
+      '/*M!100616 SET NOTE_VERBOSITY=0 */',
+    ]) {
+      expect(checkDenylist(sql, db), sql).toBeNull();
+    }
   });
 
   it('blocks advisory locks, global metadata queries, and DATA/INDEX DIRECTORY [AUTHZ-004, AUTHZ-006]', () => {

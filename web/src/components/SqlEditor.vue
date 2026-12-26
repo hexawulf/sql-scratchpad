@@ -371,16 +371,19 @@ watch(
     }
     const current = view.state.doc.toString();
     if (current === nextValue) return;
-    updatingFromProp = true;
     const { from, to } = view.state.selection.main;
     const allSelected = current !== '' && from === 0 && to === current.length;
-    view.dispatch({
-      changes: { from: 0, to: current.length, insert: nextValue },
-      selection: allSelected
-        ? { anchor: 0, head: nextValue.length } // the next key still replaces everything
-        : { anchor: Math.min(props.cursor ?? 0, nextValue.length) },
-    });
-    updatingFromProp = false;
+    updatingFromProp = true;
+    try {
+      view.dispatch({
+        changes: { from: 0, to: current.length, insert: nextValue },
+        selection: allSelected
+          ? { anchor: 0, head: nextValue.length } // the next key still replaces everything
+          : { anchor: Math.min(props.cursor ?? 0, nextValue.length) },
+      });
+    } finally {
+      updatingFromProp = false; // otherwise nothing that is typed would be saved
+    }
   },
 );
 

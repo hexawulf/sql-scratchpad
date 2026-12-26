@@ -1,7 +1,7 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 let dir: string;
@@ -20,12 +20,40 @@ describe('leak guard', () => {
     ['e-mail address', ['someone', 'gmail.com'].join('@')],
     ['key or token', `ghp_${'a1'.repeat(18)}`],
     ['key or token', ['-----BEGIN', 'PRIVATE KEY-----'].join(' ')],
+    ['private address', ['192', '168', '7', 'x'].join('.')],
+    ['private address', ['100', '101', '8', '7'].join('.')],
+    ['private address', ['fd12', '3456', '', '1'].join(':')],
+    ['home directory', ['', 'root', 'backup'].join('/')],
+    ['home directory', ['C:', 'Users', 'someone'].join('\\\\')],
+    ['key or token', `glpat-${'a1'.repeat(10)}`],
+    ['key or token', `AIza${'a1'.repeat(17)}`],
   ])('finds a %s and does not print it', (name, leak) => {
     writeFileSync(join(dir, 'page.js'), `ok\nconst x = "${leak}";\n`);
     const { status, stdout, stderr } = run('leak-guard.ts', dir);
     expect(status).toBe(1);
     expect(stderr).toContain(`page.js:2: ${name}`);
     expect(stdout + stderr).not.toContain(leak);
+  });
+
+  it('finds host names from a list that is not in the repository [SECRETS-001]', () => {
+    const list = join(mkdtempSync(join(tmpdir(), 'hosts-')), 'hosts');
+    writeFileSync(list, 'box-7\nattic\n');
+    writeFileSync(join(dir, 'a.md'), 'ok\nsee Attic-old\nbox-77 atticus\nssh box-7\n');
+    const { status, stderr } = spawnSync(process.execPath, ['scripts/leak-guard.ts', dir], {
+      encoding: 'utf8',
+      env: { ...process.env, LEAK_GUARD_HOSTS: list },
+    });
+    rmSync(dirname(list), { recursive: true });
+    expect(status).toBe(1);
+    expect(stderr.match(/a\.md:\d+/g)).toEqual(['a.md:2', 'a.md:4']);
+  });
+
+  it('reads files in UTF-16 [SECRETS-002]', () => {
+    const leak = ['', 'home', 'someone'].join('/');
+    const little = Buffer.from(`\ufeff${leak}`, 'utf16le');
+    writeFileSync(join(dir, 'le.txt'), little);
+    writeFileSync(join(dir, 'be.txt'), Buffer.from(little).swap16());
+    expect(run('leak-guard.ts', dir).stdout).toContain('2 found');
   });
 
   it('accepts public values', () => {

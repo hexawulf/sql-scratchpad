@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import { countStatements } from '../utils/sql-statement';
-import { previewBlocks, showHiddenChars, type SharedQuery } from '../utils/share-link';
+import { previewBlocks, type SharedQuery } from '../utils/share-link';
 import ModalDialog from './ModalDialog.vue';
 
 const props = defineProps<{
@@ -10,10 +10,16 @@ const props = defineProps<{
   /** What opening it does to the database that is there now. */
   effect: 'none' | 'replaces' | 'loses-work';
   opening: boolean;
+  /** Another link was shown a moment ago. */
+  replaced: boolean;
   exporting: boolean;
   error: string | null;
 }>();
 const emit = defineEmits<{ close: []; open: []; export: [] }>();
+
+/** Nobody can swap the query under a click that was meant for the one before. */
+const canOpen = ref(!props.replaced);
+onMounted(() => setTimeout(() => (canOpen.value = true), 1000));
 
 const plural = (n: number): string => `${n} statement${n === 1 ? '' : 's'}`;
 const statements = computed(() => plural(countStatements(props.query.sql)));
@@ -28,7 +34,7 @@ const setupStatements = computed(() => plural(countStatements(props.query.setup 
   >
     <dl>
       <dt>Title</dt>
-      <dd>{{ showHiddenChars(query.title) }}</dd>
+      <dd>{{ query.title }}</dd>
       <dt>Dataset</dt>
       <dd>
         {{ datasetTitle }}{{ query.setup === undefined ? '' : ', with tables of the sender' }}
@@ -62,7 +68,7 @@ const setupStatements = computed(() => plural(countStatements(props.query.setup 
 
     <template #footer>
       <button type="button" autofocus :disabled="opening" @click="emit('close')">Not now</button>
-      <button type="button" class="primary" :disabled="opening" @click="emit('open')">
+      <button type="button" class="primary" :disabled="opening || !canOpen" @click="emit('open')">
         {{ opening ? 'Opening…' : 'Open' }}
       </button>
     </template>
@@ -96,13 +102,14 @@ pre {
   background: var(--bg-subtle);
   font-family: var(--font-mono);
   font-size: 12px;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+  white-space: pre; /* as in the editor: a wrapped comment could look like the next line */
 }
 
 /* Only the blocks in view are laid out. A crafted link would otherwise freeze the page. */
 pre span {
   display: block;
+  width: max-content;
+  min-width: 100%;
   content-visibility: auto;
   contain-intrinsic-size: auto 400px;
 }

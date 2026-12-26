@@ -877,4 +877,107 @@ describe('M8-lite hardening unit checks', () => {
     expect(logs).toContain('"ruleId":"shutdown"');
     expect(logs).not.toContain(sqlCanary);
   });
+
+  it('accepts the leave request of Firefox, and "null" from nobody else [WEB-002]', async () => {
+    const ctx = await buildApp({
+      config: loadConfig(BASE_ENV),
+      adminPool: makeMockPool(true),
+      staticDir,
+    });
+    try {
+      const close = async (site: string | undefined) => {
+        const res = await ctx.app.inject({
+          method: 'POST',
+          url: '/api/workspaces/aaaaaaaaaaaa/close',
+          headers: {
+            host: 'sql-scratchpad.example',
+            origin: 'null',
+            ...(site ? { 'sec-fetch-site': site } : {}),
+          },
+        });
+        return res.statusCode;
+      };
+      expect(await close('same-origin'), 'reaches the cookie check').toBe(404);
+      for (const site of ['cross-site', 'same-site', 'none', undefined]) {
+        expect(await close(site), String(site)).toBe(403);
+      }
+    } finally {
+      await ctx.app.close();
+    }
+  });
+
+  it('limits requests for pages and files, and for paths that do not exist [API-004]', async () => {
+    const ctx = await buildApp({
+      config: loadConfig(BASE_ENV),
+      adminPool: makeMockPool(true),
+      staticDir,
+    });
+    try {
+      const get = async (url: string, remoteAddress: string) =>
+        (await ctx.app.inject({ method: 'GET', url, remoteAddress })).statusCode;
+      const codes: number[] = [];
+      for (let i = 0; i < 601; i += 1) codes.push(await get('/', '198.51.100.61'));
+      expect(codes.slice(0, 600).every((code) => code === 200)).toBe(true);
+      expect(codes[600]).toBe(429);
+      expect(await get('/api/nothing', '198.51.100.61')).toBe(429);
+      expect(await get('/', '198.51.100.62')).toBe(200);
+      expect(await get('/api/nothing', '198.51.100.62')).toBe(404);
+    } finally {
+      await ctx.app.close();
+    }
+  });
+
+  it('refuses settings that would do the opposite of what they say [INFRA-105, INFRA-106, INFRA-107]', () => {
+    const maintenance = (value: string) => loadConfig({ ...BASE_ENV, MAINTENANCE: value });
+    for (const on of ['1', 'true', 'yes', 'on', 'ON', '1 ']) {
+      expect(maintenance(on).MAINTENANCE, on).toBe(true);
+    }
+    for (const off of ['', '0', 'false', 'no', 'off']) {
+      expect(maintenance(off).MAINTENANCE, off).toBe(false);
+    }
+    expect(() => maintenance('enabled')).toThrow(/MAINTENANCE/);
+    for (const name of [
+      'WORKSPACE_CLOSE_GRACE_MS',
+      'JANITOR_INTERVAL_MS',
+      'EXEC_TIMEOUT_MS',
+      'IMPORT_TIMEOUT_MS',
+      'EXPORT_TIMEOUT_MS',
+    ]) {
+      expect(() => loadConfig({ ...BASE_ENV, [name]: '2592000000' }), name).toThrow(name);
+    }
+    for (const everybody of ['0.0.0.0/0', '0.0.0.0/1,128.0.0.0/1', '::/0', '::/1']) {
+      expect(() => parseTrustProxy(everybody), everybody).toThrow();
+    }
+    expect(parseTrustProxy('10.0.0.0/8, fd00::/16')).toHaveLength(2);
+  });
+
+  it('says once when a proxy is not in TRUST_PROXY [INFRA-104]', async () => {
+    const logs = async (trustProxy: string): Promise<number> => {
+      const chunks: string[] = [];
+      const logStream = new PassThrough();
+      logStream.on('data', (chunk: Buffer) => chunks.push(chunk.toString('utf8')));
+      const ctx = await buildApp({
+        config: loadConfig({ ...BASE_ENV, LOG_LEVEL: 'info', TRUST_PROXY: trustProxy }),
+        adminPool: makeMockPool(true),
+        staticDir,
+        logStream,
+      });
+      try {
+        for (let i = 0; i < 3; i += 1) {
+          await ctx.app.inject({
+            method: 'GET',
+            url: '/api/datasets',
+            remoteAddress: '198.51.100.7',
+            headers: { 'x-forwarded-for': '203.0.113.5' },
+          });
+        }
+      } finally {
+        await ctx.app.close();
+      }
+      return chunks.join('').split('config.proxy_not_trusted').length - 1;
+    };
+    expect(await logs('')).toBe(1);
+    expect(await logs('198.51.100.9')).toBe(1);
+    expect(await logs('198.51.100.7')).toBe(0);
+  });
 });

@@ -55,11 +55,12 @@ SQL Scratchpad runs as two prebuilt multi-arch (`linux/amd64`, `linux/arm64`) Do
 
 ## Verifying Release Images
 
-Every release (from 0.4.0) scans both images for linux/amd64 and linux/arm64 with Trivy and is blocked before the Docker Hub push if any fixable CRITICAL or HIGH finding exists. Both pushed multi-arch indexes carry a GitHub artifact attestation, and the GitHub release has one SPDX SBOM per image and architecture plus `SHA256SUMS`. Check a digest before you pin it (requires the GitHub CLI):
+Every release (from 0.4.0) scans both images for linux/amd64 and linux/arm64 with Trivy and is blocked before the Docker Hub push if any fixable CRITICAL or HIGH finding exists. Both pushed multi-arch indexes carry a GitHub artifact attestation, and the GitHub release has one SPDX SBOM per image and architecture plus `SHA256SUMS`. Check a digest before you pin it (requires the GitHub CLI). The check accepts only what the release workflow of this repository built from that tag:
 
 ```bash
-gh attestation verify oci://index.docker.io/0xwulf/sql-scratchpad@sha256:<digest> --owner hexawulf
-gh attestation verify oci://index.docker.io/0xwulf/sql-scratchpad-db@sha256:<digest> --owner hexawulf
+FROM="--repo hexawulf/sql-scratchpad --signer-workflow hexawulf/sql-scratchpad/.github/workflows/release.yml"
+gh attestation verify oci://index.docker.io/0xwulf/sql-scratchpad@sha256:<digest> $FROM --source-ref refs/tags/vX.Y.Z
+gh attestation verify oci://index.docker.io/0xwulf/sql-scratchpad-db@sha256:<digest> $FROM --source-ref refs/tags/vX.Y.Z
 gh release download vX.Y.Z -R hexawulf/sql-scratchpad -D sqlsp-release ; cd sqlsp-release ; sha256sum -c SHA256SUMS
 ```
 
@@ -120,7 +121,8 @@ By default, `deploy/docker-compose.yml` binds `127.0.0.1:5050`. When exposing SQ
   docker network inspect sql-scratchpad_edge --format '{{range .IPAM.Config}}{{.Gateway}}{{end}}'
   ```
 
-  Then set `TRUST_PROXY=<gateway-ip>` (for example `TRUST_PROXY=172.18.0.1`) in `deploy/app.env`.
+  Then set `TRUST_PROXY=<gateway-ip>` (for example `TRUST_PROXY=172.18.0.1`) in `deploy/app.env`. After `docker compose down`, Docker can give the network another address. The setting then no longer fits, and all visitors share one rate limit. The app logs `config.proxy_not_trusted` once when that happens.
+- **Do not serve the app over plain HTTP to other computers.** Browsers ignore `Cross-Origin-Opener-Policy` there, so a page that opened the app keeps control over its window. The ownership cookie would also travel unencrypted.
 - **Do not duplicate app security headers:** The app container emits `Content-Security-Policy`, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`, `Cross-Origin-Opener-Policy`, and `Cross-Origin-Resource-Policy` on both static and `/api/*` responses.
 
 ### Example: nginx
@@ -211,6 +213,16 @@ sql-scratchpad.example.com {
   FLUSH PRIVILEGES;
   SQL
   ```
+
+### Changing the database passwords
+
+The passwords in `db.env` are used only when the volume is created. To change the password of the app later, set it in the database, then in both env files, and restart the app:
+
+```bash
+docker compose -f deploy/docker-compose.yml exec db sh -c 'mariadb -uroot -p"$MARIADB_ROOT_PASSWORD"'
+# MariaDB> ALTER USER 'scratchpad_admin'@'%' IDENTIFIED BY '<new password>';
+docker compose -f deploy/docker-compose.yml up -d
+```
 
 ## Maintenance Kill Switch
 

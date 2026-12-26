@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
+import { finished } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import Fastify, { LogController, type FastifyInstance, type FastifyRequest } from 'fastify';
 import rateLimit from '@fastify/rate-limit';
@@ -144,6 +145,21 @@ const killParamsSchema = {
   },
 } as const;
 
+const CONNECTION_TIMEOUT_MS = 30_000;
+/** Answers below this size do not count as unread. */
+const SMALL_ANSWER_BYTES = 64 * 1024;
+
+/** The server closes a silent connection, but these requests are silent until they are done. */
+async function whileSilent<T>(req: FastifyRequest, limitMs: number, run: () => Promise<T>) {
+  const { socket } = req.raw;
+  socket.setTimeout?.(limitMs + 15_000);
+  try {
+    return await run();
+  } finally {
+    socket.setTimeout?.(CONNECTION_TIMEOUT_MS);
+  }
+}
+
 export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
   const { config } = options;
   const ownsPool = !options.adminPool;
@@ -170,7 +186,7 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
     }),
     bodyLimit: BODY_LIMIT_BYTES,
     trustProxy: parseTrustProxy(config.TRUST_PROXY),
-    connectionTimeout: 30_000,
+    connectionTimeout: CONNECTION_TIMEOUT_MS,
     keepAliveTimeout: 30_000,
     requestTimeout: Math.max(90_000, config.IMPORT_TIMEOUT_MS + 15_000),
   });
@@ -201,6 +217,18 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
     );
   }
 
+  // Without this, a wrong TRUST_PROXY only shows when all visitors share one limit.
+  let warnedAboutProxy = false;
+  app.addHook('onRequest', async (req) => {
+    if (warnedAboutProxy || !req.headers['x-forwarded-for']) return;
+    if (req.ip !== req.raw.socket.remoteAddress) return;
+    warnedAboutProxy = true;
+    req.log.warn(
+      { event: 'config.proxy_not_trusted' },
+      'X-Forwarded-For from an address that is not in TRUST_PROXY: visitors behind that proxy share one limit',
+    );
+  });
+
   if (config.MAINTENANCE) {
     app.addHook('onRequest', async (req, reply) => {
       const rawPath = req.url.split('?')[0] ?? '/';
@@ -224,14 +252,6 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
             ),
           );
       }
-    });
-  }
-
-  const staticDir = options.staticDir ?? resolve(__dirname, '..', '..', 'web', 'dist');
-  const staticRegistered = registerStaticSpa(app, staticDir);
-  if (!staticRegistered) {
-    app.setNotFoundHandler((_req, reply) => {
-      void reply.code(404).send(formatApiError('NOT_FOUND', 'Route not found'));
     });
   }
 
@@ -265,7 +285,12 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
           originHost = null;
         }
       }
-      if (!originHost || !requestHost || originHost.toLowerCase() !== requestHost.toLowerCase()) {
+      // With no-referrer, Firefox sends "null" for a beacon of our own page. Only a browser sets
+      // Sec-Fetch-Site, so a page of somebody else cannot claim to be this one.
+      const ownBeacon = origin === 'null' && fetchSite === 'same-origin';
+      const sameHost =
+        originHost !== null && originHost.toLowerCase() === requestHost.toLowerCase();
+      if (!ownBeacon && !sameHost) {
         req.log.warn(
           { event: 'authz.forbidden', code: 'CROSS_SITE_FORBIDDEN' },
           'Blocked mismatched Origin request',
@@ -303,6 +328,18 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
     });
   }
 
+  // One visit loads about ten files.
+  const pageLimit = rateLimitEnabled
+    ? { preHandler: app.rateLimit({ max: 600, timeWindow: '1 minute' }) }
+    : {};
+  const staticDir = options.staticDir ?? resolve(__dirname, '..', '..', 'web', 'dist');
+  const staticRegistered = registerStaticSpa(app, staticDir, pageLimit);
+  if (!staticRegistered) {
+    app.setNotFoundHandler((_req, reply) => {
+      void reply.code(404).send(formatApiError('NOT_FOUND', 'Route not found'));
+    });
+  }
+
   const workspaceManager = new WorkspaceManager(adminPool, config, datasets, app.log, ipHasher);
   const execEngine = new ExecEngine(workspaceManager, config, app.log, ipHasher);
 
@@ -326,6 +363,20 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
   const exportEngine = new ExportEngine(workspaceManager, adminPool, config, app.log, ipHasher);
   const importByteBudget = new ImportByteBudget(config.IMPORT_BYTE_BUDGET_PER_HOUR);
   importByteBudget.startPruner();
+
+  /** Undefined if the limits do not apply to this client. */
+  const limitedClient = (req: FastifyRequest): string | undefined =>
+    rateLimitEnabled && !loadtestAllowIps.has(unwrapMappedIpv4(req.ip || ''))
+      ? ipHasher.key(req.ip || 'unknown')
+      : undefined;
+
+  /** Bytes of large answers that a client has not read yet. They stay in memory until then. */
+  const unreadBytes = new Map<string, number>();
+  const countUnread = (client: string, change: number): void => {
+    const bytes = (unreadBytes.get(client) ?? 0) + change;
+    if (bytes > 0) unreadBytes.set(client, bytes);
+    else unreadBytes.delete(client);
+  };
 
   let activeImportsGlobal = 0;
   const activeImportsByKey = new Map<string, number>();
@@ -486,7 +537,21 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
     {
       schema: { params: wsIdParamsSchema, body: execBodySchema },
       config: rateLimitEnabled ? { rateLimit: { max: 60, timeWindow: '1 minute' } } : undefined,
-      preHandler: requireWorkspacePage,
+      preHandler: async (req) => {
+        await requireWorkspacePage(req);
+        const client = limitedClient(req);
+        if (client && (unreadBytes.get(client) ?? 0) >= 2 * config.RESPONSE_CAP_BYTES) {
+          const message = 'Earlier answers have not been read yet. Please retry in a few seconds.';
+          throw new ApiError(429, 'ANSWERS_UNREAD', message, 5);
+        }
+      },
+      onSend: async (req, reply, payload) => {
+        const client = limitedClient(req);
+        const bytes = typeof payload === 'string' ? Buffer.byteLength(payload) : 0;
+        if (!client || bytes < SMALL_ANSWER_BYTES) return;
+        countUnread(client, bytes);
+        finished(reply.raw, () => countUnread(client, -bytes));
+      },
     },
     async (req): Promise<ExecResponse> => {
       const execReq: ExecRequest = {
@@ -503,7 +568,9 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
         },
         'Executing SQL batch',
       );
-      return execEngine.execute(req.params.wsId, execReq);
+      return whileSilent(req, config.EXEC_TIMEOUT_MS, () =>
+        execEngine.execute(req.params.wsId, execReq),
+      );
     },
   );
 
@@ -622,7 +689,17 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
         },
         'Importing SQL file',
       );
-      return importEngine.importSql(req.params.wsId, importReq);
+      // From here on the place belongs to the import and not to the connection: when the visitor
+      // leaves, the hooks do not run, and the import still works on until it sees that.
+      const release = importSlotReleases.get(req);
+      importSlotReleases.delete(req);
+      try {
+        return await whileSilent(req, config.IMPORT_TIMEOUT_MS, () =>
+          importEngine.importSql(req.params.wsId, importReq),
+        );
+      } finally {
+        release?.();
+      }
     },
   );
 
@@ -634,7 +711,7 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
       preHandler: requireWorkspacePage,
     },
     async (req, reply) => {
-      const { file, cancel } = await exportEngine.start(req.params.wsId);
+      const { file, cancel } = await exportEngine.start(req.params.wsId, limitedClient(req));
       // Ends a statement that is still running when the visitor cancels the download.
       reply.raw.once('close', () => void cancel());
       if (reply.raw.destroyed) void cancel();

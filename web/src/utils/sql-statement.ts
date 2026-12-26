@@ -7,6 +7,11 @@ interface ExtractedStatement {
   to: number;
 }
 
+/** The editor makes \n of every line end. Text from outside gets the same before it is shown. */
+export function editorLines(text: string): string {
+  return text.replace(/\r\n?/g, '\n');
+}
+
 function stripLeadingCommentsAndWhitespace(sql: string): { text: string; leadingChars: number } {
   let i = 0;
   const n = sql.length;
@@ -184,6 +189,18 @@ export function changesDatabase(results: StatementResult[]): boolean {
     if (COMPOUND_RE.test(text)) return true;
     return res.kind !== 'error' && !isReadOnlyStatement(res.sql) && !KEEPS_DATA_RE.test(text);
   });
+}
+
+/** The same before it runs. The answer can be lost, for example with a reload. */
+export function mayChangeDatabase(sql: string): boolean {
+  const results = splitScriptWithDelimiters(sql).map((stmt): StatementResult => ({
+    index: 0,
+    sql: stmt,
+    startLine: 1,
+    kind: 'ok',
+    durationMs: 0,
+  }));
+  return changesDatabase(results);
 }
 
 export function countStatements(sql: string): number {

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { Readable } from 'node:stream';
 import type { FastifyBaseLogger } from 'fastify';
 import type mysqlCore from 'mysql2';
@@ -100,7 +101,11 @@ function withoutDefiner(ddl: string): string {
 /** Bodies of triggers and routines are free text: use a delimiter that does not occur in it. */
 function delimited(ddl: string): string {
   let delimiter = '$$';
-  while (ddl.includes(delimiter)) delimiter += '$';
+  // From the text and not random, so that the same data gives the same file.
+  for (let i = 0; ddl.includes(delimiter); i += 1) {
+    const hash = createHash('sha256').update(`${i} ${ddl}`).digest('hex');
+    delimiter = `$${hash.slice(0, 10)}$`;
+  }
   return `DELIMITER ${delimiter}\n${ddl}\n${delimiter}\nDELIMITER ;\n`;
 }
 
@@ -117,6 +122,7 @@ class ExportStopped extends Error {}
  */
 export class ExportEngine {
   private active = 0;
+  private readonly activeClients = new Set<string>();
 
   constructor(
     private readonly wm: WorkspaceManager,
@@ -126,13 +132,17 @@ export class ExportEngine {
     private readonly ipHasher: IpHasher,
   ) {}
 
-  async start(wsId: string): Promise<{ file: Readable; cancel: () => Promise<void> }> {
+  /** `client`: who asks, if one visitor may only have one export at a time. */
+  async start(
+    wsId: string,
+    client?: string,
+  ): Promise<{ file: Readable; cancel: () => Promise<void> }> {
     const ws = this.wm.getWorkspace(wsId);
     if (ws.teardownActive) {
       throw new ApiError(409, 'WORKSPACE_BUSY', 'Workspace is currently resetting', 1);
     }
-    if (ws.activeExport) {
-      const message = 'An export of this workspace is already running.';
+    if (ws.activeExport || (client && this.activeClients.has(client))) {
+      const message = 'Another export of yours is still running.';
       throw new ApiError(429, 'EXPORT_CONCURRENCY_LIMIT', message, RETRY_AFTER_SEC);
     }
     if (this.active >= MAX_CONCURRENT_EXPORTS) {
@@ -155,6 +165,7 @@ export class ExportEngine {
           conn.destroy();
         }
         this.active -= 1;
+        if (client) this.activeClients.delete(client);
         ws.activeExport = null;
         this.logger.info(
           {
@@ -174,6 +185,7 @@ export class ExportEngine {
     }, this.config.EXPORT_TIMEOUT_MS);
 
     this.active += 1;
+    if (client) this.activeClients.add(client);
     ws.activeExport = { cancel: finish };
     try {
       conn = await mysql.createConnection({

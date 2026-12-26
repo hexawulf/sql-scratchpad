@@ -37,8 +37,8 @@ $notes
 Both images passed a Trivy gate (no fixable CRITICAL/HIGH) before the push and carry a GitHub artifact attestation:
 
 \`\`\`
-gh attestation verify oci://index.docker.io/0xwulf/sql-scratchpad@$app_digest --owner hexawulf
-gh attestation verify oci://index.docker.io/0xwulf/sql-scratchpad-db@$db_digest --owner hexawulf
+gh attestation verify oci://index.docker.io/0xwulf/sql-scratchpad@$app_digest --repo hexawulf/sql-scratchpad --signer-workflow hexawulf/sql-scratchpad/.github/workflows/release.yml --source-ref refs/tags/v$version
+gh attestation verify oci://index.docker.io/0xwulf/sql-scratchpad-db@$db_digest --repo hexawulf/sql-scratchpad --signer-workflow hexawulf/sql-scratchpad/.github/workflows/release.yml --source-ref refs/tags/v$version
 sha256sum -c SHA256SUMS
 \`\`\`
 NOTES

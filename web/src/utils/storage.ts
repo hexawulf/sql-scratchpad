@@ -1,4 +1,5 @@
 import type { AppSettings, IsolationLevel, PersistedStateV1 } from '../types/state';
+import { editorLines } from './sql-statement';
 
 export const STORAGE_KEY = 'sql-scratchpad:v1';
 export const MAX_HISTORY_ENTRIES = 200;
@@ -62,7 +63,12 @@ export function loadPersistedState(
               typeof t.cursor === 'number' &&
               (t.origin === undefined || t.origin === 'preview' || t.origin === 'history'),
           )
-          .map((t) => ({ ...t, edited: Number(t.edited) || 0 }))
+          .map((t) => ({
+            ...t,
+            sql: editorLines(t.sql),
+            cursor: Math.max(0, Math.trunc(t.cursor)),
+            edited: Number(t.edited) || 0,
+          }))
       : [];
 
     const history = Array.isArray(parsed.history)
@@ -80,7 +86,11 @@ export function loadPersistedState(
       : [];
 
     return {
-      wsId: typeof parsed.wsId === 'string' && parsed.wsId.length > 0 ? parsed.wsId : null,
+      // With an id that the server refuses, the page would never get a database.
+      wsId:
+        typeof parsed.wsId === 'string' && /^[a-z2-7]{8,64}$/.test(parsed.wsId)
+          ? parsed.wsId
+          : null,
       engine: 'mariadb',
       dataset:
         typeof parsed.dataset === 'string' && parsed.dataset.length > 0

@@ -1,5 +1,14 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
+import {
+  computed,
+  defineAsyncComponent,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  reactive,
+  ref,
+  watch,
+} from 'vue';
 import { Pane, Splitpanes } from 'splitpanes';
 import type {
   DatasetMeta,
@@ -39,12 +48,7 @@ import {
 } from './utils/status-format';
 import { MAX_IMPORT_BYTES, formatFileSize, openSqlFile, saveSqlFile } from './utils/sql-file';
 import { mergeWindows, type Shared } from './utils/window-sync';
-import {
-  ShareLinkError,
-  isShareFragment,
-  readShareFragment,
-  type SharedQuery,
-} from './utils/share-link';
+import type { SharedQuery } from './utils/share-link';
 import { syncSplitterAria } from './utils/splitter-aria';
 import SchemaTree from './components/SchemaTree.vue';
 import SqlEditor from './components/SqlEditor.vue';
@@ -56,8 +60,10 @@ import TabBar from './components/TabBar.vue';
 import SettingsDrawer from './components/SettingsDrawer.vue';
 import AboutModal from './components/AboutModal.vue';
 import ImportModal from './components/ImportModal.vue';
-import ShareModal from './components/ShareModal.vue';
-import SharedQueryModal from './components/SharedQueryModal.vue';
+
+const loadShare = () => import('./components/share');
+const ShareModal = defineAsyncComponent(async () => (await loadShare()).ShareModal);
+const SharedQueryModal = defineAsyncComponent(async () => (await loadShare()).SharedQueryModal);
 
 function makeTabId(): string {
   return `tab-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
@@ -890,20 +896,37 @@ async function exportForShare(): Promise<string> {
   return (await adapter.exportSql()).text();
 }
 
+/** Fails when the page is older than the last deploy, or without a network. */
+async function needShare(): Promise<Awaited<ReturnType<typeof loadShare>> | null> {
+  try {
+    return await loadShare();
+  } catch {
+    errorBanner.value = 'Sharing could not be loaded. Reload the page and try again.';
+    return null;
+  }
+}
+
+async function handleShare(): Promise<void> {
+  shareOpen.value = (await needShare()) !== null;
+}
+
 /** Takes a shared query out of the address bar, so that a reload does not ask again. */
 async function readSharedLink(): Promise<void> {
-  const { hash, pathname, search } = window.location;
-  if (!isShareFragment(hash)) return;
-  window.history.replaceState(window.history.state, '', pathname + search);
+  if (!window.location.hash.startsWith('#q=')) return;
   await waitForBootstrap();
+  const share = await needShare();
+  const { hash, pathname, search } = window.location;
+  if (!share || !hash.startsWith('#q=')) return; // still there for a reload, or read already
+  window.history.replaceState(window.history.state, '', pathname + search);
   try {
     sharedError.value = null;
-    sharedQuery.value = await readShareFragment(
+    sharedQuery.value = await share.readShareFragment(
       hash,
       datasets.value.map((d) => d.id),
     );
   } catch (err) {
-    const msg = err instanceof ShareLinkError ? err.message : 'This shared link cannot be opened.';
+    const msg =
+      err instanceof share.ShareLinkError ? err.message : 'This shared link cannot be opened.';
     errorBanner.value = msg;
     pushStatus(formatNoticeLine(msg, 'error'));
   }
@@ -1366,7 +1389,7 @@ onBeforeUnmount(() => {
                 class="menu-item"
                 data-testid="mobile-menu-share"
                 :disabled="!activeTab.sql.trim()"
-                @click="runMenuAction(() => (shareOpen = true))"
+                @click="runMenuAction(() => handleShare())"
               >
                 Share
               </button>
@@ -1455,7 +1478,7 @@ onBeforeUnmount(() => {
           title="Make a link to this query"
           data-testid="share-btn"
           :disabled="!activeTab.sql.trim()"
-          @click="shareOpen = true"
+          @click="handleShare"
         >
           Share
         </button>

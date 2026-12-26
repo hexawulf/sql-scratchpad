@@ -166,4 +166,44 @@ test.describe('Share link', () => {
     await page.keyboard.press('ControlOrMeta+V');
     await expect(editor(page)).toContainText(/#q=1\.[\w-]+/);
   });
+
+  test('Escape cannot hide the dialog while the tables load', async ({ page }) => {
+    await page.goto(shared({ setup: 'CREATE TABLE theirs (id INT);' }));
+    await expect(incoming(page)).toBeVisible();
+    let answer = (): void => {};
+    const pressed = new Promise<void>((resolve) => (answer = resolve));
+    await page.route('**/import', async (route) => {
+      await pressed;
+      await route.abort();
+    });
+    await incoming(page).getByRole('button', { name: 'Open', exact: true }).click();
+    for (let i = 0; i < 4; i += 1) await page.keyboard.press('Escape');
+    answer();
+    await expect(incoming(page).getByRole('alert')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(incoming(page)).toHaveCount(0);
+  });
+
+  test('work done in a compound statement counts as own work', async ({ page }) => {
+    await page.goto('/');
+    await page.getByTestId('welcome-empty-btn').click();
+    await run(
+      page,
+      'DELIMITER //\nBEGIN NOT ATOMIC CREATE TABLE mine (id INT); INSERT INTO mine VALUES (1); END//',
+    );
+    await expect(page.getByTestId('schema-tree')).toContainText('mine');
+    await page.goto(shared({ setup: 'CREATE TABLE theirs (id INT);' }));
+    await expect(page.getByTestId('shared-warning')).toContainText('will be lost');
+  });
+
+  test('a link cannot freeze the page', async ({ page }) => {
+    await page.goto('/');
+    await expect(page.getByTestId('status-log')).toContainText('Workspace ready');
+    for (const text of ['\u202e'.repeat(300_000), 'א a'.repeat(200_000), '/*'.repeat(400_000)]) {
+      await page.evaluate((hash) => (location.hash = hash), shared({ sql: text }).slice(1));
+      await expect(incoming(page)).toBeVisible();
+      await incoming(page).getByRole('button', { name: 'Not now' }).click();
+      await expect(incoming(page)).toHaveCount(0);
+    }
+  });
 });

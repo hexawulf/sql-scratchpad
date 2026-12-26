@@ -6,6 +6,7 @@ import {
   MAX_LINK_CHARS,
   ShareLinkError,
   createShareLink,
+  previewBlocks,
   readShareFragment,
   showHiddenChars,
 } from './share-link';
@@ -28,6 +29,19 @@ describe('share links', () => {
     expect(link).toMatch(/^https:\/\/sql\.example\/#q=1\.[\w-]+$/);
     expect(link!.length).toBe(length);
     expect(await readShareFragment(new URL(link!).hash, KNOWN)).toEqual(query);
+  });
+
+  it('splits a preview into short blocks without losing a character', () => {
+    const lines = Array.from({ length: 900 }, (_, i) => `SELECT ${i}; -- ا b 😀\n`).join('');
+    const oneLine = 'א a😀'.repeat(30_000);
+    for (const text of [lines, oneLine, lines + oneLine + lines, '\n', 'x', '\n\n\n']) {
+      const blocks = previewBlocks(text);
+      expect(blocks.join('')).toBe(text);
+      expect(Math.max(...blocks.map((b) => [...b].length))).toBeLessThanOrEqual(2000);
+      expect(blocks.some((b) => /^[\udc00-\udfff]/.test(b))).toBe(false);
+    }
+    expect(previewBlocks(lines).every((b) => b.endsWith('\n'))).toBe(true);
+    expect(previewBlocks('')).toEqual([]);
   });
 
   it('makes no link of more than 8,000 characters', async () => {
@@ -79,6 +93,9 @@ describe('share links', () => {
     expect(showHiddenChars('a\u202Eb\u200Bc\u0007\n\t漢 👨‍👩‍👧')).toBe(
       'a⟨U+202E⟩b⟨U+200B⟩c⟨U+0007⟩\n\t漢 👨‍👩‍👧',
     );
+    expect(showHiddenChars('\u{e0041}\u00ad\u3164\u2028')).toBe(
+      '⟨U+E0041⟩⟨U+00AD⟩⟨U+3164⟩⟨U+2028⟩',
+    );
   });
 
   it('counts statements and knows which ones change the database', () => {
@@ -94,11 +111,29 @@ describe('share links', () => {
       '/* x */ drop table t',
       'CALL p()',
       'EXECUTE s',
+      'BEGIN NOT ATOMIC CREATE TABLE t (id INT); END',
+      'ANALYZE UPDATE t SET a = 1',
+      'SET STATEMENT max_statement_time = 1 FOR DELETE FROM t',
+      'SET /* c */ STATEMENT max_statement_time = 1 FOR DELETE FROM t',
     ]) {
       expect(changes(sql), sql).toBe(true);
-      expect(changes(sql, 'error'), sql).toBe(false);
     }
-    for (const sql of ['SELECT 1', 'set @a = 1', 'BEGIN', 'WITH x AS (SELECT 1) SELECT * FROM x']) {
+    // One of these can fail after it has changed something.
+    expect(changes('INSERT INTO t VALUES (1)', 'error')).toBe(false);
+    expect(changes('CALL p()', 'error')).toBe(true);
+    expect(changes('BEGIN NOT ATOMIC DELETE FROM t; SIGNAL SQLSTATE "45000"; END', 'error')).toBe(
+      true,
+    );
+    for (const sql of [
+      'SELECT 1',
+      'set @a = 1',
+      'BEGIN',
+      'begin work -- now',
+      'START TRANSACTION',
+      'ANALYZE TABLE t',
+      'ANALYZE FORMAT=JSON SELECT 1',
+      'WITH x AS (SELECT 1) SELECT * FROM x',
+    ]) {
       expect(changes(sql), sql).toBe(false);
     }
   });

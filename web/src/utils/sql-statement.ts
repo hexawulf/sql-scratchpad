@@ -7,15 +7,6 @@ interface ExtractedStatement {
   to: number;
 }
 
-function countLinesUpTo(text: string, offset: number): number {
-  let line = 1;
-  const limit = Math.min(offset, text.length);
-  for (let i = 0; i < limit; i += 1) {
-    if (text.charCodeAt(i) === 10) line += 1;
-  }
-  return line;
-}
-
 function stripLeadingCommentsAndWhitespace(sql: string): { text: string; leadingChars: number } {
   let i = 0;
   const n = sql.length;
@@ -58,6 +49,8 @@ export function splitStatementsWithOffsets(sql: string): ExtractedStatement[] {
   const chunks: ExtractedStatement[] = [];
   const n = sql.length;
   let chunkStart = 0;
+  let line = 1;
+  let lineOffset = 0;
   let i = 0;
   let quote: "'" | '"' | '`' | null = null;
   let inLineComment = false;
@@ -69,9 +62,12 @@ export function splitStatementsWithOffsets(sql: string): ExtractedStatement[] {
     const trimmed = text.trim();
     if (trimmed.length > 0) {
       const effectiveStart = chunkStart + leadingChars;
+      for (; lineOffset < effectiveStart; lineOffset += 1) {
+        if (sql.charCodeAt(lineOffset) === 10) line += 1;
+      }
       chunks.push({
         sql: trimmed,
-        startLine: countLinesUpTo(sql, effectiveStart),
+        startLine: line,
         from: chunkStart,
         to: endOffset,
       });
@@ -170,23 +166,24 @@ const DDL_PREFIX_RE = /^(CREATE|ALTER|DROP|RENAME|TRUNCATE)\b/i;
 
 export function containsDdlStatement(results: StatementResult[]): boolean {
   return results.some((res) => {
-    if (res.kind === 'error') return false;
     const { text } = stripLeadingCommentsAndWhitespace(res.sql);
-    return DDL_PREFIX_RE.test(text);
+    return COMPOUND_RE.test(text) || (res.kind !== 'error' && DDL_PREFIX_RE.test(text));
   });
 }
 
 const KEEPS_DATA_RE =
-  /^(?:SET|USE|START|BEGIN|COMMIT|ROLLBACK|SAVEPOINT|RELEASE|PREPARE|DEALLOCATE|LOCK|UNLOCK|ANALYZE|CHECK|KILL)\b/i;
+  /^(?:SET(?!\s+STATEMENT\b)|USE|START|COMMIT|ROLLBACK|SAVEPOINT|RELEASE|PREPARE|DEALLOCATE|LOCK|UNLOCK|CHECK|KILL)\b|^BEGIN(?:\s+WORK)?\s*;?$|^ANALYZE\s+(?:(?:LOCAL|NO_WRITE_TO_BINLOG)\s+)?TABLE\b|^ANALYZE\s+(?:FORMAT\s*=\s*\w+\s+)?SELECT\b/i;
 
-/** True if a statement that worked may have changed tables or data. */
+/** Many statements in one: it can create tables, and fail after it has changed something. */
+const COMPOUND_RE = /^(?:CALL|EXECUTE|BEGIN\s+NOT\s+ATOMIC|IF|CASE|LOOP|WHILE|REPEAT|FOR)\b/i;
+
+/** True if a statement may have changed tables or data. */
 export function changesDatabase(results: StatementResult[]): boolean {
-  return results.some(
-    (res) =>
-      res.kind !== 'error' &&
-      !isReadOnlyStatement(res.sql) &&
-      !KEEPS_DATA_RE.test(stripLeadingCommentsAndWhitespace(res.sql).text),
-  );
+  return results.some((res) => {
+    const text = stripAllCommentsAndLiterals(res.sql).trim();
+    if (COMPOUND_RE.test(text)) return true;
+    return res.kind !== 'error' && !isReadOnlyStatement(res.sql) && !KEEPS_DATA_RE.test(text);
+  });
 }
 
 export function countStatements(sql: string): number {
@@ -287,6 +284,7 @@ function stripAllCommentsAndLiterals(sql: string): string {
 }
 
 const MAX_DELIMITER_LENGTH = 16;
+const DELIMITER_LINE_RE = /DELIMITER[ \t]+([^\r\n]+)/iy;
 
 function isValidDelimiterToken(token: string): boolean {
   if (token.length === 0 || token.length > MAX_DELIMITER_LENGTH) return false;
@@ -365,9 +363,8 @@ function splitScriptWithDelimiters(rawSql: string): string[] {
         i += 1;
         continue;
       }
-      const nlIdx = sql.indexOf('\n', i);
-      const lineSlice = nlIdx === -1 ? sql.slice(i) : sql.slice(i, nlIdx);
-      const delimMatch = /^DELIMITER[ \t]+([^\r\n]+)/i.exec(lineSlice);
+      DELIMITER_LINE_RE.lastIndex = i;
+      const delimMatch = DELIMITER_LINE_RE.exec(sql);
       if (delimMatch) {
         pushChunk(i);
         const nextDelim = delimMatch[1]!.trim();

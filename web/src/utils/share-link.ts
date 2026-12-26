@@ -102,13 +102,30 @@ export async function readShareFragment(
   return { dataset, title, sql, ...(setup === undefined ? {} : { setup }) };
 }
 
-/** Characters that are invisible or change the reading order, so that they cannot hide SQL. */
+/**
+ * Characters that are invisible or change the reading order, so that they cannot hide SQL.
+ * Joiners and variation selectors stay: emoji and several scripts need them.
+ */
 const HIDDEN_CHARS_RE =
-  /[\0-\x08\x0b\x0c\x0e-\x1f\x7f\u061c\u200b\u200e\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g; // eslint-disable-line no-control-regex
+  /(?![\t\n\r\p{Join_Control}\p{Variation_Selector}])[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\p{Zl}\p{Zp}]/gu;
 
 export function showHiddenChars(text: string): string {
   return text.replace(
     HIDDEN_CHARS_RE,
-    (c) => `⟨U+${c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}⟩`,
+    (c) => `⟨U+${c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}⟩`,
   );
+}
+
+const PREVIEW_BLOCK_CHARS = 2000;
+const PREVIEW_BLOCK_RE = new RegExp(
+  `[^]{1,${PREVIEW_BLOCK_CHARS}}(?:(?<=\\n)|$)|[^]{1,${PREVIEW_BLOCK_CHARS}}`,
+  'gu',
+);
+
+/**
+ * The text of a preview in short blocks, cut at line ends where possible, so that the browser can
+ * leave out those that are not in view. One long block of a crafted link could freeze the page.
+ */
+export function previewBlocks(text: string): string[] {
+  return showHiddenChars(text).match(PREVIEW_BLOCK_RE) ?? [];
 }

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue';
+import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 
 /** The native dialog keeps the focus inside, makes the page inert and gives the focus back. */
 defineProps<{ title: string }>();
@@ -7,6 +7,13 @@ const emit = defineEmits<{ close: [] }>();
 
 const dialog = ref<HTMLDialogElement | null>(null);
 onMounted(() => dialog.value?.showModal());
+
+/** A browser closes it in spite of `prevent` when Escape is pressed again and again. */
+async function stayOrClose(): Promise<void> {
+  emit('close');
+  await nextTick();
+  if (dialog.value && !dialog.value.open) dialog.value.showModal();
+}
 onBeforeUnmount(() => dialog.value?.close()); // or the focus would not go back
 </script>
 
@@ -16,6 +23,7 @@ onBeforeUnmount(() => dialog.value?.close()); // or the focus would not go back
     class="dialog"
     aria-labelledby="dialog-title"
     @cancel.prevent="emit('close')"
+    @close="stayOrClose"
     @click.self="emit('close')"
   >
     <div class="card">

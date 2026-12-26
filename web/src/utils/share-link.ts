@@ -1,3 +1,5 @@
+import { editorLines } from './sql-statement';
+
 /** Chat programs cut longer links. */
 export const MAX_LINK_CHARS = 8000;
 const MAX_UNPACKED_BYTES = 1024 * 1024;
@@ -95,15 +97,23 @@ export async function readShareFragment(
   if (!knownDatasets.includes(dataset)) {
     throw new ShareLinkError('This shared link needs a dataset that this site does not have.');
   }
-  return { dataset, title, sql, ...(setup === undefined ? {} : { setup }) };
+  // The title becomes the name of a tab.
+  const shownTitle = showHiddenChars(title);
+  return {
+    dataset,
+    title: shownTitle,
+    sql: editorLines(sql),
+    ...(setup === undefined ? {} : { setup }),
+  };
 }
 
 /**
  * Characters that are invisible or change the reading order, so that they cannot hide SQL.
- * Joiners and variation selectors stay: emoji and several scripts need them.
+ * Emoji and several scripts need joiners and variation selectors, but not next to ASCII.
+ * A \r without \n looks like nothing, but the editor starts a line there.
  */
 const HIDDEN_CHARS_RE =
-  /(?![\t\n\r\p{Join_Control}\p{Variation_Selector}])[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\p{Zl}\p{Zp}]/gu;
+  /(?![\t\n\p{Join_Control}\p{Variation_Selector}]|\r\n)[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\p{Zl}\p{Zp}\u2800]|(?<=[ -~])[\p{Join_Control}\p{Variation_Selector}]/gu;
 
 export function showHiddenChars(text: string): string {
   return text.replace(
@@ -121,7 +131,17 @@ const PREVIEW_BLOCK_RE = new RegExp(
 /**
  * The text of a preview in short blocks, cut at line ends where possible, so that the browser can
  * leave out those that are not in view. One long block of a crafted link could freeze the page.
+ * Marks everything that could move SQL out of sight, or make it look like a line of its own.
  */
 export function previewBlocks(text: string): string[] {
-  return showHiddenChars(text).match(PREVIEW_BLOCK_RE) ?? [];
+  const marked = showHiddenChars(text)
+    .replace(/[\t\p{Zs}]{41,}/gu, (run) => `⟨${[...run].length} spaces⟩`)
+    .replace(
+      /(?:^[\t\p{Zs}]*\r?\n){6,}/gmu,
+      (run) => `⟨${run.split('\n').length - 1} empty lines⟩\n`,
+    );
+  const blocks: string[] = marked.match(PREVIEW_BLOCK_RE) ?? [];
+  return blocks.map((block, i) =>
+    i > 0 && !blocks[i - 1]!.endsWith('\n') ? `⟨same line⟩${block}` : block,
+  );
 }

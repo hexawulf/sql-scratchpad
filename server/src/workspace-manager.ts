@@ -769,8 +769,13 @@ export class WorkspaceManager {
       supportBigNumbers: true, // as text above 2^53, or the last digits would be wrong
     });
 
-    await conn.query('SET SESSION max_statement_time = 5');
-    await conn.query(`SET SESSION sql_select_limit = ${this.config.ROW_CAP + 1}`);
+    try {
+      await conn.query('SET SESSION max_statement_time = 5');
+      await conn.query(`SET SESSION sql_select_limit = ${this.config.ROW_CAP + 1}`);
+    } catch (err) {
+      conn.destroy(); // nobody else knows this connection
+      throw err;
+    }
     const threadId = conn.threadId;
     if (typeof threadId !== 'number') {
       await conn.end().catch(() => {});

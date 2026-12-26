@@ -104,7 +104,7 @@ test.describe('workspace ownership cookie (AUTHZ-001)', () => {
     await expect(page.getByTestId('row-count-summary')).toContainText('Total rows loaded: 12');
   });
 
-  test('a page reload reconnects to a working workspace without an error banner', async ({
+  test('a page reload reconnects to the same workspace without an error banner', async ({
     page,
   }) => {
     await page.goto('/');
@@ -115,11 +115,10 @@ test.describe('workspace ownership cookie (AUTHZ-001)', () => {
     tracked.add(before!);
 
     await page.reload();
-    // The app comes back to a usable workspace (reconnect via cookie, or a clean fresh
-    // workspace if the client did not retain the id). Either way: no error banner, Books load.
     await expect(page.getByTestId('schema-tree')).toContainText('Books', { timeout: 15000 });
     const after = await storedWsId(page);
     if (after) tracked.add(after);
+    expect(after).toBe(before);
     await expect(page.getByTestId('error-banner')).toBeHidden();
   });
 

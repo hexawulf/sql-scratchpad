@@ -39,9 +39,19 @@ SQL Scratchpad relies on MariaDB's own privilege system rather than regex sandbo
 3. Resource limits are attached directly to the MariaDB account: `MAX_USER_CONNECTIONS 3`, `MAX_QUERIES_PER_HOUR 100000`, `MAX_UPDATES_PER_HOUR 100000`, `MAX_STATEMENT_TIME 5`.
 4. If the API restarts, in-memory workspace credentials are lost and the janitor drops orphaned `ws_*` databases and users on startup; the browser automatically provisions a fresh workspace on the next 404.
 
+### Reloads and Closed Tabs
+
+The browser cannot say whether a page is being closed or reloaded, so leaving never deletes a workspace at once:
+
+1. Every page load makes a random page id (32 hex digits) and sends it as `x-page-id` with each request. The server keeps the last 8 ids per workspace. A page id is no credential; it only counts open pages.
+2. On `pagehide` the page sends a beacon to `/close` with its page id. When no page is left, the lifetime shrinks to `WORKSPACE_CLOSE_GRACE_MS` (**2 min**), and a timer drops the database and user when it ends.
+3. Any later request with the ownership cookie restores the normal lifetime. The absolute lifetime stays as it is.
+4. When a visitor or the server is at the workspace limit, the workspace that was left first makes room. A workspace with an open page is never taken.
+5. `GET …/schema` also reports `txOpen`, so a reloaded page can show that a transaction is still open.
+
 ### Workspace Ownership Cookie
 
-Knowing a `wsId` is not enough to use a workspace. On `POST /api/workspaces` the server sets an `HttpOnly; SameSite=Strict; Path=/api/workspaces/<wsId>` cookie named `sqlsp_ws` whose value is `base64url(HMAC-SHA256(key, wsId))`. The HMAC key is 32 random bytes generated at app start and kept only in API process memory (no env var, no file) — the same memory the workspace registry lives in, so a restart invalidates every cookie and drops every workspace together. The cookie carries `Secure` when the request is HTTPS (via `req.protocol` behind `TRUST_PROXY`) and a `Max-Age` capped at the workspace's absolute lifetime. Each workspace has its own cookie, scoped to its own path, so a second tab with its own workspace never overwrites the first one's cookie; `close` and `DELETE` expire it (`Max-Age=0`).
+Knowing a `wsId` is not enough to use a workspace. On `POST /api/workspaces` the server sets an `HttpOnly; SameSite=Strict; Path=/api/workspaces/<wsId>` cookie named `sqlsp_ws` whose value is `base64url(HMAC-SHA256(key, wsId))`. The HMAC key is 32 random bytes generated at app start and kept only in API process memory (no env var, no file) — the same memory the workspace registry lives in, so a restart invalidates every cookie and drops every workspace together. The cookie carries `Secure` when the request is HTTPS (via `req.protocol` behind `TRUST_PROXY`) and a `Max-Age` capped at the workspace's absolute lifetime. Each workspace has its own cookie, scoped to its own path, so a second tab with its own workspace never overwrites the first one's cookie; `DELETE` expires it (`Max-Age=0`), `close` does not, because a reload needs it again.
 
 A single pre-handler verifies the cookie with a timing-safe compare on all seven `:wsId` routes (`exec`, `import`, `reset`, `schema`, `kill`, `close`, `DELETE`). A missing, wrong, or another workspace's cookie returns exactly the same `404 WORKSPACE_NOT_FOUND` as an unknown `wsId`, so a leaked `wsId` reveals nothing. Because the cookie binds to the `wsId` rather than the client IP, a phone that changes networks keeps its workspace; the browser falls back to creating a new workspace on any `404`, the same path it already uses for an expired one.
 
@@ -81,7 +91,7 @@ Template databases (`tpl_*`) are seeded once during container initialization. Cl
 | `POST /api/workspaces/:wsId/import` | 6 MB, 20/h & 30 MB/h per key | Bulk-import a `.sql` script into the workspace |
 | `GET /api/workspaces/:wsId/schema` | 120/min per key | Introspect tables, columns, indexes, FKs, triggers, views |
 | `POST /api/workspaces/:wsId/sessions/:session/kill` | 60/min per key | `KILL QUERY` on a running statement |
-| `POST /api/workspaces/:wsId/close` | 60/min per key, cookie-checked | Best-effort `sendBeacon` workspace close on `pagehide` (same teardown as `DELETE`) |
+| `POST /api/workspaces/:wsId/close` | 60/min per key, cookie-checked | `sendBeacon` on `pagehide`: this page has left. Starts the grace time when it was the last one |
 | `DELETE /api/workspaces/:wsId` | 60/min per key | Drop workspace database and user (kills/waits for busy sessions first) |
 
 ## Janitor

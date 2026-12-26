@@ -4,6 +4,14 @@ All notable changes to SQL Scratchpad are documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A reload no longer deletes your database.** Tables, data, temporary tables, `@variables` and an open transaction are still there after F5, and closing one of two tabs no longer takes the database away from the other. Once the last page is gone, the workspace is dropped after a grace time of 2 minutes (`WORKSPACE_CLOSE_GRACE_MS`). A workspace that nobody has open also makes room when a visitor or the server is at its workspace limit.
+
+### Dependencies
+
+- Runtime: `vue` 3.5.48, `@codemirror/view` 6.44.5, `@tanstack/vue-virtual` 3.14.4, `@fastify/rate-limit` 11.3.1. The rest are development tools, and pnpm 12.31.0.
+
 ## [0.5.3] - 2026-12-25
 
 Dependency security release. No API or schema change. Both images are published as 0.5.3; `0xwulf/sql-scratchpad-db` is a rebuild of the same MariaDB 11.4.14 with a fresh OS-package layer.

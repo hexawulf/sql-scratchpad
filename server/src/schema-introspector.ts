@@ -50,6 +50,9 @@ interface ViewRow extends RowDataPacket {
   VIEW_DEFINITION: string | null;
 }
 
+/** What information_schema knows; the route adds the session state. */
+export type SchemaObjects = Omit<SchemaTree, 'txOpen'>;
+
 function normalizeColumnKey(key: string): SchemaColumn['key'] {
   if (key === 'PRI' || key === 'UNI' || key === 'MUL') return key;
   return '';
@@ -57,12 +60,12 @@ function normalizeColumnKey(key: string): SchemaColumn['key'] {
 
 const MAX_CONCURRENT_INTROSPECTIONS = 3;
 let activeIntrospections = 0;
-const inFlightByDb = new Map<string, Promise<SchemaTree>>();
+const inFlightByDb = new Map<string, Promise<SchemaObjects>>();
 
 async function runIntrospectionOnSingleConnection(
   adminPool: Pool,
   database: string,
-): Promise<SchemaTree> {
+): Promise<SchemaObjects> {
   const conn: PoolConnection | null =
     typeof adminPool.getConnection === 'function' ? await adminPool.getConnection() : null;
   const queryable = conn ?? adminPool;
@@ -221,7 +224,7 @@ async function runIntrospectionOnSingleConnection(
 export async function introspectWorkspaceSchema(
   adminPool: Pool,
   database: string,
-): Promise<SchemaTree> {
+): Promise<SchemaObjects> {
   const existing = inFlightByDb.get(database);
   if (existing) {
     return existing;

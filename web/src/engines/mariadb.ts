@@ -52,6 +52,12 @@ export class WorkspaceExpiredError extends ApiHttpError {
 
 type FetchLike = typeof fetch;
 
+/** 32 random hex digits. Not crypto.randomUUID(): that one needs HTTPS, which a LAN host may lack. */
+function createPageId(): string {
+  const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
 interface MariaDbAdapterOptions {
   baseUrl?: string;
   fetchImpl?: FetchLike;
@@ -62,6 +68,8 @@ interface MariaDbAdapterOptions {
 export class MariaDbAdapter implements EngineAdapter {
   readonly id = 'mariadb' as const;
 
+  /** Tells the server which pages have the workspace open, so a reload does not end it. */
+  private readonly pageId = createPageId();
   private readonly baseUrl: string;
   private readonly fetchImpl: FetchLike;
   private wsId: string | null;
@@ -149,19 +157,13 @@ export class MariaDbAdapter implements EngineAdapter {
     );
   }
 
-  closeWithBeacon(): boolean {
-    if (!this.wsId) return false;
-    if (typeof navigator === 'undefined' || typeof navigator.sendBeacon !== 'function') {
-      return false;
-    }
-    const wsId = this.wsId;
-    const url = `${this.baseUrl}/workspaces/${encodeURIComponent(wsId)}/close`;
-    const sent = navigator.sendBeacon(url);
-    if (sent) {
-      this.wsId = null;
-      this.database = null;
-    }
-    return sent;
+  /** Tell the server that this page is going away. It may be a reload, so the id stays. */
+  leaveWithBeacon(): void {
+    if (!this.wsId || typeof navigator.sendBeacon !== 'function') return;
+    navigator.sendBeacon(
+      `${this.baseUrl}/workspaces/${encodeURIComponent(this.wsId)}/close`,
+      this.pageId,
+    );
   }
 
   async close(): Promise<void> {
@@ -188,6 +190,7 @@ export class MariaDbAdapter implements EngineAdapter {
 
   private async request<T>(path: string, init: RequestInit): Promise<T> {
     const headers = new Headers(init.headers);
+    headers.set('x-page-id', this.pageId);
     if (init.body !== undefined && !headers.has('content-type')) {
       headers.set('content-type', 'application/json');
     }

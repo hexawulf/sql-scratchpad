@@ -157,20 +157,31 @@ describe('MariaDbAdapter', () => {
     expect(parseRetryAfterSeconds('invalid')).toBeUndefined();
   });
 
-  it('sends best-effort POST /close beacon and clears workspace state', () => {
+  it('the leave beacon carries the page id of the requests, and the workspace stays known', async () => {
     const beaconSpy = vi.fn().mockReturnValue(true);
     vi.stubGlobal('navigator', { sendBeacon: beaconSpy });
+    const fetchImpl = vi.fn(
+      async (_url: RequestInfo | URL, _init?: RequestInit) =>
+        new Response(JSON.stringify({ status: 'ok' }), { status: 200 }),
+    );
     try {
       const adapter = new MariaDbAdapter({
         initialWsId: 'wsbeacon1234',
         initialDatabase: 'ws_123456abcdef',
+        fetchImpl,
       });
-      expect(adapter.closeWithBeacon()).toBe(true);
-      expect(beaconSpy).toHaveBeenCalledWith('/api/workspaces/wsbeacon1234/close');
-      expect(adapter.getWorkspaceId()).toBeNull();
-      expect(adapter.getDatabase()).toBeNull();
-      // Calling again is a no-op
-      expect(adapter.closeWithBeacon()).toBe(false);
+      await adapter.fetchHealth();
+      const pageId = new Headers(fetchImpl.mock.calls[0]![1]!.headers).get('x-page-id');
+      expect(pageId).toMatch(/^[0-9a-f]{32}$/);
+
+      adapter.leaveWithBeacon();
+      expect(beaconSpy).toHaveBeenCalledWith('/api/workspaces/wsbeacon1234/close', pageId);
+      // A reload is a leave too, so the page that comes back needs the id.
+      expect(adapter.getWorkspaceId()).toBe('wsbeacon1234');
+
+      // Without a workspace there is nothing to leave.
+      new MariaDbAdapter({ fetchImpl }).leaveWithBeacon();
+      expect(beaconSpy).toHaveBeenCalledTimes(1);
     } finally {
       vi.unstubAllGlobals();
     }

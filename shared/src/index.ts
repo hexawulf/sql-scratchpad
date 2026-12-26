@@ -88,6 +88,8 @@ export interface SchemaTree {
   engine: EngineId;
   tables: SchemaTable[];
   views: SchemaView[];
+  /** Session A has an open transaction, so a reloaded page can show it. */
+  txOpen: boolean;
 }
 
 export interface EngineAdapter {

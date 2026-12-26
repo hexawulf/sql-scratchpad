@@ -87,6 +87,11 @@ const EnvSchema = z
       .int()
       .positive()
       .default(12 * 60 * 60 * 1000),
+    WORKSPACE_CLOSE_GRACE_MS: z.coerce
+      .number()
+      .int()
+      .positive()
+      .default(2 * 60 * 1000),
     SESSION_IDLE_TTL_MS: z.coerce
       .number()
       .int()

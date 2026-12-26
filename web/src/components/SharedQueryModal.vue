@@ -1,0 +1,115 @@
+<script setup lang="ts">
+import { computed } from 'vue';
+import { countStatements } from '../utils/sql-statement';
+import { showHiddenChars, type SharedQuery } from '../utils/share-link';
+import ModalDialog from './ModalDialog.vue';
+
+const props = defineProps<{
+  query: SharedQuery;
+  datasetTitle: string;
+  /** What opening it does to the database that is there now. */
+  effect: 'none' | 'replaces' | 'loses-work';
+  opening: boolean;
+  exporting: boolean;
+  error: string | null;
+}>();
+const emit = defineEmits<{ close: []; open: []; export: [] }>();
+
+const plural = (n: number): string => `${n} statement${n === 1 ? '' : 's'}`;
+const statements = computed(() => plural(countStatements(props.query.sql)));
+const setupStatements = computed(() => plural(countStatements(props.query.setup ?? '')));
+</script>
+
+<template>
+  <ModalDialog
+    title="Someone shared a query with you"
+    data-testid="shared-query-modal"
+    @close="!opening && emit('close')"
+  >
+    <dl>
+      <dt>Title</dt>
+      <dd>{{ showHiddenChars(query.title) }}</dd>
+      <dt>Dataset</dt>
+      <dd>
+        {{ datasetTitle }}{{ query.setup === undefined ? '' : ', with tables of the sender' }}
+      </dd>
+      <dt>Query</dt>
+      <dd>{{ statements }}. It runs only when you press Run.</dd>
+    </dl>
+    <pre tabindex="0" aria-label="Shared query" data-testid="shared-sql">{{
+      showHiddenChars(query.sql)
+    }}</pre>
+    <details v-if="query.setup !== undefined">
+      <summary>Tables and data ({{ setupStatements }}, loaded when you press Open)</summary>
+      <pre tabindex="0" aria-label="Shared tables and data">{{ showHiddenChars(query.setup) }}</pre>
+    </details>
+
+    <div v-if="effect !== 'none'" class="warning" data-testid="shared-warning">
+      <strong>Open replaces your current database.</strong>
+      <template v-if="effect === 'loses-work'">
+        Your changes in it will be lost.
+        <button type="button" class="link-btn" :disabled="exporting" @click="emit('export')">
+          {{ exporting ? 'Exporting…' : 'Export it first' }}
+        </button>
+      </template>
+    </div>
+    <p v-if="error" class="error" role="alert">{{ error }}</p>
+
+    <template #footer>
+      <button type="button" autofocus :disabled="opening" @click="emit('close')">Not now</button>
+      <button type="button" class="primary" :disabled="opening" @click="emit('open')">
+        {{ opening ? 'Opening…' : 'Open' }}
+      </button>
+    </template>
+  </ModalDialog>
+</template>
+
+<style scoped>
+dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 14px;
+  margin: 0;
+}
+
+dt {
+  color: var(--text-secondary);
+}
+
+dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+pre {
+  max-height: 38dvh;
+  margin: 0;
+  padding: 10px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-subtle);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+summary {
+  cursor: pointer;
+}
+
+details pre {
+  margin-top: 8px;
+}
+
+.link-btn {
+  padding: 0;
+  border: none;
+  background: none;
+  color: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  cursor: pointer;
+}
+</style>

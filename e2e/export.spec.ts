@@ -94,7 +94,7 @@ test.describe('Export .sql', () => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.getByTestId('mobile-more-btn').click();
     const menu = page.getByTestId('mobile-menu');
-    await expect(menu.getByRole('group', { name: 'Query' }).getByRole('menuitem')).toHaveCount(2);
+    await expect(menu.getByRole('group', { name: 'Query' }).getByRole('menuitem')).toHaveCount(3);
     await expect(menu.getByRole('group', { name: 'Database' }).getByRole('menuitem')).toHaveCount(
       3,
     );

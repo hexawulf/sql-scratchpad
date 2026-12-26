@@ -7,6 +7,7 @@ All notable changes to SQL Scratchpad are documented in this file.
 ### Added
 
 - **Export .sql:** download the whole workspace as one file that loads here and in the `mariadb` client: tables with data, sequences, functions, procedures, views and triggers, without `DEFINER` clauses. A file that is not complete is never saved. The toolbar and the phone menu now have the groups Query and Database.
+- **Share:** a link to your query, with your tables and data if you like. Everything is in the part of the link after `#`, which a browser never sends, so the server neither stores nor sees it. Opening a link first shows the complete SQL. Nothing runs until you press Run, and the app warns before your own database is replaced. A link has at most 8,000 characters.
 
 ### Fixed
 

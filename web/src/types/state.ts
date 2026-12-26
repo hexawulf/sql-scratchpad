@@ -28,6 +28,8 @@ export interface PersistedStateV1 {
   wsId: string | null;
   engine: EngineId;
   dataset: string;
+  /** The database is no longer what the dataset gives. */
+  dbChanged: boolean;
   tabs: EditorTab[];
   activeTab: string;
   history: HistoryEntry[];

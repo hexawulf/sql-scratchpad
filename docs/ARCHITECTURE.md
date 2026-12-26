@@ -113,6 +113,15 @@ Template databases (`tpl_*`) are seeded once during container initialization. Cl
 - **Not included:** temporary tables, the old row versions of system-versioned tables, and events (a workspace cannot have any). A single row larger than 4 MB as SQL text cannot be imported here again (`max_allowed_packet`).
 - A cancelled download, a reset or a delete ends the export and its connection at once.
 
+## Share Links
+
+`https://<host>/#q=1.<data>`: `1` is the version, and `<data>` is JSON, packed with gzip and base64url. The fields are `v`, `dataset`, `title`, `sql` and, with own tables, `setup` (an export file). It all happens in `web/src/utils/share-link.ts`; there is no route for it.
+
+- **Private:** browsers do not send the part after `#`, so no request and no log has it. The app removes it from the address bar after reading.
+- **Strict reading:** at most 1 MB unpacked, exactly these fields, a known version and a known dataset. Anything else gives one message and the app goes on.
+- **No surprise:** a dialog shows the title, the dataset and all SQL as plain text. Characters that are invisible or turn the reading direction are shown as `⟨U+202E⟩`. **Open** adds an editor tab and runs nothing.
+- **Own tables** are loaded by the normal `POST …/import` with all its limits, as the visitor's own database user. This, or another dataset, replaces the database, so the dialog says so and offers the export first.
+
 ## Janitor
 
 A periodic background sweep (every 5 minutes by default; skips workspaces/sessions with an active query):

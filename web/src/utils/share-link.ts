@@ -58,10 +58,6 @@ export async function createShareLink(
   return { link: prefix + code, length };
 }
 
-export function isShareFragment(hash: string): boolean {
-  return hash.startsWith('#q=');
-}
-
 export async function readShareFragment(
   hash: string,
   knownDatasets: string[],

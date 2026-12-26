@@ -55,6 +55,7 @@ const jobs = jobBlocks(wf);
 const scan = jobs.scan ?? '';
 const publish = jobs.publish ?? '';
 const release = jobs.release ?? '';
+const files = readFileSync(`${ROOT}scripts/release-files.sh`, 'utf8');
 const hub = jobs['hub-description'] ?? '';
 
 // 1. Trigger: release tags only.
@@ -105,7 +106,7 @@ check(
 );
 
 // 4. Pins and credentials.
-const uses = [...wf.matchAll(/uses:\s*([^\s]+)\s*(?:#\s*(.+))?$/gm)]
+const uses = [...(wf + ci).matchAll(/uses:\s*([^\s]+)\s*(?:#\s*(.+))?$/gm)]
   .map((m) => ({ ref: m[1]!, comment: m[2] ?? '' }))
   .filter((u) => !u.ref.startsWith('./'));
 check(
@@ -120,8 +121,8 @@ check(
 );
 check(
   'all checkouts set persist-credentials: false',
-  (wf.match(/persist-credentials:\s*false/g) || []).length ===
-    (wf.match(/uses: actions\/checkout@/g) || []).length,
+  ((wf + ci).match(/persist-credentials:\s*false/g) || []).length ===
+    ((wf + ci).match(/uses: actions\/checkout@/g) || []).length,
 );
 check(
   'tagged commit must be on main',
@@ -196,17 +197,21 @@ check(
 );
 
 // 9. GitHub release with assets.
-check('notes come from CHANGELOG.md via awk', /CHANGELOG\.md/.test(release) && /awk/.test(release));
-check('notes must be non-empty', /no non-empty section for/.test(release));
+check(
+  'release job uses release-files.sh for notes and SBOMs',
+  /release-files\.sh notes/.test(release) && /release-files\.sh sbom/.test(release),
+);
+check('notes come from CHANGELOG.md via awk', /awk[\s\S]*CHANGELOG\.md/.test(files));
+check('notes must be non-empty', /no non-empty section for/.test(files));
 check(
   'SBOM extracted with imagetools for both images and both archs',
-  /imagetools inspect/.test(release) &&
-    /--format '\{\{json \.SBOM\}\}'/.test(release) &&
-    /for img in sql-scratchpad sql-scratchpad-db/.test(release) &&
-    /for arch in amd64 arm64/.test(release),
+  /imagetools inspect/.test(files) &&
+    /--format '\{\{json \.SBOM\}\}'/.test(files) &&
+    /for img in sql-scratchpad sql-scratchpad-db/.test(files) &&
+    /for arch in amd64 arm64/.test(files),
 );
-check('SBOM files are SPDX documents', /SPDXRef-DOCUMENT/.test(release));
-check('SHA256SUMS asset', /sha256sum .*> SHA256SUMS/.test(release));
+check('SBOM files are SPDX documents', /SPDXRef-DOCUMENT/.test(files));
+check('SHA256SUMS asset', /sha256sum .*>SHA256SUMS/.test(files));
 check('gh release create --verify-tag', /gh release create "\$TAG" --verify-tag/.test(release));
 check(
   'existing release gets assets uploaded',
@@ -225,8 +230,41 @@ if (existsSync(`${ROOT}.trivyignore`)) {
   );
 }
 
-// 11. CI runs this test.
-check('CI runs the contract test', /node scripts\/release-workflow\.test\.ts/.test(ci));
+// 11. CI: the checks of a release run on every pull request.
+for (const step of [
+  'node scripts/release-workflow.test.ts',
+  'node scripts/leak-guard.ts',
+  'node scripts/bundle-budget.ts',
+  'bash scripts/release-files.sh',
+  'bash scripts/compose-smoke.sh',
+]) {
+  check(`CI runs ${step}`, ci.includes(step));
+}
+check(
+  'CI checks the results of all four test runs',
+  (ci.match(/node scripts\/assert-results\.ts/g) || []).length === 4,
+);
+check(
+  'CI needs no write permission (the release calls it with contents: read)',
+  /^permissions:\s*\n {2}contents: read\s*$/m.test(ci) && !/:\s*write\b/.test(ci),
+);
+// The ruleset protect-main requires exactly these names.
+for (const name of [
+  'Lint, Build, Unit & Integration Tests',
+  'E2E Tests (Playwright Chromium)',
+  'Security Scans (Audit, Trivy, Hadolint, Actionlint)',
+]) {
+  check(`CI job "${name}"`, ci.includes(`\n    name: ${name}\n`));
+}
+
+// 12. Images: not root, and every OS layer can be refreshed.
+const appImage = readFileSync(`${ROOT}Dockerfile`, 'utf8');
+const dbImage = readFileSync(`${ROOT}db/Dockerfile`, 'utf8');
+check('the app image runs as node', /^USER node$/m.test(appImage));
+check(
+  'both images have the APT_REFRESH layer',
+  [appImage, dbImage].every((text) => /^ARG APT_REFRESH=/m.test(text)),
+);
 
 console.log(`release-workflow contract: passed: ${pass}  failed: ${fail}`);
 process.exit(fail ? 1 : 0);

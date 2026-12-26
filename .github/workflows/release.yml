@@ -433,55 +433,14 @@ jobs:
           VERSION: ${{ needs.publish.outputs.version }}
           APP_DIGEST: ${{ needs.publish.outputs.app_digest }}
           DB_DIGEST: ${{ needs.publish.outputs.db_digest }}
-        run: |
-          # Prefix match: the heading is "## [X.Y.Z] - YYYY-MM-DD"; the section must not be empty.
-          notes=$(awk -v ver="$VERSION" '
-            index($0, "## [" ver "]") == 1 { in_section = 1; next }
-            in_section && /^## \[/ { in_section = 0 }
-            in_section { print }
-          ' CHANGELOG.md)
-          if [ -z "$(printf '%s' "$notes" | tr -d '[:space:]')" ]; then
-            echo "::error::CHANGELOG.md has no non-empty section for $VERSION"
-            exit 1
-          fi
-          {
-            printf '%s\n' "$notes"
-            echo
-            echo "---"
-            echo
-            echo "## Container images (linux/amd64, linux/arm64)"
-            echo
-            echo "- \`0xwulf/sql-scratchpad:$VERSION\` — \`$APP_DIGEST\`"
-            echo "- \`0xwulf/sql-scratchpad-db:$VERSION\` — \`$DB_DIGEST\`"
-            echo
-            echo "Both images passed a Trivy gate (no fixable CRITICAL/HIGH) before the push and carry a GitHub artifact attestation:"
-            echo
-            echo '```'
-            echo "gh attestation verify oci://index.docker.io/0xwulf/sql-scratchpad@$APP_DIGEST --owner hexawulf"
-            echo "gh attestation verify oci://index.docker.io/0xwulf/sql-scratchpad-db@$DB_DIGEST --owner hexawulf"
-            echo "sha256sum -c SHA256SUMS"
-            echo '```'
-          } > "$RUNNER_TEMP/notes.md"
+        run: bash scripts/release-files.sh notes "$VERSION" "$APP_DIGEST" "$DB_DIGEST" > "$RUNNER_TEMP/notes.md"
 
       - name: Extract SPDX SBOMs and write SHA256SUMS
         env:
           VERSION: ${{ needs.publish.outputs.version }}
           APP_DIGEST: ${{ needs.publish.outputs.app_digest }}
           DB_DIGEST: ${{ needs.publish.outputs.db_digest }}
-        run: |
-          mkdir -p "$RUNNER_TEMP/assets"
-          cd "$RUNNER_TEMP/assets"
-          for img in sql-scratchpad sql-scratchpad-db; do
-            if [ "$img" = sql-scratchpad ]; then digest="$APP_DIGEST"; else digest="$DB_DIGEST"; fi
-            for arch in amd64 arm64; do
-              file="${img}-${VERSION}-linux-${arch}.spdx.json"
-              docker buildx imagetools inspect "0xwulf/${img}@${digest}" --format '{{json .SBOM}}' \
-                | jq --arg p "linux/${arch}" '.[$p].SPDX' > "$file"
-              jq -e '.SPDXID == "SPDXRef-DOCUMENT"' "$file" > /dev/null
-            done
-          done
-          sha256sum ./*.spdx.json > SHA256SUMS
-          cat SHA256SUMS
+        run: bash scripts/release-files.sh sbom "$VERSION" "$APP_DIGEST" "$DB_DIGEST" "$RUNNER_TEMP/assets"
 
       - name: Create or update the GitHub release
         env:

@@ -7,7 +7,7 @@ export default defineConfig({
         test: {
           name: 'unit',
           environment: 'node',
-          include: ['server/src/**/*.test.ts', 'shared/src/**/*.test.ts'],
+          include: ['server/src/**/*.test.ts', 'shared/src/**/*.test.ts', 'scripts/checks.test.ts'],
           exclude: ['**/*.int.test.ts', '**/*.golden.test.ts', '**/node_modules/**', '**/dist/**'],
         },
       },

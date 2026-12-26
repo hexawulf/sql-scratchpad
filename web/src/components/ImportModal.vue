@@ -261,7 +261,7 @@ onBeforeUnmount(() => {
 }
 
 .file-size {
-  color: var(--text-muted);
+  color: var(--text-secondary);
   margin-left: 10px;
   flex-shrink: 0;
 }
@@ -310,7 +310,7 @@ onBeforeUnmount(() => {
   padding: 8px 10px;
   border-radius: 6px;
   background: var(--bg-active);
-  color: var(--accent);
+  color: var(--accent-fill-hover);
   font-size: 12.5px;
 }
 

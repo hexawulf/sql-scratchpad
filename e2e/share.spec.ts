@@ -206,4 +206,21 @@ test.describe('Share link', () => {
       await expect(incoming(page)).toHaveCount(0);
     }
   });
+
+  test('a link is not lost when the page part for sharing cannot be loaded', async ({ page }) => {
+    const chunk = /\/assets\/share-.*\.js$/;
+    const requests: string[] = [];
+    page.on('request', (req) => requests.push(req.url()));
+    await page.goto('/');
+    await expect(page.getByTestId('status-log')).toContainText('Workspace ready');
+    expect(requests.filter((url) => chunk.test(url))).toEqual([]);
+
+    await page.route(chunk, (route) => route.abort());
+    await page.goto(shared({ dataset: 'empty' }));
+    await page.reload();
+    await expect(page.getByTestId('error-banner')).toContainText('Reload the page and try again');
+    await page.unroute(chunk);
+    await page.reload();
+    await expect(incoming(page)).toBeVisible();
+  });
 });

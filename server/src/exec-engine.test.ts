@@ -149,6 +149,54 @@ describe('splitMariaDbStatements', () => {
     expect(stmts[1]).toEqual({ sql: 'SELECT 1', startLine: 7 });
   });
 
+  it('takes the same short time for every hostile script [API-001]', () => {
+    const size = 1_000_000;
+    for (const piece of [
+      '/*\n',
+      '/*',
+      '/**/\n',
+      "'\n",
+      '`\n',
+      '-- \n',
+      '--',
+      '#\n',
+      '\\',
+      '/*!\n',
+      'DELIMITER x\n',
+      'delimiter ',
+    ]) {
+      const script = piece.repeat(size / piece.length);
+      const start = performance.now();
+      try {
+        splitMariaDbStatements(script, 500);
+      } catch (err) {
+        expect(err, piece).toBeInstanceOf(ApiError);
+      }
+      expect(performance.now() - start, `ms for ${JSON.stringify(piece)}`).toBeLessThan(2000);
+    }
+  });
+
+  it('counts the statements of every script before it is split [INJECTION-001]', () => {
+    const many = 'a;'.repeat(1000);
+    for (const script of [
+      many,
+      `DELIMITER ;\n${many}`,
+      `DELIMITER //\n${many.replaceAll(';', '//')}`,
+      `SELECT 1;\n  delimiter $$\n${many.replaceAll(';', () => '$$')}`,
+      '/**/;'.repeat(1000),
+      'DELIMITER ;\n/**/;'.repeat(1000),
+    ]) {
+      expect(() => splitMariaDbStatements(script, 500), script.slice(0, 40)).toThrow(
+        /exceeds the limit of 500/,
+      );
+    }
+    // Neither a comment at the end nor text that only looks like a statement counts.
+    const full = 'SELECT 1;\n'.repeat(500);
+    expect(splitMariaDbStatements(`${full}-- the end`, 500)).toHaveLength(500);
+    expect(splitMariaDbStatements(`DELIMITER //\n${many}//`, 1)).toHaveLength(1);
+    expect(splitMariaDbStatements(`SELECT '${many}', "${many}" /* ${many} */;`, 1)).toHaveLength(1);
+  });
+
   it('rejects overlong or control-char custom DELIMITER directives [INJECTION-003]', () => {
     const longDelim = 'A'.repeat(4000) + 'B';
     const hostile = `DELIMITER ${longDelim}\n${'A'.repeat(16_000)}`;

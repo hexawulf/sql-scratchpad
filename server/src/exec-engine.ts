@@ -213,157 +213,93 @@ function stripLeadingNonConditionalComments(sql: string): {
 
 const MAX_DELIMITER_LENGTH = 16;
 
-function validateCustomDelimiters(sql: string): boolean {
-  const n = sql.length;
-  let pos = 0;
-  let sawDelimiterDirective = false;
-  while (pos < n) {
-    let lineEnd = sql.indexOf('\n', pos);
-    if (lineEnd === -1) lineEnd = n;
-    let i = pos;
-    while (i < lineEnd) {
-      const ch = sql[i]!;
-      if (ch === ' ' || ch === '\t' || ch === '\r') {
-        i += 1;
-        continue;
-      }
-      if (ch === '/' && i + 1 < lineEnd && sql[i + 1] === '*') {
-        const closeIdx = sql.indexOf('*/', i + 2);
-        if (closeIdx === -1 || closeIdx + 2 > lineEnd) break;
-        i = closeIdx + 2;
-        continue;
-      }
-      break;
-    }
-    if (
-      lineEnd - i >= 10 &&
-      (sql[i] === 'D' || sql[i] === 'd') &&
-      sql.slice(i, i + 9).toUpperCase() === 'DELIMITER' &&
-      (sql[i + 9] === ' ' || sql[i + 9] === '\t')
-    ) {
-      sawDelimiterDirective = true;
-      const rawToken = sql
-        .slice(i + 10, lineEnd)
-        .replace(/\r$/, '')
-        .trim();
-      if (rawToken.length > MAX_DELIMITER_LENGTH) {
-        throw new ApiError(
-          400,
-          'INVALID_DELIMITER',
-          `DELIMITER exceeds maximum allowed length of ${MAX_DELIMITER_LENGTH} characters`,
-        );
-      }
-      for (let k = 0; k < rawToken.length; k += 1) {
-        const code = rawToken.charCodeAt(k);
-        if (code < 0x20 || code === 0x7f) {
-          throw new ApiError(
-            400,
-            'INVALID_DELIMITER',
-            'DELIMITER must not contain control characters',
-          );
-        }
-      }
-    }
-    pos = lineEnd + 1;
-  }
-  return sawDelimiterDirective;
-}
+/** The same line as in dbgate-query-splitter. */
+const DELIMITER_LINE_RE = /DELIMITER[ \t]+([^\n]+)/iy;
 
 /**
- * Fast O(N) statement-count pre-check for standard semicolon-delimited scripts (no custom DELIMITER)
- * that rejects scripts exceeding `maxStatements` before invoking dbgate-query-splitter.
+ * One pass over a script with the rules of dbgate-query-splitter, before the splitter gets it.
+ * The splitter keeps an object for every piece, so there must not be more than the server can hold.
  */
-function enforceStatementCountPrecheck(sql: string, maxStatements: number): void {
+function checkScript(sql: string, maxStatements = Infinity): void {
   const n = sql.length;
+  let delimiter = ';';
   let i = 0;
-  let count = 0;
+  let statements = 0;
+  let onlyComments = 0;
   let hasToken = false;
+  let hasComment = false;
+  let dataOnLine = false;
 
-  while (i < n) {
-    const ch = sql[i]!;
-    const next = i + 1 < n ? sql[i + 1] : '';
-
-    if (ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n') {
-      i += 1;
-      continue;
-    }
-    if (ch === '-' && next === '-' && (i + 2 >= n || /\s/.test(sql[i + 2]!))) {
-      const nl = sql.indexOf('\n', i + 2);
-      i = nl === -1 ? n : nl + 1;
-      continue;
-    }
-    if (ch === '#') {
-      const nl = sql.indexOf('\n', i + 1);
-      i = nl === -1 ? n : nl + 1;
-      continue;
-    }
-    if (ch === '/' && next === '*') {
-      if (sql[i + 2] === '!' || (sql[i + 2] === 'M' && sql[i + 3] === '!')) {
-        hasToken = true;
-      }
-      const close = sql.indexOf('*/', i + 2);
-      i = close === -1 ? n : close + 2;
-      continue;
-    }
-    if (ch === "'" || ch === '"' || ch === '`') {
-      hasToken = true;
-      const quote = ch;
-      i += 1;
-      while (i < n) {
-        if (quote !== '`' && sql[i] === '\\' && i + 1 < n) {
-          i += 2;
-          continue;
-        }
-        if (sql[i] === quote) {
-          if (i + 1 < n && sql[i + 1] === quote) {
-            i += 2;
-            continue;
-          }
-          i += 1;
-          break;
-        }
-        i += 1;
-      }
-      continue;
-    }
-    if (ch === ';') {
-      if (hasToken) {
-        count += 1;
-        hasToken = false;
-        if (count > maxStatements) {
-          throw new ApiError(
-            400,
-            'TOO_MANY_STATEMENTS',
-            `Script exceeds the limit of ${maxStatements} statements.`,
-          );
-        }
-      }
-      i += 1;
-      continue;
-    }
-    hasToken = true;
-    i += 1;
-  }
-  if (hasToken) {
-    count += 1;
-    if (count > maxStatements) {
+  const endPiece = (): void => {
+    if (hasToken) statements += 1;
+    else if (hasComment) onlyComments += 1;
+    hasToken = false;
+    hasComment = false;
+    if (statements > maxStatements || onlyComments > maxStatements) {
       throw new ApiError(
         400,
         'TOO_MANY_STATEMENTS',
         `Script exceeds the limit of ${maxStatements} statements.`,
       );
     }
+  };
+
+  while (i < n) {
+    const ch = sql[i]!;
+    if (ch === "'" || ch === '"' || ch === '`') {
+      i += 1;
+      while (i < n && sql[i] !== ch) i += ch !== '`' && sql[i] === '\\' ? 2 : 1;
+      i += 1;
+      hasToken = dataOnLine = true;
+    } else if (ch === delimiter[0] && sql.startsWith(delimiter, i)) {
+      endPiece();
+      i += delimiter.length;
+    } else if (ch === '\n') {
+      dataOnLine = false;
+      i += 1;
+    } else if (ch === ' ' || ch === '\t' || ch === '\r') {
+      i += 1;
+    } else if ((ch === '-' && sql[i + 1] === '-') || (ch === '/' && sql[i + 1] === '*')) {
+      if (sql.startsWith('/*!', i) || sql.startsWith('/*M!', i)) hasToken = true;
+      const close = ch === '-' ? sql.indexOf('\n', i) : sql.indexOf('*/', i + 2) + 2;
+      i = close < i + 2 ? n : close;
+      hasComment = dataOnLine = true;
+    } else {
+      DELIMITER_LINE_RE.lastIndex = i;
+      const line = dataOnLine ? null : DELIMITER_LINE_RE.exec(sql);
+      if (line) {
+        endPiece();
+        delimiter = checkDelimiter(line[1]!.trim());
+        i += line[0].length;
+      } else {
+        hasToken = dataOnLine = true;
+        i += 1;
+      }
+    }
   }
+  endPiece();
+}
+
+function checkDelimiter(delimiter: string): string {
+  if (delimiter.length > MAX_DELIMITER_LENGTH) {
+    throw new ApiError(
+      400,
+      'INVALID_DELIMITER',
+      `DELIMITER exceeds maximum allowed length of ${MAX_DELIMITER_LENGTH} characters`,
+    );
+  }
+  // eslint-disable-next-line no-control-regex
+  if (/[\0-\x1f\x7f]/.test(delimiter)) {
+    throw new ApiError(400, 'INVALID_DELIMITER', 'DELIMITER must not contain control characters');
+  }
+  return delimiter;
 }
 
 export function splitMariaDbStatements(sql: string, maxStatements?: number): SplitStatement[] {
   // Strip UTF-8 BOM before splitting so dbgate-query-splitter does not treat it
   // as a data token on line 1 (which would break line-1 DELIMITER directives).
   const normalized = sql.charCodeAt(0) === 0xfeff ? sql.slice(1) : sql;
-  const hasCustomDelimiter = validateCustomDelimiters(normalized);
-  if (maxStatements !== undefined && !hasCustomDelimiter) {
-    enforceStatementCountPrecheck(normalized, maxStatements);
-  }
+  checkScript(normalized, maxStatements);
   const items = splitQuery(normalized, {
     ...mysqlSplitterOptions,
     returnRichInfo: true,

@@ -4,6 +4,10 @@ All notable changes to SQL Scratchpad are documented in this file.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-27
+
+Your database survives a reload, you can export it as a `.sql` file and share a query as a link. A second security audit closes several ways to stop the server. Update both images together: `0xwulf/sql-scratchpad-db` has new limits for memory and disk, and existing data stays.
+
 ### Added
 
 - **Export .sql:** download the whole workspace as one file that loads here and in the `mariadb` client: tables with data, sequences, functions, procedures, views and triggers, without `DEFINER` clauses. A file that is not complete is never saved. The toolbar and the phone menu now have the groups Query and Database.

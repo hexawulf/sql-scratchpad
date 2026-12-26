@@ -779,7 +779,7 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
     },
     async (req): Promise<OkResponse> => {
       // The leave beacon. A reload sends it too, so nothing is dropped here: the workspace gets
-      // the grace time once no page is left. The body is the page id; pages from before 1.0.0
+      // the grace time once no page is left. The body is the page id; pages from before 0.6.0
       // send none.
       const pagesOpen = workspaceManager.pageLeft(req.params.wsId, req.body);
       req.log.info(

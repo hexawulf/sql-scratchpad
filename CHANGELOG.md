@@ -25,6 +25,21 @@ All notable changes to SQL Scratchpad are documented in this file.
 - The red error mark goes away when the statement works the next time.
 - Labels for foreign keys, datasets and file sizes have enough contrast in both themes (WCAG 2.1 AA).
 - Messages say "try again in 45 seconds" when it is less than a minute.
+- **An import into a fresh workspace checks the script first.** A refused script emptied the database before.
+- **Leaving the page works in Firefox.** Its leave request was refused, so the database stayed for up to 2 hours.
+
+### Security
+
+These come from a second full audit of the code, the images and the release process.
+
+- **One visitor can no longer stop the app with a script or an answer.** Splitting a prepared script took minutes, a script that starts with `DELIMITER` was not counted before it was read, and warnings and column names did not count towards the 5 MB of an answer.
+- **One visitor can no longer block imports or exports for everybody.** An interrupted import gives its place back, a visitor has one export at a time, and whoever does not read large answers has to wait.
+- **The list of refused statements reads quoted names and version comments like MariaDB does.** MariaDB's own rights stopped these statements before, too.
+- **A shared query shows exactly what will run.** The preview has the real line ends, marks long gaps and invisible characters, and a second link cannot replace the first one just before you press Open.
+- Requests for pages and files have a limit of 600 per minute for each address.
+- **Self-hosting:** the app does not start with a setting that would do the opposite of what it says, for example a `TRUST_PROXY` range that trusts everyone or an unknown value for `MAINTENANCE`. It logs a warning when it gets proxy headers from an address it does not trust.
+- The image contains only the server: no test code, source maps or Yarn.
+- **Release process:** all build helpers are pinned, new package versions wait two days, and CI starts the production compose file and checks the settings and rights of the database image. The documented command to check an image now names the release workflow too.
 
 ### Dependencies
 

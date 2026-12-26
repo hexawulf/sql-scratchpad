@@ -257,5 +257,44 @@ describe('audit regressions against real MariaDB 11.4', () => {
       expect((await send('SELECT 1;')).status, 'the first import is still running').toBe(429);
       await expect.poll(async () => (await send('SELECT 1;')).status, { timeout: 4000 }).toBe(200);
     });
+
+    it('API-002: one visitor cannot take both places for an export', async () => {
+      const config = loadConfig({ ...process.env, LOG_LEVEL: 'silent', TRUST_PROXY: '127.0.0.1' });
+      const limited = await buildApp({ config, adminPool: ctx.adminPool });
+      try {
+        const url = await limited.app.listen({ port: 0, host: '127.0.0.1' });
+        const visitor = async (ip: string) => {
+          const headers = { 'x-forwarded-for': ip, 'content-type': 'application/json' };
+          const res = await fetch(`${url}/api/workspaces`, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({ dataset: 'empty' }),
+          });
+          const { wsId } = (await res.json()) as { wsId: string };
+          const cookie = res.headers.get('set-cookie')!.split(';')[0]!;
+          const at = (path: string, init?: RequestInit) =>
+            fetch(`${url}/api/workspaces/${wsId}${path}`, {
+              ...init,
+              headers: { ...headers, cookie },
+            });
+          const sql = `CREATE TABLE big (id INT PRIMARY KEY, b VARCHAR(10000));
+            INSERT INTO big SELECT seq, REPEAT('x', 10000) FROM seq_1_to_3000;`;
+          await at('/exec', { method: 'POST', body: JSON.stringify({ sql }) });
+          return () => at('/export');
+        };
+        const [first, second] = [await visitor('203.0.113.80'), await visitor('203.0.113.80')];
+        const other = await visitor('203.0.113.81');
+        const unread = await first();
+        expect(unread.status).toBe(200);
+        expect((await second()).status).toBe(429);
+        const theirs = await other();
+        expect(theirs.status).toBe(200);
+        await Promise.all([unread.body!.cancel(), theirs.body!.cancel()]);
+        await expect.poll(async () => (await second()).status).toBe(200);
+      } finally {
+        await limited.workspaceManager.closeAllWorkspaces(true);
+        await limited.app.close();
+      }
+    });
   });
 });

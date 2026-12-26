@@ -340,6 +340,12 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
   const importByteBudget = new ImportByteBudget(config.IMPORT_BYTE_BUDGET_PER_HOUR);
   importByteBudget.startPruner();
 
+  /** Undefined if the limits do not apply to this client. */
+  const limitedClient = (req: FastifyRequest): string | undefined =>
+    rateLimitEnabled && !loadtestAllowIps.has(unwrapMappedIpv4(req.ip || ''))
+      ? ipHasher.key(req.ip || 'unknown')
+      : undefined;
+
   let activeImportsGlobal = 0;
   const activeImportsByKey = new Map<string, number>();
   const importSlotReleases = new WeakMap<FastifyRequest, () => void>();
@@ -659,7 +665,7 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
       preHandler: requireWorkspacePage,
     },
     async (req, reply) => {
-      const { file, cancel } = await exportEngine.start(req.params.wsId);
+      const { file, cancel } = await exportEngine.start(req.params.wsId, limitedClient(req));
       // Ends a statement that is still running when the visitor cancels the download.
       reply.raw.once('close', () => void cancel());
       if (reply.raw.destroyed) void cancel();

@@ -22,6 +22,7 @@ import type {
 } from '@sql-scratchpad/shared';
 import { parseIpAllowList, parseTrustProxy, type AppConfig } from './config.js';
 import { IpHasher, buildLoggerOptions, sqlLogMeta, unwrapMappedIpv4 } from './logger.js';
+import { AnswerMemory, jsonBytes } from './answer-memory.js';
 import { checkDbHealth, createAdminPool } from './db.js';
 import { loadDatasets } from './datasets.js';
 import { ApiError, fastifyErrorHandler, formatApiError } from './errors.js';
@@ -29,7 +30,7 @@ import { WorkspaceManager } from './workspace-manager.js';
 import { ExecEngine } from './exec-engine.js';
 import { ExportEngine } from './export-engine.js';
 import { ImportByteBudget, ImportEngine } from './import-engine.js';
-import { introspectWorkspaceSchema } from './schema-introspector.js';
+import { introspectWorkspaceSchema, schemaBusy } from './schema-introspector.js';
 import { applySecurityHeaders, registerStaticSpa } from './static.js';
 import {
   buildWorkspaceCookieClearHeader,
@@ -146,8 +147,6 @@ const killParamsSchema = {
 } as const;
 
 const CONNECTION_TIMEOUT_MS = 30_000;
-/** Answers below this size do not count as unread. */
-const SMALL_ANSWER_BYTES = 64 * 1024;
 
 /** The server closes a silent connection, but these requests are silent until they are done. */
 async function whileSilent<T>(req: FastifyRequest, limitMs: number, run: () => Promise<T>) {
@@ -370,13 +369,7 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
       ? ipHasher.key(req.ip || 'unknown')
       : undefined;
 
-  /** Bytes of large answers that a client has not read yet. They stay in memory until then. */
-  const unreadBytes = new Map<string, number>();
-  const countUnread = (client: string, change: number): void => {
-    const bytes = (unreadBytes.get(client) ?? 0) + change;
-    if (bytes > 0) unreadBytes.set(client, bytes);
-    else unreadBytes.delete(client);
-  };
+  const answers = new AnswerMemory(config.RESPONSE_CAP_BYTES);
 
   let activeImportsGlobal = 0;
   const activeImportsByKey = new Map<string, number>();
@@ -539,21 +532,14 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
       config: rateLimitEnabled ? { rateLimit: { max: 60, timeWindow: '1 minute' } } : undefined,
       preHandler: async (req) => {
         await requireWorkspacePage(req);
-        const client = limitedClient(req);
-        if (client && (unreadBytes.get(client) ?? 0) >= 2 * config.RESPONSE_CAP_BYTES) {
-          const message = 'Earlier answers have not been read yet. Please retry in a few seconds.';
+        if (answers.isFull(limitedClient(req))) {
+          const message =
+            'Your last answers are still on their way. Please retry in a few seconds.';
           throw new ApiError(429, 'ANSWERS_UNREAD', message, 5);
         }
       },
-      onSend: async (req, reply, payload) => {
-        const client = limitedClient(req);
-        const bytes = typeof payload === 'string' ? Buffer.byteLength(payload) : 0;
-        if (!client || bytes < SMALL_ANSWER_BYTES) return;
-        countUnread(client, bytes);
-        finished(reply.raw, () => countUnread(client, -bytes));
-      },
     },
-    async (req): Promise<ExecResponse> => {
+    async (req, reply): Promise<ExecResponse> => {
       const execReq: ExecRequest = {
         sql: req.body.sql,
         session: req.body.session ?? 'A',
@@ -568,8 +554,10 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
         },
         'Executing SQL batch',
       );
+      const answer = answers.open(limitedClient(req));
+      finished(reply.raw, () => answer.close());
       return whileSilent(req, config.EXEC_TIMEOUT_MS, () =>
-        execEngine.execute(req.params.wsId, execReq),
+        execEngine.execute(req.params.wsId, execReq, answer),
       );
     },
   );
@@ -729,13 +717,17 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
       config: rateLimitEnabled ? { rateLimit: { max: 120, timeWindow: '1 minute' } } : undefined,
       preHandler: requireWorkspacePage,
     },
-    async (req): Promise<SchemaTree> => {
+    async (req, reply): Promise<SchemaTree> => {
       const ws = workspaceManager.getWorkspace(req.params.wsId);
       for (;;) {
         const { resets } = ws;
         const tree = await introspectWorkspaceSchema(adminPool, ws.database, resets);
         // A reset in the meantime: these tables are gone.
-        if (ws.resets === resets) return { ...tree, txOpen: ws.sessions.A?.txOpen ?? false };
+        if (ws.resets !== resets) continue;
+        const answer = answers.open(limitedClient(req));
+        finished(reply.raw, () => answer.close());
+        if (!answer.take(jsonBytes(tree))) throw schemaBusy();
+        return { ...tree, txOpen: ws.sessions.A?.txOpen ?? false };
       }
     },
   );

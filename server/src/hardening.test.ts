@@ -547,6 +547,26 @@ describe('M8-lite hardening unit checks', () => {
     }
   });
 
+  it('GAP-004: the size of a table list is added up a few tables at a time', async () => {
+    const asked: string[][] = [];
+    const pool = {
+      query: (sql: string, values: string[]) => {
+        if (sql.startsWith('SELECT TABLE_NAME')) {
+          return Promise.resolve([
+            Array.from({ length: 500 }, (_, i) => ({ TABLE_NAME: `t${i}` })),
+          ]);
+        }
+        if (/information_schema\.COLUMNS/.test(sql))
+          asked.push(values.filter((v) => v !== 'ws_wide'));
+        return Promise.resolve([[{ bytes: String(asked.length * 1024 * 1024) }]]);
+      },
+    } as unknown as Pool;
+    await expect(introspectWorkspaceSchema(pool, 'ws_wide')).rejects.toMatchObject({
+      code: 'SCHEMA_TOO_LARGE',
+    });
+    expect(asked.map((names) => new Set(names).size)).toEqual([10, 10]);
+  });
+
   it('runs schema introspection on a single borrowed connection with per-db single-flight deduplication [LOGIC-004]', async () => {
     let getConnCalls = 0;
     let releasedCalls = 0;

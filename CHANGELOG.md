@@ -33,10 +33,13 @@ All notable changes to SQL Scratchpad are documented in this file.
 These come from a second full audit of the code, the images and the release process.
 
 - **One visitor can no longer stop the app with a script or an answer.** Splitting a prepared script took minutes, a script that starts with `DELIMITER` was not counted before it was read, and warnings and column names did not count towards the 5 MB of an answer.
+- **All answers of a visitor count together.** Many at the same time needed more memory than the app has. There is room for two large ones for each visitor and three on the server; a result that does not fit is cut off, as before with one over 5 MB.
+- **A row above 5 MB is refused.** Before, one such query or export could stop the app. The session starts anew after it.
+- **A database with about 10,000 columns or more has no table list.** The app says so instead of running out of memory. Queries, import and export still work.
 - **One visitor can no longer block imports or exports for everybody.** An interrupted import gives its place back, a visitor has one export at a time, and whoever does not read large answers has to wait.
 - **The list of refused statements reads quoted names and version comments like MariaDB does.** MariaDB's own rights stopped these statements before, too.
 - **A shared query shows exactly what will run.** The preview has the real line ends, marks long gaps and invisible characters, and a second link cannot replace the first one just before you press Open.
-- **One visitor can no longer use up the memory or disk of the database.** The database image caps the buffers of a session, and temporary tables together have 512 MB. Every table is InnoDB now: a `CREATE TABLE` with another `ENGINE` works, but the table is InnoDB. The SQL mode `NO_ENGINE_SUBSTITUTION` is no longer on by default.
+- **Raised session buffers, `MEMORY` tables and temporary tables can no longer use up the memory or disk of the database.** The database image caps the buffers of a session, and temporary tables together have 512 MB. Every table is InnoDB now: a `CREATE TABLE` with another `ENGINE` works, but the table is InnoDB. The SQL mode `NO_ENGINE_SUBSTITUTION` is no longer on by default.
 - Requests for pages and files have a limit of 600 per minute for each address.
 - **Self-hosting:** the app does not start with a setting that would do the opposite of what it says, for example a `TRUST_PROXY` range that trusts everyone or an unknown value for `MAINTENANCE`. It logs a warning when it gets proxy headers from an address it does not trust.
 - The image contains only the server: no test code, source maps or Yarn.

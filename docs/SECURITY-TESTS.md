@@ -43,7 +43,9 @@ Every vector below is verified to be **denied or bounded** with a sensible error
 | 26 | Export of hostile names, comments, defaults, routine bodies, views and triggers | Export file, then import | The file loads again without a skipped or refused statement, a second export is identical, and nothing in it runs as SQL of its own | PASS |
 | 27 | Tables of a shared link with the vectors 1 to 12, a hidden `GET_LOCK` and another workspace's table | Import that replaces the database | Refused before the database is emptied (`PLAYGROUND_DENIED`), or stopped by the rights of the user (errno `1142`) | PASS |
 | 28 | Page ids: foreign, malformed, 8,000 characters, 390 different ones | `X-Page-Id` and `/close` | No rights without the cookie (the same `404`), at most 8 are kept, none is logged | PASS |
-| 29 | Raised session buffers, 60 `MEMORY` tables, 2 GB in temporary tables | Shipped database image with 512 MB | Buffers stay at the server's values, every table is InnoDB, `ibtmp1` stops at 512 MB (errno `1114`); at most 321 MB of memory in use | PASS |
+| 29 | Up to 12 parallel answers of one visitor, or of four visitors: wide rows, 4,000 columns, a million tiny values, 400 results of one `CALL` | Memory account for answers (`answer-memory.ts`), app container with 192 MB | Results are cut off or refused (`429`); the app is never restarted | PASS |
+| 30 | 1,500 empty tables with 1,000 columns each, then the table list | Size check before the list is read | `422 SCHEMA_TOO_LARGE`, no extra memory | PASS |
+| 31 | Raised session buffers, 60 `MEMORY` tables, 2 GB in temporary tables | Shipped database image with 512 MB | Buffers stay at the server's values, every table is InnoDB, `ibtmp1` stops at 512 MB (errno `1114`); at most 321 MB of memory in use | PASS |
 
 ## Hardening, Rate-Limit & Privacy Verification
 
@@ -85,6 +87,10 @@ The findings of 2026-12-27:
 |---|---|---|---|
 | `GAP-001` | 8,001 warnings for one statement with `max_error_count = 65535` | At most 64 warnings, answer below 0.1 MB | PASS |
 | `GAP-002` | 40 results of 3,600 long column names each | Answer below 5.5 MB; the statement after a cut-off one runs | PASS |
+| `GAP-002` | Four answers of 4.5 MB at the same time for one visitor | At most 10 MB together | PASS |
+| `GAP-003` | A query and an export with 37 columns; a `CALL` with 30 results | The driver compiles no reader; the columns of finished results are not kept | PASS |
+| `GAP-004` | 16 tables with 1,000 columns each, then the table list | `422 SCHEMA_TOO_LARGE`; after dropping some, the list is back | PASS |
+| `GAP-005` | A row of 6 MB in a query and in an export | `ROW_TOO_LARGE` and a new session; the export names the reason and ends at once | PASS |
 | `LOGIC-101` | Client leaves during an import | The place is free when the import has ended | PASS |
 | `API-002` | Two exports of one visitor that are not read | The second gets `429`, another visitor gets the file | PASS |
 | `CONTAINERS-101` | Three answers of 4.5 MB that are not read | `429 ANSWERS_UNREAD` until the connections close | PASS |

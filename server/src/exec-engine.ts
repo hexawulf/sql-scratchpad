@@ -15,7 +15,9 @@ import type {
   StatementWarning,
 } from '@sql-scratchpad/shared';
 import type { FastifyBaseLogger } from 'fastify';
+import { AnswerMemory, jsonBytes, type Answer } from './answer-memory.js';
 import type { AppConfig } from './config.js';
+import { dropFinishedColumns, isRowTooLarge } from './db.js';
 import { ApiError } from './errors.js';
 import type { IpHasher } from './logger.js';
 import type { WorkspaceManager } from './workspace-manager.js';
@@ -638,8 +640,6 @@ export function onRawConnectionFailure(rawConn: unknown, onFail: (err: Error) =>
   };
 }
 
-const jsonBytes = (value: unknown): number => Buffer.byteLength(JSON.stringify(value), 'utf8');
-
 interface StreamedQueryResult {
   /** Only for a statement that returned no rows. */
   header?: ResultSetHeader;
@@ -647,7 +647,6 @@ interface StreamedQueryResult {
   columns: ColumnMeta[];
   rows: unknown[][];
   truncated: boolean;
-  bytesAdded: number;
   killedOnTruncate: boolean;
 }
 
@@ -655,13 +654,13 @@ function executeStreamingQuery(
   conn: Connection,
   sql: string,
   rowCap: number,
-  currentResponseBytes: number,
-  responseCapBytes: number,
+  answer: Answer,
   onKillQuery: () => Promise<void>,
 ): Promise<StreamedQueryResult> {
   return new Promise<StreamedQueryResult>((resolve, reject) => {
     const rawConn = (conn as unknown as { connection: RawCallbackConnection }).connection;
     const query = rawConn.query({ sql, rowsAsArray: true });
+    dropFinishedColumns(query);
     let settled = false;
     /** CALL can return more than one. The first is shown. */
     let rowSets = 0;
@@ -669,7 +668,6 @@ function executeStreamingQuery(
     const rows: unknown[][] = [];
     let truncated = false;
     let droppedRows = 0;
-    let bytesAdded = 0;
     let header: ResultSetHeader | undefined;
     /** The next statement must wait for this, or the KILL could hit it. */
     let killed: Promise<void> | undefined;
@@ -677,7 +675,13 @@ function executeStreamingQuery(
       if (settled) return;
       settled = true;
       detachConnGuard();
-      reject(err);
+      const message =
+        'A row of this result is larger than 5 MB. The session was closed, and the next query starts a new one.';
+      reject(
+        isRowTooLarge(err)
+          ? Object.assign(new Error(message), { code: 'ROW_TOO_LARGE', fatal: true })
+          : err,
+      );
     });
 
     const triggerKillOnce = (): void => {
@@ -695,7 +699,6 @@ function executeStreamingQuery(
         columns,
         rows,
         truncated,
-        bytesAdded,
         killedOnTruncate: killed !== undefined,
       };
       resolve(killed ? killed.then(() => result) : result);
@@ -706,13 +709,11 @@ function executeStreamingQuery(
         rowSets += 1;
         if (rowSets > 1) return;
         const all = fields.map((f) => ({ name: f.name, type: formatColumnType(f) }));
-        const columnBytes = jsonBytes(all);
-        if (currentResponseBytes + columnBytes > responseCapBytes) {
+        if (!answer.take(jsonBytes(all), all.length)) {
           truncated = true;
           triggerKillOnce();
           return;
         }
-        bytesAdded += columnBytes;
         columns = all;
       }
     });
@@ -738,13 +739,11 @@ function executeStreamingQuery(
       const normalized = (rowOrHeader as unknown[]).map((val, c) =>
         normalizeCellValue(val, columns[c]?.type),
       );
-      const rowBytes = jsonBytes(normalized);
-      if (currentResponseBytes + bytesAdded + rowBytes > responseCapBytes) {
+      if (!answer.take(jsonBytes(normalized), normalized.length)) {
         truncated = true;
         triggerKillOnce();
         return;
       }
-      bytesAdded += rowBytes;
       rows.push(normalized);
     });
 
@@ -811,7 +810,11 @@ export class ExecEngine {
     private readonly ipHasher?: IpHasher,
   ) {}
 
-  async execute(wsId: string, req: ExecRequest): Promise<ExecResponse> {
+  async execute(
+    wsId: string,
+    req: ExecRequest,
+    answer = new AnswerMemory(this.config.RESPONSE_CAP_BYTES).open(),
+  ): Promise<ExecResponse> {
     const ws = this.workspaceManager.getWorkspace(wsId);
     this.workspaceManager.touchWorkspace(ws);
 
@@ -819,7 +822,6 @@ export class ExecEngine {
     let connectionBroken = false;
     let maxStmtTimeLowered = false;
     const results: StatementResult[] = [];
-    let responseBytes = 0;
 
     try {
       const statements = splitMariaDbStatements(req.sql, this.config.EXEC_MAX_STATEMENTS);
@@ -919,19 +921,15 @@ export class ExecEngine {
             session.conn,
             stmt.sql,
             this.config.ROW_CAP,
-            responseBytes,
-            this.config.RESPONSE_CAP_BYTES,
+            answer,
             () => this.workspaceManager.killSessionQuery(ws.wsId, req.session).catch(() => {}),
           );
           const durationMs = elapsedMs();
-          responseBytes += streamed.bytesAdded;
           const warnings =
             streamed.killedOnTruncate || (header && !header.warningStatus)
               ? []
               : await this.fetchWarnings(session.conn);
-          const warningBytes = jsonBytes(warnings);
-          if (responseBytes + warningBytes > this.config.RESPONSE_CAP_BYTES) warnings.length = 0;
-          else responseBytes += warningBytes;
+          if (!answer.take(jsonBytes(warnings))) warnings.length = 0;
           if (streamed.rowSets > 1) {
             warnings.push({
               level: 'Note',

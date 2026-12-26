@@ -8,6 +8,7 @@ import mysql, {
 import type { FastifyBaseLogger } from 'fastify';
 import type { DatasetMeta, SessionId } from '@sql-scratchpad/shared';
 import type { AppConfig } from './config.js';
+import { VISITOR_CONNECTION } from './db.js';
 import { ApiError } from './errors.js';
 import { IpHasher } from './logger.js';
 
@@ -764,6 +765,7 @@ export class WorkspaceManager {
       database: ws.database,
       charset: 'utf8mb4',
       multipleStatements: false,
+      ...VISITOR_CONNECTION,
       dateStrings: true,
       decimalNumbers: false,
       supportBigNumbers: true, // as text above 2^53, or the last digits would be wrong

@@ -26,6 +26,7 @@ import { loadDatasets } from './datasets.js';
 import { ApiError, fastifyErrorHandler, formatApiError } from './errors.js';
 import { WorkspaceManager } from './workspace-manager.js';
 import { ExecEngine } from './exec-engine.js';
+import { ExportEngine } from './export-engine.js';
 import { ImportByteBudget, ImportEngine } from './import-engine.js';
 import { introspectWorkspaceSchema } from './schema-introspector.js';
 import { applySecurityHeaders, registerStaticSpa } from './static.js';
@@ -290,7 +291,7 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
   const workspaceManager = new WorkspaceManager(adminPool, config, datasets, app.log, ipHasher);
   const execEngine = new ExecEngine(workspaceManager, config, app.log, ipHasher);
 
-  // Shared ownership gate for the 7 :wsId routes (AUTHZ-001). A missing or wrong cookie
+  // Shared ownership gate for the 8 :wsId routes (AUTHZ-001). A missing or wrong cookie
   // returns EXACTLY the same 404 as an unknown wsId, so a stranger holding a leaked wsId
   // cannot tell whether the workspace exists (no oracle). The timing-safe compare lives in
   // verifyWorkspaceCookie.
@@ -307,6 +308,7 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
     workspaceManager.pageSeen((req.params as { wsId: string }).wsId, req.headers['x-page-id']);
   };
   const importEngine = new ImportEngine(workspaceManager, config, app.log, ipHasher);
+  const exportEngine = new ExportEngine(workspaceManager, adminPool, config, app.log, ipHasher);
   const importByteBudget = new ImportByteBudget(config.IMPORT_BYTE_BUDGET_PER_HOUR);
   importByteBudget.startPruner();
 
@@ -605,6 +607,25 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
         'Importing SQL file',
       );
       return importEngine.importSql(req.params.wsId, importReq);
+    },
+  );
+
+  app.get<{ Params: { wsId: string } }>(
+    '/api/workspaces/:wsId/export',
+    {
+      schema: { params: wsIdParamsSchema },
+      config: rateLimitEnabled ? { rateLimit: { max: 20, timeWindow: '1 hour' } } : undefined,
+      preHandler: requireWorkspacePage,
+    },
+    async (req, reply) => {
+      const { file, cancel } = await exportEngine.start(req.params.wsId);
+      // Ends a statement that is still running when the visitor cancels the download.
+      reply.raw.once('close', () => void cancel());
+      if (reply.raw.destroyed) void cancel();
+      return reply
+        .type('application/sql; charset=utf-8')
+        .header('content-disposition', 'attachment; filename="export.sql"')
+        .send(file);
     },
   );
 

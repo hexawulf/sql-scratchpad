@@ -128,6 +128,19 @@ export class MariaDbAdapter implements EngineAdapter {
     });
   }
 
+  /** The whole workspace as a .sql file. Throws rather than return half a database. */
+  async exportSql(): Promise<Blob> {
+    const wsId = this.requireWorkspace();
+    const path = `/workspaces/${encodeURIComponent(wsId)}/export`;
+    const file = await (await this.send(path, { method: 'GET' })).blob();
+    const end = (await file.slice(-200).text()).trimEnd().split('\n').at(-1);
+    if (end !== '-- Export complete') {
+      const reason = /^-- Export failed: (.*)/.exec(end ?? '')?.[1] ?? 'the connection was lost';
+      throw new Error(`${reason}. Nothing was saved.`);
+    }
+    return file;
+  }
+
   async schema(): Promise<SchemaTree> {
     const wsId = this.requireWorkspace();
     const tree = await this.request<SchemaTree>(`/workspaces/${encodeURIComponent(wsId)}/schema`, {
@@ -189,6 +202,10 @@ export class MariaDbAdapter implements EngineAdapter {
   }
 
   private async request<T>(path: string, init: RequestInit): Promise<T> {
+    return (await (await this.send(path, init)).json()) as T;
+  }
+
+  private async send(path: string, init: RequestInit): Promise<Response> {
     const headers = new Headers(init.headers);
     headers.set('x-page-id', this.pageId);
     if (init.body !== undefined && !headers.has('content-type')) {
@@ -214,6 +231,6 @@ export class MariaDbAdapter implements EngineAdapter {
       }
       throw new ApiHttpError(response.status, code, message, retryAfterSec);
     }
-    return (await response.json()) as T;
+    return response;
   }
 }

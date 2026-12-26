@@ -186,4 +186,25 @@ describe('MariaDbAdapter', () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it('exportSql returns only a file that is complete, and says why otherwise', async () => {
+    const answer = (text: string) =>
+      new MariaDbAdapter({
+        initialWsId: 'wsexport1234',
+        fetchImpl: vi.fn(async () => new Response(text, { status: 200 })),
+      }).exportSql();
+    const whole = 'INSERT INTO t VALUES (1);\n-- Export complete\n';
+    expect((await answer(whole)).size).toBe(whole.length);
+    await expect(
+      answer('INSERT INTO t VALUES (1);\n-- Export failed: it took longer than 75 seconds\n'),
+    ).rejects.toThrow('it took longer than 75 seconds. Nothing was saved.');
+    for (const half of [
+      '',
+      'INSERT INTO t VAL',
+      '-- Export complete\nINSERT INTO t',
+      whole + 'x',
+    ]) {
+      await expect(answer(half), half).rejects.toThrow('Nothing was saved');
+    }
+  });
 });

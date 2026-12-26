@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import type { ImportMode } from '@sql-scratchpad/shared';
-import { MAX_IMPORT_BYTES } from '../utils/sql-file';
+import { MAX_IMPORT_BYTES, formatFileSize } from '../utils/sql-file';
 
 const props = defineProps<{
   open: boolean;
@@ -23,12 +23,7 @@ const mode = ref<ImportMode>('fresh');
 
 const tooLarge = computed(() => props.fileSizeBytes > MAX_IMPORT_BYTES);
 
-const formattedSize = computed(() => {
-  const bytes = props.fileSizeBytes;
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-});
+const formattedSize = computed(() => formatFileSize(props.fileSizeBytes));
 
 function handleKeydown(event: KeyboardEvent): void {
   if (event.key === 'Escape' && !props.importing) {

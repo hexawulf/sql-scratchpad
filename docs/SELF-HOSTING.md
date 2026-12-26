@@ -102,6 +102,7 @@ docker compose -f deploy/docker-compose.build.yml up -d --build
 | `MAX_WORKSPACE_BYTES` | `52428800` | Per-workspace disk cap in bytes (50 MB). |
 | `IMPORT_TIMEOUT_MS` | `75000` | Wall-clock cap for `POST /api/workspaces/:wsId/import` (75 s, leaving margin under upstream ~100 s CDN/proxy timeouts). |
 | `IMPORT_MAX_STATEMENTS` | `60000` | Maximum statements per imported `.sql` file. |
+| `EXPORT_TIMEOUT_MS` | `75000` | Time limit for one export in ms (default **75 seconds**), including the download. |
 | `IMPORT_BYTE_BUDGET_PER_HOUR` | `31457280` | Per-IP rolling hourly import byte budget (30 MB). |
 | `MAINTENANCE` | `0` | Set to `1` to enable maintenance mode: all `/api/*` routes except `/api/health` return `503`, `/api/health` returns `{"status":"maintenance"}`, and the static UI displays a maintenance banner. |
 

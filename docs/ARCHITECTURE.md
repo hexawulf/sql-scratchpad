@@ -53,7 +53,7 @@ The browser cannot say whether a page is being closed or reloaded, so leaving ne
 
 Knowing a `wsId` is not enough to use a workspace. On `POST /api/workspaces` the server sets an `HttpOnly; SameSite=Strict; Path=/api/workspaces/<wsId>` cookie named `sqlsp_ws` whose value is `base64url(HMAC-SHA256(key, wsId))`. The HMAC key is 32 random bytes generated at app start and kept only in API process memory (no env var, no file) — the same memory the workspace registry lives in, so a restart invalidates every cookie and drops every workspace together. The cookie carries `Secure` when the request is HTTPS (via `req.protocol` behind `TRUST_PROXY`) and a `Max-Age` capped at the workspace's absolute lifetime. Each workspace has its own cookie, scoped to its own path, so a second tab with its own workspace never overwrites the first one's cookie; `DELETE` expires it (`Max-Age=0`), `close` does not, because a reload needs it again.
 
-A single pre-handler verifies the cookie with a timing-safe compare on all seven `:wsId` routes (`exec`, `import`, `reset`, `schema`, `kill`, `close`, `DELETE`). A missing, wrong, or another workspace's cookie returns exactly the same `404 WORKSPACE_NOT_FOUND` as an unknown `wsId`, so a leaked `wsId` reveals nothing. Because the cookie binds to the `wsId` rather than the client IP, a phone that changes networks keeps its workspace; the browser falls back to creating a new workspace on any `404`, the same path it already uses for an expired one.
+A single pre-handler verifies the cookie with a timing-safe compare on all eight `:wsId` routes (`exec`, `import`, `export`, `reset`, `schema`, `kill`, `close`, `DELETE`). A missing, wrong, or another workspace's cookie returns exactly the same `404 WORKSPACE_NOT_FOUND` as an unknown `wsId`, so a leaked `wsId` reveals nothing. Because the cookie binds to the `wsId` rather than the client IP, a phone that changes networks keeps its workspace; the browser falls back to creating a new workspace on any `404`, the same path it already uses for an expired one.
 
 ## Dataset Cloning
 
@@ -89,10 +89,22 @@ Template databases (`tpl_*`) are seeded once during container initialization. Cl
 | `POST /api/workspaces/:wsId/reset` | 10/h per key | Reset workspace to a dataset (kills/waits for busy sessions first) |
 | `POST /api/workspaces/:wsId/exec` | 256 KB, 60/min per key | Execute SQL on pinned session A or B |
 | `POST /api/workspaces/:wsId/import` | 6 MB, 20/h & 30 MB/h per key | Bulk-import a `.sql` script into the workspace |
+| `GET /api/workspaces/:wsId/export` | 20/h per key, 1 per workspace, 2 on the server, 75 s | Stream the workspace as a `.sql` file |
 | `GET /api/workspaces/:wsId/schema` | 120/min per key | Introspect tables, columns, indexes, FKs, triggers, views |
 | `POST /api/workspaces/:wsId/sessions/:session/kill` | 60/min per key | `KILL QUERY` on a running statement |
 | `POST /api/workspaces/:wsId/close` | 60/min per key, cookie-checked | `sendBeacon` on `pagehide`: this page has left. Starts the grace time when it was the last one |
 | `DELETE /api/workspaces/:wsId` | 60/min per key | Drop workspace database and user (kills/waits for busy sessions first) |
+
+## Export
+
+`GET /api/workspaces/:wsId/export` streams one `.sql` file. It runs as the workspace's own user on a third connection, in a read-only consistent snapshot, so uncommitted changes of the sessions A and B are not in it.
+
+- **Order:** sequences, tables with data, functions and procedures, views (each after the views it reads), triggers. Triggers come last, so they do not fire for the exported rows. Views that no longer work are left out, and a comment gives their number.
+- **Short statements:** `MAX_STATEMENT_TIME` (5 s) also counts the time a `SELECT` waits for a slow reader. So each `SELECT` is read to its end first (about 512 KB) and sent after that. The next one continues at the position reached. `USE INDEX ()` reads in table order, which cannot change inside the snapshot, so tables without a primary key work too.
+- **Values:** numbers, dates and text as the server prints them, binary values as `0x…`, `FLOAT` through `DOUBLE` so that no digit is lost.
+- **End mark:** the last line is `-- Export complete`. After an error or the time limit it is `-- Export failed: …`, and the browser saves nothing.
+- **Not included:** temporary tables, the old row versions of system-versioned tables, and events (a workspace cannot have any). A single row larger than 4 MB as SQL text cannot be imported here again (`max_allowed_packet`).
+- A cancelled download, a reset or a delete ends the export and its connection at once.
 
 ## Janitor
 

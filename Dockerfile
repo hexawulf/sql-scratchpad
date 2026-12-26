@@ -70,4 +70,6 @@ EXPOSE 5050
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
   CMD ["node", "-e", "fetch('http://127.0.0.1:5050/api/health').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
 
-CMD ["node", "server/dist/server.js"]
+# Node sizes its heap by the memory of the host, not of the container, and then
+# collects garbage too late for mem_limit 192m (deploy/docker-compose.yml).
+CMD ["node", "--max-semi-space-size=4", "--max-old-space-size=128", "server/dist/server.js"]

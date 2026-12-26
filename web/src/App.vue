@@ -35,7 +35,7 @@ import {
   formatNoticeLine,
   formatStatementStatusLines,
 } from './utils/status-format';
-import { MAX_IMPORT_BYTES, openSqlFile, saveSqlFile } from './utils/sql-file';
+import { MAX_IMPORT_BYTES, formatFileSize, openSqlFile, saveSqlFile } from './utils/sql-file';
 import { syncSplitterAria } from './utils/splitter-aria';
 import SchemaTree from './components/SchemaTree.vue';
 import SqlEditor from './components/SqlEditor.vue';
@@ -124,6 +124,7 @@ const pendingImportSql = ref<string | null>(null);
 const pendingImportQueryOnly = ref(false);
 const importModalOpen = ref(false);
 const importing = ref(false);
+const exporting = ref(false);
 const importModalError = ref<string | null>(null);
 const lastImportSummary = ref<ImportSummaryRecord | null>(null);
 
@@ -639,6 +640,41 @@ async function handleConfirmImport(mode: ImportMode): Promise<void> {
   }
 }
 
+async function handleExport(): Promise<void> {
+  await waitForBootstrap();
+  if (exporting.value) return;
+  exporting.value = true;
+  bannerNotice.value = null;
+  try {
+    const file = await adapter.exportSql();
+    const now = new Date();
+    const day = [now.getFullYear(), now.getMonth() + 1, now.getDate()]
+      .map((n) => String(n).padStart(2, '0'))
+      .join('-');
+    const name = `${currentDataset.value}-${day}.sql`;
+    if (!(await saveSqlFile(name, file))) return;
+
+    pushStatus(formatNoticeLine(`Exported ${name} (${formatFileSize(file.size)}).`, 'notice'));
+    const notes: string[] = [];
+    if (txOpen.value) {
+      notes.push('A transaction is open: uncommitted changes are not included in the export.');
+    }
+    if (file.size > MAX_IMPORT_BYTES) {
+      notes.push(
+        `The exported file is larger than the import limit of this site (${MAX_IMPORT_BYTES / 1024 / 1024} MB).`,
+      );
+    }
+    if (notes.length > 0) {
+      bannerNotice.value = notes.join(' ');
+      for (const note of notes) pushStatus(formatNoticeLine(note, 'warning'));
+    }
+  } catch (err) {
+    errorBanner.value = `Export failed: ${surfaceApiError('Export failed', err)}`;
+  } finally {
+    exporting.value = false;
+  }
+}
+
 async function resetWorkspaceTo(datasetId: string): Promise<void> {
   await waitForBootstrap();
   if (running.value) return;
@@ -987,16 +1023,6 @@ onBeforeUnmount(() => {
         <button
           type="button"
           class="tb-btn tb-overflow"
-          title="Reset workspace database"
-          data-testid="reset-btn"
-          :disabled="running"
-          @click="resetWorkspaceTo(currentDataset)"
-        >
-          ↺ Reset DB
-        </button>
-        <button
-          type="button"
-          class="tb-btn tb-overflow"
           title="Format SQL (Ctrl+Shift+F)"
           data-testid="format-btn"
           @click="editorRef?.formatDocument()"
@@ -1049,41 +1075,58 @@ onBeforeUnmount(() => {
             >
               Format
             </button>
-            <button
-              type="button"
-              role="menuitem"
-              class="menu-item"
-              :disabled="running"
-              @click="runMenuAction(() => resetWorkspaceTo(currentDataset))"
-            >
-              Reset DB
-            </button>
-            <button
-              type="button"
-              role="menuitem"
-              class="menu-item"
-              @click="runMenuAction(() => handleOpenFile())"
-            >
-              Open
-            </button>
-            <button
-              type="button"
-              role="menuitem"
-              class="menu-item"
-              data-testid="mobile-menu-import"
-              :disabled="running || importing"
-              @click="runMenuAction(() => triggerImportPicker())"
-            >
-              Import .sql…
-            </button>
-            <button
-              type="button"
-              role="menuitem"
-              class="menu-item"
-              @click="runMenuAction(() => handleSaveFile())"
-            >
-              Save
-            </button>
+            <div role="group" aria-labelledby="menu-query">
+              <span id="menu-query" class="menu-group-label">Query</span>
+              <button
+                type="button"
+                role="menuitem"
+                class="menu-item"
+                @click="runMenuAction(() => handleOpenFile())"
+              >
+                Open
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                class="menu-item"
+                @click="runMenuAction(() => handleSaveFile())"
+              >
+                Save
+              </button>
+            </div>
+            <div role="group" aria-labelledby="menu-database">
+              <span id="menu-database" class="menu-group-label">Database</span>
+              <button
+                type="button"
+                role="menuitem"
+                class="menu-item"
+                data-testid="mobile-menu-import"
+                :disabled="running || importing"
+                @click="runMenuAction(() => triggerImportPicker())"
+              >
+                Import .sql…
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                class="menu-item"
+                data-testid="mobile-menu-export"
+                :disabled="exporting || importing"
+                @click="runMenuAction(() => handleExport())"
+              >
+                {{ exporting ? 'Exporting…' : 'Export .sql' }}
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                class="menu-item"
+                :disabled="running"
+                @click="runMenuAction(() => resetWorkspaceTo(currentDataset))"
+              >
+                Reset DB
+              </button>
+            </div>
+            <div class="menu-separator" role="separator"></div>
             <button
               type="button"
               role="menuitem"
@@ -1116,7 +1159,8 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <div class="toolbar-group toolbar-right tb-overflow">
+      <div class="toolbar-group tb-overflow" role="group" aria-labelledby="tb-query">
+        <span id="tb-query" class="tb-group-label">Query</span>
         <button
           type="button"
           class="tb-btn"
@@ -1125,6 +1169,13 @@ onBeforeUnmount(() => {
         >
           Open
         </button>
+        <button type="button" class="tb-btn" title="Save .sql file" @click="handleSaveFile">
+          Save
+        </button>
+      </div>
+
+      <div class="toolbar-group tb-overflow" role="group" aria-labelledby="tb-database">
+        <span id="tb-database" class="tb-group-label">Database</span>
         <button
           type="button"
           class="tb-btn"
@@ -1135,9 +1186,29 @@ onBeforeUnmount(() => {
         >
           Import .sql…
         </button>
-        <button type="button" class="tb-btn" title="Save .sql file" @click="handleSaveFile">
-          Save
+        <button
+          type="button"
+          class="tb-btn"
+          title="Download the whole workspace database as a .sql file"
+          data-testid="export-btn"
+          :disabled="exporting || importing"
+          @click="handleExport"
+        >
+          {{ exporting ? 'Exporting…' : 'Export .sql' }}
         </button>
+        <button
+          type="button"
+          class="tb-btn"
+          title="Reset workspace database"
+          data-testid="reset-btn"
+          :disabled="running"
+          @click="resetWorkspaceTo(currentDataset)"
+        >
+          ↺ Reset DB
+        </button>
+      </div>
+
+      <div class="toolbar-group toolbar-right tb-overflow">
         <button
           type="button"
           class="tb-btn"
@@ -1540,7 +1611,6 @@ onBeforeUnmount(() => {
 .toolbar {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 8px;
   padding: 6px 10px;
   background: var(--bg-header);
@@ -1558,6 +1628,16 @@ onBeforeUnmount(() => {
 
 .toolbar-right {
   margin-left: auto;
+}
+
+.toolbar-group[aria-labelledby] {
+  padding-left: 10px;
+  border-left: 1px solid var(--border);
+}
+
+.tb-group-label {
+  color: var(--text-muted);
+  font-size: 11.5px;
 }
 
 /* Mobile-only controls are hidden on desktop; the @media block below reveals them. */
@@ -1800,6 +1880,18 @@ onBeforeUnmount(() => {
   border: 1px solid var(--border);
   border-radius: 6px;
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18);
+}
+
+.menu-group-label {
+  display: block;
+  padding: 8px 12px 2px;
+  color: var(--text-muted);
+  font-size: 11.5px;
+}
+
+.menu-separator {
+  margin: 4px 0;
+  border-top: 1px solid var(--border);
 }
 
 .menu-item {

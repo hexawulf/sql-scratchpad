@@ -129,6 +129,8 @@ export interface WorkspaceEntry {
   /** Set while no page is open: when the last one left (performance.now()). Any request clears it. */
   leftAt: number | null;
   graceTimer: NodeJS.Timeout | null;
+  /** The running export, if any. cancel() resolves when its connection is closed. */
+  activeExport: { cancel: () => Promise<void> } | null;
   sessions: Partial<Record<SessionId, PinnedSession>>;
   sessionLocks: Partial<Record<SessionId, boolean>>;
   sessionWaiters: Partial<Record<SessionId, Array<() => void>>>;
@@ -222,6 +224,7 @@ export class WorkspaceManager {
     return Boolean(
       ws.teardownActive ||
       ws.deleting ||
+      ws.activeExport ||
       this.isSessionBusy(ws, 'A') ||
       this.isSessionBusy(ws, 'B'),
     );
@@ -433,6 +436,7 @@ export class WorkspaceManager {
         openPages: new Set(),
         leftAt: null,
         graceTimer: null,
+        activeExport: null,
         sessions: {},
         sessionLocks: {},
         sessionWaiters: {},
@@ -791,6 +795,7 @@ export class WorkspaceManager {
   }
 
   async closeAllSessions(ws: WorkspaceEntry): Promise<void> {
+    await ws.activeExport?.cancel();
     for (const sid of ['A', 'B'] as const) {
       const session = ws.sessions[sid];
       if (!session) continue;

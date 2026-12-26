@@ -6,8 +6,13 @@ import type { AppConfig } from './config.js';
  * For connections that run the SQL of a visitor. mysql2 compiles a reader for every shape of a result
  * and keeps it. One for 4,000 columns has 250 KB, and a visitor can make as many shapes as they like.
  * A limit on its cache does not help, because shapes with the same hash share one place.
+ * A row above `maxAllowedPacket` ends the connection when its length arrives, before the row is read.
  */
-export const VISITOR_CONNECTION = { disableEval: true } as const;
+export const VISITOR_CONNECTION = { disableEval: true, maxAllowedPacket: 5 * 1024 * 1024 } as const;
+
+export const isRowTooLarge = (err: unknown): boolean =>
+  (err as { code?: string }).code === 'ER_NET_PACKET_TOO_LARGE' &&
+  (err as { fatal?: boolean }).fatal === true;
 
 /** One CALL can return hundreds of results. mysql2 keeps the columns of all of them until the end. */
 export function dropFinishedColumns(query: EventEmitter): void {

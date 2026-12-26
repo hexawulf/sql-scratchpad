@@ -4,8 +4,9 @@ import type { FastifyBaseLogger } from 'fastify';
 import type mysqlCore from 'mysql2';
 import mysql, { type Connection, type Pool, type RowDataPacket } from 'mysql2/promise';
 import type { AppConfig } from './config.js';
-import { VISITOR_CONNECTION } from './db.js';
+import { isRowTooLarge, VISITOR_CONNECTION } from './db.js';
 import { ApiError } from './errors.js';
+import { onRawConnectionFailure } from './exec-engine.js';
 import type { IpHasher } from './logger.js';
 import { escapeIdent, type WorkspaceEntry, type WorkspaceManager } from './workspace-manager.js';
 
@@ -257,6 +258,7 @@ class WorkspaceDump {
       // The status line is long gone, so the file itself has to say that it is not complete.
       let reason = 'the database changed or did not answer';
       if (err instanceof ExportStopped) reason = err.message;
+      else if (isRowTooLarge(err)) reason = 'a row is larger than 5 MB';
       else if ((err as { errno?: number }).errno === ER_STATEMENT_TIMEOUT) {
         reason = 'a table is locked, or reading it took longer than 5 seconds';
       }
@@ -347,8 +349,15 @@ class WorkspaceDump {
           out.rows.push(text);
           out.bytes += text.length;
         });
-        query.on('error', reject);
-        query.on('end', () => resolve(out));
+        const detach = onRawConnectionFailure(raw, reject);
+        query.on('error', (err) => {
+          detach();
+          reject(err);
+        });
+        query.on('end', () => {
+          detach();
+          resolve(out);
+        });
       }),
     );
   }

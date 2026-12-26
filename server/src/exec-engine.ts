@@ -17,7 +17,7 @@ import type {
 import type { FastifyBaseLogger } from 'fastify';
 import { AnswerMemory, jsonBytes, type Answer } from './answer-memory.js';
 import type { AppConfig } from './config.js';
-import { dropFinishedColumns } from './db.js';
+import { dropFinishedColumns, isRowTooLarge } from './db.js';
 import { ApiError } from './errors.js';
 import type { IpHasher } from './logger.js';
 import type { WorkspaceManager } from './workspace-manager.js';
@@ -675,7 +675,13 @@ function executeStreamingQuery(
       if (settled) return;
       settled = true;
       detachConnGuard();
-      reject(err);
+      const message =
+        'A row of this result is larger than 5 MB. The session was closed, and the next query starts a new one.';
+      reject(
+        isRowTooLarge(err)
+          ? Object.assign(new Error(message), { code: 'ROW_TOO_LARGE', fatal: true })
+          : err,
+      );
     });
 
     const triggerKillOnce = (): void => {

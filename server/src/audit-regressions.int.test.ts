@@ -346,6 +346,26 @@ describe('audit regressions against real MariaDB 11.4', () => {
       }
     });
 
+    it('GAP-005: a row of more than 5 MB is refused before it is read', async () => {
+      const ws = await createWs();
+      const row = (n: number) => `SELECT ${Array(n).fill("REPEAT('x', 1500000)").join(', ')};`;
+      const [small] = (await exec(ws.wsId, row(3))).results;
+      expect(small).toMatchObject({ kind: 'rows', rowCount: 1 });
+      const [large] = (await exec(ws.wsId, row(4))).results;
+      expect(large).toMatchObject({ kind: 'error', error: { code: 'ROW_TOO_LARGE' } });
+      const next = await exec(ws.wsId, 'SELECT 1;');
+      expect(next).toMatchObject({ sessionReplaced: true, results: [{ rows: [[1]] }] });
+
+      const blobs = [1, 2, 3, 4].map((n) => `b${n} LONGBLOB`).join(', ');
+      const values = Array(4).fill("REPEAT('x', 1500000)").join(', ');
+      await exec(ws.wsId, `CREATE TABLE big (${blobs}); INSERT INTO big SELECT ${values};`);
+      const file = await ctx.app.inject({
+        url: `/api/workspaces/${ws.wsId}/export`,
+        headers: cookieHeader(ws.wsId),
+      });
+      expect(file.body).toMatch(/\n-- Export failed: a row is larger than 5 MB\n$/);
+    });
+
     it('GAP-004: a table list that is too large is refused, and the rest still works', async () => {
       const ws = await createWs();
       const list = () =>

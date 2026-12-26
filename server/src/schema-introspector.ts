@@ -62,6 +62,8 @@ const MAX_CONCURRENT_INTROSPECTIONS = 3;
 const MAX_WAIT_MS = 2000;
 /** About 10,000 columns. Reading a list takes many times its size in memory. */
 const MAX_LIST_BYTES = 2 * 1024 * 1024;
+const TABLES_PER_CHECK = 10;
+
 export const schemaBusy = (): ApiError =>
   new ApiError(503, 'SCHEMA_BUSY', 'The server is busy reading table lists.', 2);
 
@@ -95,26 +97,48 @@ function releaseSlot(): void {
   else activeIntrospections -= 1;
 }
 
-/** Empty tables take no storage, so only this limits how many names a visitor can make. */
+/**
+ * Empty tables take no storage, so only this limits how many names a visitor can make. It looks at a few
+ * tables at a time: for 500,000 columns at once the database itself has not enough memory.
+ */
 async function checkListSize(conn: Pick<Pool, 'query'>, database: string): Promise<void> {
-  const parts = [
-    'SELECT SUM(80 + LENGTH(TABLE_NAME)) AS n FROM information_schema.TABLES WHERE TABLE_SCHEMA = ?',
-    `SELECT SUM(100 + LENGTH(COLUMN_NAME) + LENGTH(COLUMN_TYPE) + IFNULL(LENGTH(COLUMN_DEFAULT), 0))
-     FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ?`,
-    `SELECT SUM(50 + LENGTH(INDEX_NAME) + LENGTH(COLUMN_NAME))
-     FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = ?`,
-    `SELECT SUM(100 + LENGTH(CONSTRAINT_NAME) + 2 * LENGTH(COLUMN_NAME))
-     FROM information_schema.KEY_COLUMN_USAGE WHERE TABLE_SCHEMA = ?`,
-    'SELECT SUM(LENGTH(TRIGGER_NAME)) FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = ?',
-    'SELECT SUM(LENGTH(VIEW_DEFINITION)) FROM information_schema.VIEWS WHERE TABLE_SCHEMA = ?',
-  ];
-  const [rows] = await conn.query<(RowDataPacket & { bytes: string | null })[]>(
-    `SELECT SUM(n) AS bytes FROM (${parts.join(' UNION ALL ')}) AS parts`,
-    parts.map(() => database),
-  );
-  if (Number(rows[0]?.bytes ?? 0) > MAX_LIST_BYTES) {
+  let bytes = 0;
+  const add = async (parts: string[], values: string[]): Promise<void> => {
+    const [rows] = await conn.query<(RowDataPacket & { bytes: string | null })[]>(
+      `SELECT SUM(n) AS bytes FROM (${parts.join(' UNION ALL ')}) AS parts`,
+      values,
+    );
+    bytes += Number(rows[0]?.bytes ?? 0);
+    if (bytes <= MAX_LIST_BYTES) return;
     const message = 'Your database has too many tables and columns to list them here.';
     throw new ApiError(422, 'SCHEMA_TOO_LARGE', message);
+  };
+  await add(
+    [
+      'SELECT SUM(80 + LENGTH(TABLE_NAME)) AS n FROM information_schema.TABLES WHERE TABLE_SCHEMA = ?',
+      'SELECT SUM(LENGTH(TRIGGER_NAME)) FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = ?',
+      'SELECT SUM(LENGTH(VIEW_DEFINITION)) FROM information_schema.VIEWS WHERE TABLE_SCHEMA = ?',
+    ],
+    [database, database, database],
+  );
+  const [tables] = await conn.query<BaseTableRow[]>(
+    'SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = ?',
+    [database],
+  );
+  const perTable = [
+    `SELECT SUM(100 + LENGTH(COLUMN_NAME) + LENGTH(COLUMN_TYPE) + IFNULL(LENGTH(COLUMN_DEFAULT), 0)) AS n
+     FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?`,
+    `SELECT SUM(50 + LENGTH(INDEX_NAME) + LENGTH(COLUMN_NAME))
+     FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?`,
+    `SELECT SUM(100 + LENGTH(CONSTRAINT_NAME) + 2 * LENGTH(COLUMN_NAME))
+     FROM information_schema.KEY_COLUMN_USAGE WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?`,
+  ];
+  for (let i = 0; i < tables.length; i += TABLES_PER_CHECK) {
+    const some = tables.slice(i, i + TABLES_PER_CHECK);
+    await add(
+      some.flatMap(() => perTable),
+      some.flatMap((table) => perTable.flatMap(() => [database, table.TABLE_NAME])),
+    );
   }
 }
 

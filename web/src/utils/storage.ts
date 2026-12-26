@@ -84,6 +84,7 @@ export function loadPersistedState(
         typeof parsed.dataset === 'string' && parsed.dataset.length > 0
           ? parsed.dataset
           : 'sample-library',
+      dbChanged: parsed.dbChanged === true,
       tabs,
       activeTab: typeof parsed.activeTab === 'string' ? parsed.activeTab : (tabs[0]?.id ?? ''),
       history,

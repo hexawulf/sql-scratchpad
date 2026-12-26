@@ -176,6 +176,24 @@ export function containsDdlStatement(results: StatementResult[]): boolean {
   });
 }
 
+const KEEPS_DATA_RE =
+  /^(?:SET|USE|START|BEGIN|COMMIT|ROLLBACK|SAVEPOINT|RELEASE|PREPARE|DEALLOCATE|LOCK|UNLOCK|ANALYZE|CHECK|KILL)\b/i;
+
+/** True if a statement that worked may have changed tables or data. */
+export function changesDatabase(results: StatementResult[]): boolean {
+  return results.some(
+    (res) =>
+      res.kind !== 'error' &&
+      !isReadOnlyStatement(res.sql) &&
+      !KEEPS_DATA_RE.test(stripLeadingCommentsAndWhitespace(res.sql).text),
+  );
+}
+
+export function countStatements(sql: string): number {
+  return splitScriptWithDelimiters(sql).filter((stmt) => stripAllCommentsAndLiterals(stmt).trim())
+    .length;
+}
+
 function stripAllCommentsAndLiterals(sql: string): string {
   let out = '';
   let i = 0;

@@ -1,0 +1,105 @@
+// @vitest-environment node
+import { gzipSync } from 'node:zlib';
+import { describe, expect, it } from 'vitest';
+import type { StatementResult } from '@sql-scratchpad/shared';
+import {
+  MAX_LINK_CHARS,
+  ShareLinkError,
+  createShareLink,
+  readShareFragment,
+  showHiddenChars,
+} from './share-link';
+import { changesDatabase, countStatements } from './sql-statement';
+
+const BASE = 'https://sql.example/';
+const KNOWN = ['empty', 'sample-library'];
+const good = { v: 1, dataset: 'empty', title: 'a.sql', sql: 'SELECT 1;' };
+const pack = (data: string | Buffer) => `#q=1.${gzipSync(data).toString('base64url')}`;
+
+describe('share links', () => {
+  it('brings back exactly what went in', async () => {
+    const query = {
+      dataset: 'sample-library',
+      title: '漢字 <img src=x onerror=alert(1)>.sql',
+      sql: "SELECT '😀', '\u0000', '\\\\';\r\n-- end",
+      setup: 'CREATE TABLE t (id INT);\n-- Export complete\n',
+    };
+    const { link, length } = await createShareLink(BASE, query);
+    expect(link).toMatch(/^https:\/\/sql\.example\/#q=1\.[\w-]+$/);
+    expect(link!.length).toBe(length);
+    expect(await readShareFragment(new URL(link!).hash, KNOWN)).toEqual(query);
+  });
+
+  it('makes no link of more than 8,000 characters', async () => {
+    const noise = (n: number) =>
+      Array.from({ length: n }, (_, i) => ((i * 7919 + 13) ** 3 % 99991).toString(36)).join(' ');
+    const long = await createShareLink(BASE, { ...good, sql: noise(9000) });
+    expect(long.link).toBeNull();
+    expect(long.length).toBeGreaterThan(MAX_LINK_CHARS);
+    // Small as a link, but the reader would refuse to unpack it.
+    const bomb = await createShareLink(BASE, { ...good, setup: 'x'.repeat(1_100_000) });
+    expect(bomb.link).toBeNull();
+  });
+
+  it.each([
+    ['nothing', '#q='],
+    ['no version', '#q=abc'],
+    ['not base64url', '#q=1.a+b/'],
+    ['not gzip', '#q=1.AAAA'],
+    ['cut off', pack(JSON.stringify(good)).slice(0, -12)],
+    ['text after the end', pack(JSON.stringify(good)) + 'AAAA'],
+    ['not JSON', pack('{')],
+    ['null', pack('null')],
+    ['a list', pack('[]')],
+    ['not UTF-8', pack(Buffer.from([0x22, 0xff, 0x22]))],
+    ['an extra field', pack(JSON.stringify({ ...good, run: true }))],
+    ['a missing field', pack(JSON.stringify({ ...good, sql: undefined }))],
+    ['a wrong type', pack(JSON.stringify({ ...good, setup: null }))],
+    ['a long title', pack(JSON.stringify({ ...good, title: 'x'.repeat(101) }))],
+    ['another version inside', pack(JSON.stringify({ ...good, v: 2 }))],
+  ])('refuses a damaged link: %s', async (_, hash) => {
+    const refused = expect(readShareFragment(hash, KNOWN)).rejects;
+    await refused.toBeInstanceOf(ShareLinkError);
+    await expect(readShareFragment(hash, KNOWN)).rejects.toThrow('damaged or incomplete');
+  });
+
+  it('says what is wrong with other links', async () => {
+    const hash = pack(JSON.stringify(good));
+    await expect(readShareFragment(hash.replace('1.', '2.'), KNOWN)).rejects.toThrow(
+      'another version',
+    );
+    await expect(readShareFragment(hash, ['sample-library'])).rejects.toThrow('does not have');
+    const bomb = pack(Buffer.alloc(200 * 1024 * 1024, 32));
+    const before = process.memoryUsage().arrayBuffers;
+    await expect(readShareFragment(bomb, KNOWN)).rejects.toThrow('more than 1 MB');
+    expect(process.memoryUsage().arrayBuffers - before).toBeLessThan(20 * 1024 * 1024);
+  });
+
+  it('shows characters that could hide SQL', () => {
+    expect(showHiddenChars('a\u202Eb\u200Bc\u0007\n\t漢 👨‍👩‍👧')).toBe(
+      'a⟨U+202E⟩b⟨U+200B⟩c⟨U+0007⟩\n\t漢 👨‍👩‍👧',
+    );
+  });
+
+  it('counts statements and knows which ones change the database', () => {
+    expect(countStatements('-- only a comment')).toBe(0);
+    expect(countStatements("SELECT ';'; /* ; */ SELECT 2\n")).toBe(2);
+    expect(countStatements('DELIMITER //\nCREATE TRIGGER t BEGIN a; b; END//\nDELIMITER ;')).toBe(
+      1,
+    );
+    const changes = (sql: string, kind: StatementResult['kind'] = 'ok') =>
+      changesDatabase([{ index: 0, sql, startLine: 1, kind, durationMs: 1 }]);
+    for (const sql of [
+      'INSERT INTO t VALUES (1)',
+      '/* x */ drop table t',
+      'CALL p()',
+      'EXECUTE s',
+    ]) {
+      expect(changes(sql), sql).toBe(true);
+      expect(changes(sql, 'error'), sql).toBe(false);
+    }
+    for (const sql of ['SELECT 1', 'set @a = 1', 'BEGIN', 'WITH x AS (SELECT 1) SELECT * FROM x']) {
+      expect(changes(sql), sql).toBe(false);
+    }
+  });
+});

@@ -18,8 +18,22 @@ max_statement_time      = 10
 max_recursive_iterations = 1000
 max_allowed_packet      = 4M
 
-# dialect: strict mode enabled by default (matches MySQL 8 behaviour)
-sql_mode = STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION
+# A visitor can raise the buffers of the own session. With 1 GB for a sort, three queries end the server.
+maximum-sort_buffer_size      = 2M
+maximum-join_buffer_size      = 2M
+maximum-read_buffer_size      = 1M
+maximum-read_rnd_buffer_size  = 1M
+maximum-tmp_table_size        = 16M
+maximum-tmp_memory_table_size = 16M
+maximum-max_heap_table_size   = 16M
+# Nothing limits the number of MEMORY tables, so every new table is InnoDB, whatever its ENGINE says.
+enforce_storage_engine        = InnoDB
+# Temporary InnoDB tables count for no workspace. The file shrinks only when the server starts.
+innodb_temp_data_file_path    = ibtmp1:12M:autoextend:max:512M
+
+# dialect: strict mode enabled by default (matches MySQL 8 behaviour). NO_ENGINE_SUBSTITUTION would
+# refuse a table with another engine instead of making it InnoDB.
+sql_mode = STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO
 character_set_server = utf8mb4
 collation_server     = utf8mb4_unicode_ci
 default_time_zone    = '+00:00'

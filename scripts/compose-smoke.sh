@@ -45,8 +45,14 @@ trap finish EXIT
 check_db() {
   compose exec -T db sh -c 'exec mariadb -uroot -p"$MARIADB_ROOT_PASSWORD" -N' >"$dir/db.txt" <<'SQL'
 SELECT @@local_infile, @@secure_file_priv, @@max_statement_time, @@max_recursive_iterations, @@max_allowed_packet, @@max_connections, @@sql_mode;
+SELECT @@enforce_storage_engine, @@innodb_temp_data_file_path;
 SHOW GRANTS FOR 'scratchpad_admin'@'%';
 SELECT CONCAT(User, '@', Host) FROM mysql.user WHERE User NOT IN ('mariadb.sys', 'healthcheck') ORDER BY 1;
+SQL
+  # A visitor must not get more memory by asking for it.
+  compose exec -T db sh -c 'exec mariadb -uroot -p"$MARIADB_ROOT_PASSWORD" -N' >>"$dir/db.txt" <<'SQL'
+SET sort_buffer_size = 1 << 30, join_buffer_size = 1 << 30, read_buffer_size = 1 << 30, read_rnd_buffer_size = 1 << 30, tmp_table_size = 1 << 30, tmp_memory_table_size = 1 << 30, max_heap_table_size = 1 << 30;
+SELECT @@sort_buffer_size, @@join_buffer_size, @@read_buffer_size, @@read_rnd_buffer_size, @@tmp_table_size, @@tmp_memory_table_size, @@max_heap_table_size;
 SQL
   sed -E "s/ IDENTIFIED BY PASSWORD '[^']+'//" "$dir/db.txt" | diff - scripts/compose-smoke-db.txt
 }

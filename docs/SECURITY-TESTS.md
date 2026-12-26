@@ -43,6 +43,7 @@ Every vector below is verified to be **denied or bounded** with a sensible error
 | 26 | Export of hostile names, comments, defaults, routine bodies, views and triggers | Export file, then import | The file loads again without a skipped or refused statement, a second export is identical, and nothing in it runs as SQL of its own | PASS |
 | 27 | Tables of a shared link with the vectors 1 to 12, a hidden `GET_LOCK` and another workspace's table | Import that replaces the database | Refused before the database is emptied (`PLAYGROUND_DENIED`), or stopped by the rights of the user (errno `1142`) | PASS |
 | 28 | Page ids: foreign, malformed, 8,000 characters, 390 different ones | `X-Page-Id` and `/close` | No rights without the cookie (the same `404`), at most 8 are kept, none is logged | PASS |
+| 29 | Raised session buffers, 60 `MEMORY` tables, 2 GB in temporary tables | Shipped database image with 512 MB | Buffers stay at the server's values, every table is InnoDB, `ibtmp1` stops at 512 MB (errno `1114`); at most 321 MB of memory in use | PASS |
 
 ## Hardening, Rate-Limit & Privacy Verification
 

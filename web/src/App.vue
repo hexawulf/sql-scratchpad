@@ -39,7 +39,13 @@ import {
   loadPersistedState,
   savePersistedState,
 } from './utils/storage';
-import { changesDatabase, containsDdlStatement, isQueryOnlyScript } from './utils/sql-statement';
+import {
+  changesDatabase,
+  containsDdlStatement,
+  editorLines,
+  isQueryOnlyScript,
+  mayChangeDatabase,
+} from './utils/sql-statement';
 import {
   formatApiErrorForUser,
   formatDurationSeconds,
@@ -139,6 +145,9 @@ const lastImportSummary = ref<ImportSummaryRecord | null>(null);
 const shareOpen = ref(false);
 const sharedQuery = ref<SharedQuery | null>(null);
 const openingShared = ref(false);
+const sharedCount = ref(0);
+/** Another link came while the dialog was open. */
+const sharedReplaced = ref(false);
 const sharedError = ref<string | null>(null);
 
 const running = ref(false);
@@ -362,6 +371,7 @@ async function executeSql(
       await refreshSchema(false);
     }
 
+    if (!dbChanged.value && mayChangeDatabase(trimmed)) noteDatabase({ dbChanged: true }, false);
     const response = await orRecreate(() =>
       adapter.exec({
         sql: trimmed,
@@ -492,7 +502,13 @@ async function handleWelcomePickSample(): Promise<void> {
 }
 
 function openTab(title: string, sql: string, origin?: EditorTab['origin']): void {
-  const tab: EditorTab = { id: makeTabId(), title, sql, cursor: 0, edited: Date.now() };
+  const tab: EditorTab = {
+    id: makeTabId(),
+    title,
+    sql: editorLines(sql),
+    cursor: 0,
+    edited: Date.now(),
+  };
   if (origin) tab.origin = origin;
   tabs.value.push(tab);
   activeTabId.value = tab.id;
@@ -684,18 +700,22 @@ async function handleShare(): Promise<void> {
 
 /** Takes a shared query out of the address bar, so that a reload does not ask again. */
 async function readSharedLink(): Promise<void> {
-  if (!window.location.hash.startsWith('#q=')) return;
+  if (!window.location.hash.startsWith('#q=') || openingShared.value) return; // read afterwards
   await waitForBootstrap();
   const share = await needShare();
   const { hash, pathname, search } = window.location;
-  if (!share || !hash.startsWith('#q=')) return; // still there for a reload, or read already
+  // It is still there for a reload, or read already.
+  if (!share || !hash.startsWith('#q=') || openingShared.value) return;
   window.history.replaceState(window.history.state, '', pathname + search);
   try {
-    sharedError.value = null;
-    sharedQuery.value = await share.readShareFragment(
+    const query = await share.readShareFragment(
       hash,
       datasets.value.map((d) => d.id),
     );
+    sharedReplaced.value = sharedQuery.value !== null;
+    sharedError.value = null;
+    sharedQuery.value = query;
+    sharedCount.value += 1;
   } catch (err) {
     const msg =
       err instanceof share.ShareLinkError ? err.message : 'This shared link cannot be opened.';
@@ -709,7 +729,8 @@ const sharedEffect = computed(() => {
   const replaces = query?.setup !== undefined || query?.dataset !== currentDataset.value;
   if (!replaces) return 'none';
   if (dbChanged.value) return 'loses-work';
-  return currentDataset.value === 'empty' ? 'none' : 'replaces';
+  if (currentDataset.value !== 'empty') return 'replaces';
+  return schema.value?.tables.length ? 'loses-work' : 'none';
 });
 
 async function handleOpenShared(): Promise<void> {
@@ -732,9 +753,10 @@ async function handleOpenShared(): Promise<void> {
       }
     }
     openSqlInEditorTab(query.title.trim() || 'shared.sql', query.sql);
-    sharedQuery.value = null;
+    if (sharedQuery.value === query) sharedQuery.value = null;
   } finally {
     openingShared.value = false;
+    void readSharedLink();
   }
 }
 
@@ -1425,6 +1447,8 @@ onBeforeUnmount(() => {
 
     <SharedQueryModal
       v-if="sharedQuery"
+      :key="sharedCount"
+      :replaced="sharedReplaced"
       :query="sharedQuery"
       :dataset-title="datasetTitle(sharedQuery.dataset)"
       :effect="sharedEffect"

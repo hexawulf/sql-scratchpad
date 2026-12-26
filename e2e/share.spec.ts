@@ -223,4 +223,73 @@ test.describe('Share link', () => {
     await page.reload();
     await expect(incoming(page)).toBeVisible();
   });
+
+  test('a carriage return in a link hides nothing, and the editor keeps working', async ({
+    page,
+  }) => {
+    await page.goto('/');
+    await expect(page.getByTestId('status-log')).toContainText('Workspace ready');
+    const sql = `SELECT 1; -- list${'\r'.repeat(3)}DROP TABLE Loans;`;
+    await page.goto(shared({ dataset: 'sample-library', sql }));
+    await expect(incoming(page)).toContainText('2 statements.');
+    await incoming(page).getByRole('button', { name: 'Open' }).click();
+    await expect(editor(page).locator('.cm-line')).toHaveCount(4);
+
+    // With everything selected, a change of tabs used to break the editor for all tabs.
+    await editor(page).click();
+    await page.keyboard.press('ControlOrMeta+A');
+    await tabs(page).first().click();
+    await tabs(page).last().click();
+    await editor(page).click();
+    await page.keyboard.press('ControlOrMeta+A');
+    await page.keyboard.insertText('SELECT 42;');
+    await tabs(page).first().click();
+    await tabs(page).last().click();
+    await expect(editor(page)).toHaveText('SELECT 42;');
+    await page.reload();
+    await expect(editor(page)).toHaveText('SELECT 42;');
+  });
+
+  test('work of a run that was cut off by a reload counts as own work', async ({ page }) => {
+    await openSample(page);
+    await editor(page).click();
+    await page.keyboard.press('ControlOrMeta+A');
+    await page.keyboard.insertText('CREATE TABLE mine (id INT); SELECT SLEEP(3);');
+    await page.getByTestId('run-btn').click();
+    await page.waitForTimeout(500);
+    await page.goto(shared({ dataset: 'empty' }));
+    await page.reload();
+    await expect(page.getByTestId('shared-warning')).toContainText('will be lost');
+  });
+
+  test('a second link waits for the first, and cannot take over a click', async ({ page }) => {
+    await page.goto('/');
+    await expect(page.getByTestId('status-log')).toContainText('Workspace ready');
+    const open = incoming(page).getByRole('button', { name: 'Open', exact: true });
+    const go = (data: object) =>
+      page.evaluate((hash) => (location.hash = hash), shared(data).slice(1));
+
+    await go({ title: 'first.sql', sql: 'SELECT 1;' });
+    await expect(open).toBeEnabled();
+    await go({ title: 'second.sql', sql: 'SELECT 2;', setup: 'CREATE TABLE two (id INT);' });
+    await expect(incoming(page)).toContainText('second.sql');
+    await expect(open).toBeDisabled();
+    await expect(open).toBeEnabled();
+
+    let answer = (): void => {};
+    const pressed = new Promise<void>((resolve) => (answer = resolve));
+    await page.route('**/import', async (route) => {
+      await pressed;
+      await route.continue();
+    });
+    await open.click();
+    await go({ title: 'third.sql', sql: 'SELECT 3;' });
+    await page.waitForTimeout(300);
+    await expect(incoming(page)).toContainText('second.sql');
+    answer();
+    await expect(incoming(page)).toContainText('third.sql');
+    await expect(tabs(page).last()).toContainText('second.sql');
+    await expect(page.getByTestId('schema-tree')).toContainText('two');
+    await expect(page).toHaveURL(/^[^#]*$/);
+  });
 });

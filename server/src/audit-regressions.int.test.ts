@@ -391,5 +391,29 @@ describe('audit regressions against real MariaDB 11.4', () => {
       expect(JSON.parse(load.body)).toMatchObject({ ok: true });
       expect((await exec(ws.wsId, 'SELECT f()')).results[0]!.rows).toEqual([[7]]);
     });
+
+    it('LOGIC-102: a script that is not allowed does not empty the database first', async () => {
+      const ws = await createWs();
+      await exec(ws.wsId, 'CREATE TABLE keep (id INT); INSERT INTO keep VALUES (1), (2);');
+      const load = async (sql: string): Promise<ImportResponse> => {
+        const res = await ctx.app.inject({
+          method: 'POST',
+          url: `/api/workspaces/${ws.wsId}/import`,
+          headers: cookieHeader(ws.wsId),
+          payload: { sql, mode: 'fresh' },
+        });
+        return JSON.parse(res.body) as ImportResponse;
+      };
+      const refused = await load('CREATE TABLE fresh (id INT);\nGRANT ALL ON *.* TO x;');
+      expect(refused).toMatchObject({
+        ok: false,
+        statementsRun: 0,
+        error: { code: 'PLAYGROUND_DENIED', index: 1, startLine: 2, alreadyApplied: false },
+      });
+      expect(refused.note).toContain('your database is unchanged');
+      expect((await exec(ws.wsId, 'SELECT COUNT(*) FROM keep')).results[0]!.rows).toEqual([[2]]);
+      expect(await load('CREATE TABLE fresh (id INT);')).toMatchObject({ ok: true });
+      expect((await exec(ws.wsId, 'SHOW TABLES')).results[0]!.rows).toEqual([['fresh']]);
+    });
   });
 });

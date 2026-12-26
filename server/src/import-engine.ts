@@ -16,6 +16,7 @@ import {
   onRawConnectionFailure,
   splitMariaDbStatements,
   stripCommentsAndLiterals,
+  type SplitStatement,
 } from './exec-engine.js';
 import type { IpHasher } from './logger.js';
 import type { WorkspaceManager } from './workspace-manager.js';
@@ -528,6 +529,27 @@ async function listWorkspaceTables(conn: Connection): Promise<string[]> {
   return rows.map((r) => r.TABLE_NAME);
 }
 
+interface RefusedStatement {
+  index: number;
+  startLine: number;
+  ruleId: string;
+  message: string;
+}
+
+/** The first statement that is not allowed, found before the database is emptied for the script. */
+async function findRefused(
+  statements: SplitStatement[],
+  database: string,
+): Promise<RefusedStatement | undefined> {
+  for (const [index, { sql, startLine }] of statements.entries()) {
+    if (index % 500 === 499) await new Promise((next) => setImmediate(next)); // let others in
+    if (classifyImportSkip(sql)) continue;
+    const denied = checkDenylistDetail(rewriteDefinerClauses(sql).sql, database);
+    if (denied) return { index, startLine, ...denied };
+  }
+  return undefined;
+}
+
 export class ImportEngine {
   constructor(
     private readonly workspaceManager: WorkspaceManager,
@@ -535,6 +557,18 @@ export class ImportEngine {
     private readonly logger?: FastifyBaseLogger,
     private readonly ipHasher?: IpHasher,
   ) {}
+
+  private logDenied(wsId: string, ruleId: string): void {
+    this.logger?.warn(
+      {
+        event: 'playground.denied',
+        ruleId,
+        wsIdHash: this.ipHasher?.tokenHash(wsId),
+        source: 'import',
+      },
+      'Import statement blocked by playground denylist',
+    );
+  }
 
   async importSql(wsId: string, req: ImportRequest): Promise<ImportResponse> {
     const tStart = process.hrtime.bigint();
@@ -554,6 +588,27 @@ export class ImportEngine {
     }
 
     if (req.mode === 'fresh') {
+      const refused = await findRefused(statements, ws.database);
+      if (refused) {
+        const { index, startLine, ruleId, message } = refused;
+        this.logDenied(wsId, ruleId);
+        return {
+          ok: false,
+          mode: req.mode,
+          totalStatements: statements.length,
+          statementsRun: 0,
+          statementsOk: 0,
+          skippedCount: 0,
+          skipped: [],
+          rewrittenCount: 0,
+          rewritten: [],
+          warningsCount: 0,
+          durationMs: Math.round((Number(process.hrtime.bigint() - tStart) / 1e6) * 1000) / 1000,
+          tablesCreated: [],
+          error: { index, startLine, code: 'PLAYGROUND_DENIED', message, alreadyApplied: false },
+          note: `Statement #${index + 1} (line ${startLine}) is not allowed here. Nothing was imported, and your database is unchanged.`,
+        };
+      }
       await this.workspaceManager.resetWorkspace(wsId, 'empty');
       ws = this.workspaceManager.getWorkspace(wsId);
     }
@@ -684,15 +739,7 @@ export class ImportEngine {
 
         const denied = checkDenylistDetail(execSql, ws.database);
         if (denied) {
-          this.logger?.warn(
-            {
-              event: 'playground.denied',
-              ruleId: denied.ruleId,
-              wsIdHash: this.ipHasher?.tokenHash(ws.wsId),
-              source: 'import',
-            },
-            'Import statement blocked by playground denylist',
-          );
+          this.logDenied(ws.wsId, denied.ruleId);
           statementsRun += 1;
           importError = {
             index: i,

@@ -546,7 +546,11 @@ async function importScript(
     };
     showWelcome.value = false;
     resultTab.value = 'messages';
-    noteDatabase({ dbChanged: true, ...(mode === 'fresh' ? { dataset: 'empty' } : {}) }, true);
+    // A script that is not allowed is refused before anything happens.
+    const refused = response.error?.code === 'PLAYGROUND_DENIED' && response.statementsRun === 0;
+    if (!refused) {
+      noteDatabase({ dbChanged: true, ...(mode === 'fresh' ? { dataset: 'empty' } : {}) }, true);
+    }
 
     const dur = formatDurationSeconds(response.durationMs);
     const tablesNote =

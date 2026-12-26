@@ -243,14 +243,6 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
     });
   }
 
-  const staticDir = options.staticDir ?? resolve(__dirname, '..', '..', 'web', 'dist');
-  const staticRegistered = registerStaticSpa(app, staticDir);
-  if (!staticRegistered) {
-    app.setNotFoundHandler((_req, reply) => {
-      void reply.code(404).send(formatApiError('NOT_FOUND', 'Route not found'));
-    });
-  }
-
   // Reject cross-site state-changing requests BEFORE rate limiting so third-party pages
   // cannot burn a victim's per-IP rate-limit buckets [WEB-001]
   app.addHook('onRequest', async (req, reply) => {
@@ -321,6 +313,18 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
           message: `Rate limit exceeded. Retry in ${context.after}.`,
         },
       }),
+    });
+  }
+
+  // One visit loads about ten files.
+  const pageLimit = rateLimitEnabled
+    ? { preHandler: app.rateLimit({ max: 600, timeWindow: '1 minute' }) }
+    : {};
+  const staticDir = options.staticDir ?? resolve(__dirname, '..', '..', 'web', 'dist');
+  const staticRegistered = registerStaticSpa(app, staticDir, pageLimit);
+  if (!staticRegistered) {
+    app.setNotFoundHandler((_req, reply) => {
+      void reply.code(404).send(formatApiError('NOT_FOUND', 'Route not found'));
     });
   }
 

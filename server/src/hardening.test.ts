@@ -905,4 +905,25 @@ describe('M8-lite hardening unit checks', () => {
       await ctx.app.close();
     }
   });
+
+  it('limits requests for pages and files, and for paths that do not exist [API-004]', async () => {
+    const ctx = await buildApp({
+      config: loadConfig(BASE_ENV),
+      adminPool: makeMockPool(true),
+      staticDir,
+    });
+    try {
+      const get = async (url: string, remoteAddress: string) =>
+        (await ctx.app.inject({ method: 'GET', url, remoteAddress })).statusCode;
+      const codes: number[] = [];
+      for (let i = 0; i < 601; i += 1) codes.push(await get('/', '198.51.100.61'));
+      expect(codes.slice(0, 600).every((code) => code === 200)).toBe(true);
+      expect(codes[600]).toBe(429);
+      expect(await get('/api/nothing', '198.51.100.61')).toBe(429);
+      expect(await get('/', '198.51.100.62')).toBe(200);
+      expect(await get('/api/nothing', '198.51.100.62')).toBe(404);
+    } finally {
+      await ctx.app.close();
+    }
+  });
 });

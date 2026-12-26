@@ -80,7 +80,7 @@ jobs:
       - name: Unit and component tests
         run: |
           pnpm exec vitest run --project unit --project web --reporter=default --reporter=json --outputFile.json=test-results/unit.json
-          node scripts/assert-results.ts test-results/unit.json 182
+          node scripts/assert-results.ts test-results/unit.json 183
 
       - name: Provision admin user and seed MariaDB template
         env:
@@ -115,7 +115,7 @@ jobs:
           SQLSCRATCHPAD_ADMIN_PASSWORD: ci-admin-password
         run: |
           pnpm test:int --reporter=default --reporter=json --outputFile.json=test-results/int.json
-          node scripts/assert-results.ts test-results/int.json 78
+          node scripts/assert-results.ts test-results/int.json 79
 
   e2e:
     name: E2E Tests (Playwright Chromium)

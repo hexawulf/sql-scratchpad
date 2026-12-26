@@ -89,6 +89,7 @@ The findings of 2026-12-27:
 | `GAP-002` | Four answers of 4.5 MB at the same time for one visitor | At most 10 MB together | PASS |
 | `GAP-003` | A query and an export with 37 columns; a `CALL` with 30 results | The driver compiles no reader; the columns of finished results are not kept | PASS |
 | `GAP-004` | 16 tables with 1,000 columns each, then the table list | `422 SCHEMA_TOO_LARGE`; after dropping some, the list is back | PASS |
+| `GAP-005` | A row of 6 MB in a query and in an export | `ROW_TOO_LARGE` and a new session; the export names the reason and ends at once | PASS |
 | `LOGIC-101` | Client leaves during an import | The place is free when the import has ended | PASS |
 | `API-002` | Two exports of one visitor that are not read | The second gets `429`, another visitor gets the file | PASS |
 | `CONTAINERS-101` | Three answers of 4.5 MB that are not read | `429 ANSWERS_UNREAD` until the connections close | PASS |

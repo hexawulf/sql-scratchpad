@@ -62,6 +62,7 @@ describe('Vue components', () => {
   it('SchemaTree renders database, tables, columns with PK/FK badges, and views', () => {
     const tree: SchemaTreeData = {
       database: 'ws_1234567890ab',
+      txOpen: false,
       engine: 'mariadb',
       tables: [
         {
@@ -483,6 +484,7 @@ describe('App workspace lifecycle and 429/503 error UX', () => {
       if (url === '/api/workspaces/wsreuse123456/schema' && method === 'GET') {
         return makeJsonResponse(200, {
           database: 'ws_112233445566',
+          txOpen: false,
           engine: 'mariadb',
           tables: [],
           views: [],
@@ -538,9 +540,15 @@ describe('App workspace lifecycle and 429/503 error UX', () => {
     expect(createCalls).toHaveLength(1);
     expect(resetCalls).toHaveLength(2);
 
-    // pagehide frees slot via navigator.sendBeacon to /api/workspaces/:wsId/close
+    // pagehide tells the server that this page is gone; the id stays stored for a reload
     window.dispatchEvent(new Event('pagehide'));
-    expect(beaconSpy).toHaveBeenCalledWith('/api/workspaces/wsreuse123456/close');
+    expect(beaconSpy).toHaveBeenCalledWith(
+      '/api/workspaces/wsreuse123456/close',
+      expect.stringMatching(/^[0-9a-f]{32}$/),
+    );
+    expect(JSON.parse(window.localStorage.getItem('sql-scratchpad:v1')!).wsId).toBe(
+      'wsreuse123456',
+    );
 
     wrapper.unmount();
   });
@@ -579,6 +587,7 @@ describe('App workspace lifecycle and 429/503 error UX', () => {
       if (url === '/api/workspaces/wsmsgclear123/schema' && method === 'GET') {
         return makeJsonResponse(200, {
           database: 'ws_aabbccddeeff',
+          txOpen: false,
           engine: 'mariadb',
           tables: [],
           views: [],

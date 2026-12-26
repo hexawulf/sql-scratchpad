@@ -1137,7 +1137,7 @@ describe('SQL Scratchpad M8-lite hostile corpus & hardening integration (real Ma
       expect(rlCtx.workspaceManager.getWorkspace(targetWsId).wsId).toBe(targetWsId);
 
       // The owner cookie from a DIFFERENT IP (roaming/mobile) closes with a beacon-style empty
-      // POST, succeeds (200), and frees a slot.
+      // POST and succeeds (200). The slot is free for the next workspace.
       const ownerClose = await rlCtx.app.inject({
         method: 'POST',
         url: `/api/workspaces/${targetWsId}/close`,
@@ -1146,7 +1146,6 @@ describe('SQL Scratchpad M8-lite hostile corpus & hardening integration (real Ma
       });
       expect(ownerClose.statusCode).toBe(200);
       expect(JSON.parse(ownerClose.body)).toEqual({ ok: true });
-      localWsIds.shift();
 
       // The owner cookie with a text/plain body (navigator.sendBeacon) also succeeds.
       const textOwnerClose = await rlCtx.app.inject({
@@ -1162,9 +1161,8 @@ describe('SQL Scratchpad M8-lite hostile corpus & hardening integration (real Ma
       });
       expect(textOwnerClose.statusCode).toBe(200);
       expect(JSON.parse(textOwnerClose.body)).toEqual({ ok: true });
-      localWsIds.shift();
 
-      // Freed slot allows creating a replacement workspace
+      // The workspace that was left first makes room for a replacement; the other one stays.
       const replacement = await rlCtx.app.inject({
         method: 'POST',
         url: '/api/workspaces',
@@ -1179,6 +1177,9 @@ describe('SQL Scratchpad M8-lite hostile corpus & hardening integration (real Ma
         const c = cookieOf(replacement);
         if (c) localCookies.set(id, c);
       }
+      expect(rlCtx.workspaceManager.getWorkspaceCount()).toBe(6);
+      expect(() => rlCtx.workspaceManager.getWorkspace(targetWsId)).toThrow(/not found/);
+      expect(rlCtx.workspaceManager.getWorkspace(secondWsId).wsId).toBe(secondWsId);
 
       // Rate-limited at 60/min like DELETE (unknown wsId -> 404 until the limiter trips at 61)
       for (let i = 0; i < 60; i += 1) {

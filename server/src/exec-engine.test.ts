@@ -514,6 +514,9 @@ describe('ExecEngine wall-clock timeout, statement cap, and janitor absolute TTL
       lastActiveAt: now,
       expiresAt: now + 60_000,
       absoluteExpiresAt: now + 60_000,
+      openPages: new Set(),
+      leftAt: null,
+      graceTimer: null,
       sessions: {},
       sessionLocks: {},
       sessionWaiters: {},
@@ -535,6 +538,7 @@ describe('ExecEngine wall-clock timeout, statement cap, and janitor absolute TTL
       threadId: 42,
       busy: true,
       lastUsedAt: Date.now(),
+      txOpen: false,
     };
     const fakeWm = {
       getWorkspace: () => ws,
@@ -580,6 +584,7 @@ describe('ExecEngine wall-clock timeout, statement cap, and janitor absolute TTL
       threadId: 42,
       busy: true,
       lastUsedAt: Date.now(),
+      txOpen: false,
     };
     const fakeWm = {
       getWorkspace: () => ws,
@@ -639,6 +644,7 @@ describe('ExecEngine wall-clock timeout, statement cap, and janitor absolute TTL
       threadId: 777,
       busy: true,
       lastUsedAt: Date.now(),
+      txOpen: false,
     };
     (wm as unknown as { workspaces: Map<string, WorkspaceEntry> }).workspaces.set(ws.wsId, ws);
 
@@ -662,6 +668,9 @@ describe('Streaming row caps in ExecEngine and ImportEngine [API-002]', () => {
       lastActiveAt: now,
       expiresAt: now + 60_000,
       absoluteExpiresAt: now + 60_000,
+      openPages: new Set(),
+      leftAt: null,
+      graceTimer: null,
       sessions: {},
       sessionLocks: {},
       sessionWaiters: {},
@@ -714,6 +723,7 @@ describe('Streaming row caps in ExecEngine and ImportEngine [API-002]', () => {
       threadId: 99,
       busy: true,
       lastUsedAt: Date.now(),
+      txOpen: false,
     };
     const fakeWm = {
       getWorkspace: () => ws,
@@ -779,6 +789,7 @@ describe('Streaming row caps in ExecEngine and ImportEngine [API-002]', () => {
       threadId: 101,
       busy: true,
       lastUsedAt: Date.now(),
+      txOpen: false,
     };
     const fakeWm = {
       getWorkspace: () => ws,
@@ -868,6 +879,9 @@ describe('In-path storage cap and janitor busy-oversized enforcement [LOGIC-003]
       lastActiveAt: now,
       expiresAt: now + 60_000,
       absoluteExpiresAt: now + 60_000,
+      openPages: new Set(),
+      leftAt: null,
+      graceTimer: null,
       sessions: {},
       sessionLocks: {},
       sessionWaiters: {},
@@ -896,6 +910,7 @@ describe('In-path storage cap and janitor busy-oversized enforcement [LOGIC-003]
       threadId: 55,
       busy: true,
       lastUsedAt: Date.now(),
+      txOpen: false,
     };
     const fakeWm = {
       getWorkspace: () => ws,
@@ -962,6 +977,7 @@ describe('In-path storage cap and janitor busy-oversized enforcement [LOGIC-003]
       threadId: 888,
       busy: true,
       lastUsedAt: Date.now(),
+      txOpen: false,
     };
     (wm as unknown as { workspaces: Map<string, WorkspaceEntry> }).workspaces.set(ws.wsId, ws);
 
@@ -995,6 +1011,9 @@ describe('WorkspaceManager failed drop retry and reset failure cleanup [LOGIC-00
       lastActiveAt: now,
       expiresAt: now + 60_000,
       absoluteExpiresAt: now + 60_000,
+      openPages: new Set(),
+      leftAt: null,
+      graceTimer: null,
       sessions: {},
       sessionLocks: {},
       sessionWaiters: {},

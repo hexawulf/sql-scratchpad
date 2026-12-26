@@ -278,6 +278,7 @@ async function bootstrap(): Promise<void> {
     try {
       schemaLoading.value = true;
       schema.value = await adapter.schema();
+      txOpen.value = schema.value.txOpen;
       schemaLoading.value = false;
       workspaceError.value = null;
       errorBanner.value = null;
@@ -782,12 +783,7 @@ function formatResultLabel(res: StatementResult, pos: number, total: number): st
 }
 
 function handlePageHide(event: PageTransitionEvent): void {
-  if (event.persisted) return;
-  if (!adapter.getWorkspaceId()) return;
-  if (adapter.closeWithBeacon()) {
-    wsId.value = null;
-    persistNow();
-  }
+  if (!event.persisted) adapter.leaveWithBeacon();
 }
 
 function syncPaneAria(): void {

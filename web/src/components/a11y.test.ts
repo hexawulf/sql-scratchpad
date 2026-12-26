@@ -37,6 +37,7 @@ function tokens(block: 'light' | 'dark'): Record<string, string> {
 
 const tree: SchemaTreeData = {
   database: 'ws_1234567890ab',
+  txOpen: false,
   engine: 'mariadb',
   tables: [
     {

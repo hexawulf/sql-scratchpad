@@ -1085,6 +1085,7 @@ export class ExecEngine {
             'SELECT @@in_transaction AS in_tx',
           );
           txOpen = Number(txRows[0]?.in_tx ?? 0) === 1;
+          session.txOpen = txOpen;
         } catch {
           connectionBroken = true;
         }

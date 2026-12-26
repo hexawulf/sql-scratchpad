@@ -817,6 +817,11 @@ export class ImportEngine {
       ) {
         try {
           await session.conn.query(`SET autocommit = ${prevAutocommit}`);
+          // A script can end inside its own START TRANSACTION
+          const [txRows] = await session.conn.query<RowDataPacket[]>(
+            'SELECT @@in_transaction AS in_tx',
+          );
+          session.txOpen = Number(txRows[0]?.in_tx ?? 0) === 1;
         } catch {
           connectionBroken = true;
         }

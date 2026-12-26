@@ -301,6 +301,11 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
       throw new ApiError(404, 'WORKSPACE_NOT_FOUND', 'Workspace not found or expired');
     }
   };
+  // Every route but /close: the request also proves that a page has this workspace open.
+  const requireWorkspacePage = async (req: FastifyRequest): Promise<void> => {
+    await requireWorkspaceCookie(req);
+    workspaceManager.pageSeen((req.params as { wsId: string }).wsId, req.headers['x-page-id']);
+  };
   const importEngine = new ImportEngine(workspaceManager, config, app.log, ipHasher);
   const importByteBudget = new ImportByteBudget(config.IMPORT_BYTE_BUDGET_PER_HOUR);
   importByteBudget.startPruner();
@@ -411,6 +416,11 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
         ownerIpHash,
         bypassPerIp,
       );
+      workspaceManager.pageSeen(created.wsId, req.headers['x-page-id']);
+      if (req.raw.socket.destroyed) {
+        // The visitor reloaded or left before the answer: nobody knows this workspace.
+        workspaceManager.pageLeft(created.wsId, req.headers['x-page-id']);
+      }
       const cookieValue = signWorkspaceId(workspaceCookieKey, created.wsId);
       void reply.header(
         'set-cookie',
@@ -438,7 +448,7 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
     {
       schema: { params: wsIdParamsSchema, body: datasetBodySchema },
       config: rateLimitEnabled ? { rateLimit: { max: 10, timeWindow: '1 hour' } } : undefined,
-      preHandler: requireWorkspaceCookie,
+      preHandler: requireWorkspacePage,
     },
     async (req): Promise<ResetWorkspaceResponse> => {
       const res = await workspaceManager.resetWorkspace(req.params.wsId, req.body.dataset);
@@ -459,7 +469,7 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
     {
       schema: { params: wsIdParamsSchema, body: execBodySchema },
       config: rateLimitEnabled ? { rateLimit: { max: 60, timeWindow: '1 minute' } } : undefined,
-      preHandler: requireWorkspaceCookie,
+      preHandler: requireWorkspacePage,
     },
     async (req): Promise<ExecResponse> => {
       const execReq: ExecRequest = {
@@ -506,7 +516,7 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
         // Ownership cookie (AUTHZ-001): a missing/wrong cookie must look exactly like an
         // unknown wsId (same 404) and must run BEFORE the getWorkspace existence probe so it
         // never reveals whether the workspace exists.
-        await requireWorkspaceCookie(req);
+        await requireWorkspacePage(req);
         // Throws 404 WORKSPACE_NOT_FOUND / WORKSPACE_EXPIRED before reading request body
         workspaceManager.getWorkspace(wsId);
 
@@ -603,12 +613,12 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
     {
       schema: { params: wsIdParamsSchema },
       config: rateLimitEnabled ? { rateLimit: { max: 120, timeWindow: '1 minute' } } : undefined,
-      preHandler: requireWorkspaceCookie,
+      preHandler: requireWorkspacePage,
     },
     async (req): Promise<SchemaTree> => {
       const ws = workspaceManager.getWorkspace(req.params.wsId);
-      workspaceManager.touchWorkspace(ws);
-      return introspectWorkspaceSchema(adminPool, ws.database);
+      const tree = await introspectWorkspaceSchema(adminPool, ws.database);
+      return { ...tree, txOpen: ws.sessions.A?.txOpen ?? false };
     },
   );
 
@@ -617,7 +627,7 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
     {
       schema: { params: killParamsSchema },
       config: rateLimitEnabled ? { rateLimit: { max: 60, timeWindow: '1 minute' } } : undefined,
-      preHandler: requireWorkspaceCookie,
+      preHandler: requireWorkspacePage,
     },
     async (req): Promise<OkResponse> => {
       await workspaceManager.killSessionQuery(req.params.wsId, req.params.session);
@@ -632,21 +642,18 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
       config: rateLimitEnabled ? { rateLimit: { max: 60, timeWindow: '1 minute' } } : undefined,
       preHandler: requireWorkspaceCookie,
     },
-    async (req, reply): Promise<OkResponse> => {
-      // Ownership is now proven by the sqlsp_ws cookie (checked in the preHandler above),
-      // which replaces the IP-hash owner check that broke roaming/mobile clients (AUTHZ-001).
-      await workspaceManager.deleteWorkspace(req.params.wsId);
-      void reply.header(
-        'set-cookie',
-        buildWorkspaceCookieClearHeader(req.params.wsId, req.protocol === 'https'),
-      );
+    async (req): Promise<OkResponse> => {
+      // The leave beacon. A reload sends it too, so nothing is dropped here: the workspace gets
+      // the grace time once no page is left. The body is the page id; pages from before 1.0.0
+      // send none.
+      const pagesOpen = workspaceManager.pageLeft(req.params.wsId, req.body);
       req.log.info(
         {
-          event: 'workspace.delete',
+          event: 'workspace.leave',
           wsIdHash: ipHasher.tokenHash(req.params.wsId),
-          via: 'beacon',
+          pagesOpen,
         },
-        'Workspace deleted',
+        'Page left the workspace',
       );
       return { ok: true };
     },
@@ -657,7 +664,7 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
     {
       schema: { params: wsIdParamsSchema },
       config: rateLimitEnabled ? { rateLimit: { max: 60, timeWindow: '1 minute' } } : undefined,
-      preHandler: requireWorkspaceCookie,
+      preHandler: requireWorkspacePage,
     },
     async (req, reply): Promise<OkResponse> => {
       await workspaceManager.deleteWorkspace(req.params.wsId);

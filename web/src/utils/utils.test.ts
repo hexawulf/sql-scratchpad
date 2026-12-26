@@ -320,6 +320,17 @@ describe('storage and session toggle SQL', () => {
     expect(loadPersistedState(fakeStorage)).toEqual(state);
   });
 
+  it('does not take over a damaged id or cursor [WEB-008]', () => {
+    const load = (state: object) =>
+      loadPersistedState({ getItem: () => JSON.stringify(state) } as unknown as Storage)!;
+    for (const wsId of ['x', '../../health', 'ABCDEFGH', 7, null, undefined]) {
+      expect(load({ wsId }).wsId, String(wsId)).toBeNull();
+    }
+    expect(load({ wsId: 'abcdefgh2345' }).wsId).toBe('abcdefgh2345');
+    const tab = { id: 'a', title: 'a.sql', sql: 'SELECT 1;\r\n', cursor: -4.5 };
+    expect(load({ tabs: [tab] }).tabs[0]).toMatchObject({ sql: 'SELECT 1;\n', cursor: 0 });
+  });
+
   it('builds SET SESSION SQL for MariaDB session toggles', () => {
     expect(buildSafeUpdatesSql(true)).toBe('SET SESSION sql_safe_updates = 1;');
     expect(buildOnlyFullGroupBySql(true)).toContain('ONLY_FULL_GROUP_BY');

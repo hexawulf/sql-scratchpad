@@ -7,6 +7,7 @@
 // CHANGELOG.md with SBOM files and SHA256SUMS.
 //
 // Run: node scripts/release-workflow.test.ts   (Node >= 24, no dependencies)
+import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
@@ -124,6 +125,17 @@ check(
   ((wf + ci).match(/persist-credentials:\s*false/g) || []).length ===
     ((wf + ci).match(/uses: actions\/checkout@/g) || []).length,
 );
+for (const [name, step, pin] of [
+  ['QEMU', /uses: docker\/setup-qemu-action@/g, /\n {10}image: \S+@sha256:[0-9a-f]{64}\n/g],
+  [
+    'Buildx',
+    /uses: docker\/setup-buildx-action@/g,
+    /driver-opts: image=\S+@sha256:[0-9a-f]{64}\n/g,
+  ],
+] as const) {
+  const steps = (wf.match(step) || []).length;
+  check(`${name} runs a pinned image`, steps > 0 && (wf.match(pin) || []).length === steps);
+}
 check(
   'tagged commit must be on main',
   /merge-base --is-ancestor "\$\{TARGET_SHA\}" refs\/remotes\/origin\/main/.test(publish),
@@ -186,7 +198,11 @@ for (const [img, id] of [
     ).test(publish),
   );
 }
-check('push builds keep sbom: true', (publish.match(/sbom: true/g) || []).length === 2);
+check(
+  'push builds keep the SBOM, from a pinned generator',
+  (publish.match(/sbom: generator=docker\/buildkit-syft-scanner:\S+@sha256:[0-9a-f]{64}\n/g) || [])
+    .length === 2,
+);
 check(
   'push builds keep provenance: mode=max',
   (publish.match(/provenance: mode=max/g) || []).length === 2,
@@ -216,6 +232,45 @@ check('gh release create --verify-tag', /gh release create "\$TAG" --verify-tag/
 check(
   'existing release gets assets uploaded',
   /gh release upload "\$TAG" .*--clobber/.test(release),
+);
+
+// Nothing may switch a gate off: every condition and every exception is listed here.
+const lines = (text: string, key: string): string[] =>
+  [...text.matchAll(new RegExp(`^ *(?:- )?${key}:.*$`, 'gm'))].map(([line]) => line.trim());
+const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+const sarif = "if: always() && steps.trivy.outcome == 'success'";
+const repo = "if: github.repository == 'hexawulf/sql-scratchpad'";
+check(
+  'release: only the four SARIF uploads may fail',
+  same(lines(wf, 'continue-on-error'), Array(4).fill('continue-on-error: true')) &&
+    (wf.match(/continue-on-error: true\n +uses: github\/codeql-action\/upload-sarif@/g) || [])
+      .length === 4,
+);
+check(
+  'release: no other condition',
+  same(lines(wf, 'if'), [repo, sarif, sarif, sarif, sarif, repo, repo, repo]),
+  lines(wf, 'if'),
+);
+check('CI: no condition, no step may fail', lines(ci, '(?:if|continue-on-error)').length === 0);
+check(
+  'permissions: one block for the workflow, and one for each job that needs more',
+  lines(wf, 'permissions').length === 4 &&
+    lines(ci, 'permissions').length === 1 &&
+    Object.keys(permissionsOf(jobs.ci ?? '')).length === 0 &&
+    Object.keys(permissionsOf(hub)).length === 0,
+);
+check(
+  'no step hides a failure',
+  !/\|\| true(?!' EXIT)|\|\| :|set \+e|exit 0|\|\| exit 0/.test(
+    (wf + ci).replaceAll('2>/dev/null || true', ''),
+  ),
+);
+const gate = /name: Trivy gate[^\n]*\n[\s\S]*?run: \|\n([\s\S]*?)\n\n/.exec(wf)?.[1] ?? '';
+const gateFor = (CRIT: string, HIGH: string): number | null =>
+  spawnSync('bash', ['-e', '-c', gate], { env: { ...process.env, CRIT, HIGH } }).status;
+check(
+  'the gate itself passes 0/0 and stops 1/0, 0/1 and missing numbers',
+  same([gateFor('0', '0'), gateFor('1', '0'), gateFor('0', '1'), gateFor('', '')], [0, 1, 1, 1]),
 );
 
 // 10. .trivyignore entries (if any) carry a reason and an expiry.
@@ -260,6 +315,10 @@ for (const name of [
 // 12. Images: not root, and every OS layer can be refreshed.
 const appImage = readFileSync(`${ROOT}Dockerfile`, 'utf8');
 const dbImage = readFileSync(`${ROOT}db/Dockerfile`, 'utf8');
+check(
+  'the app image is built with a pinned Dockerfile syntax',
+  /^# syntax=docker\/dockerfile:1@sha256:[0-9a-f]{64}\n/.test(appImage),
+);
 check('the app image runs as node', /^USER node$/m.test(appImage));
 check(
   'both images have the APT_REFRESH layer',

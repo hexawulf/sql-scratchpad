@@ -9,6 +9,7 @@ import type {
 } from '@sql-scratchpad/shared';
 import type { FastifyBaseLogger } from 'fastify';
 import type { AppConfig } from './config.js';
+import { dropFinishedColumns } from './db.js';
 import { ApiError } from './errors.js';
 import {
   checkDenylistDetail,
@@ -449,6 +450,7 @@ function executeImportStatementStreaming(
 
   return new Promise<{ warningStatus: number }>((resolve, reject) => {
     const query = rawConn.query({ sql, rowsAsArray: true });
+    dropFinishedColumns(query);
     let settled = false;
     let isRowSet = false;
     let warningStatus = 0;

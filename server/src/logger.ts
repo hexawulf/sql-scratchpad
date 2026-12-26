@@ -206,7 +206,7 @@ export class IpHasher {
   }
 }
 
-export function sanitizeUrlForLog(rawUrl: string): string {
+function sanitizeUrlForLog(rawUrl: string): string {
   const pathOnly = rawUrl.split('?')[0] ?? '/';
   const redacted = pathOnly.replace(/(\/api\/workspaces\/)[^/]+/i, '$1[REDACTED]');
   return redacted.length > MAX_LOGGED_URL_LENGTH

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
+import Fastify, { LogController, type FastifyInstance, type FastifyRequest } from 'fastify';
 import rateLimit from '@fastify/rate-limit';
 import type { Pool } from 'mysql2/promise';
 import type {
@@ -164,10 +164,10 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
 
   const app = Fastify({
     logger: buildLoggerOptions(config.LOG_LEVEL, ipHasher, options.logStream),
-    disableRequestLogging: (req) => {
-      const pathOnly = req.url.split('?')[0] ?? '/';
-      return pathOnly === '/api/health' && isLoopbackIp(req.ip);
-    },
+    logController: new LogController({
+      disableRequestLogging: (req) =>
+        req.url.split('?')[0] === '/api/health' && isLoopbackIp(req.ip),
+    }),
     bodyLimit: BODY_LIMIT_BYTES,
     trustProxy: parseTrustProxy(config.TRUST_PROXY),
     connectionTimeout: 30_000,

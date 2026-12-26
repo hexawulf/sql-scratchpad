@@ -117,3 +117,47 @@ input {
 .splitpanes__splitter:active {
   background: var(--splitter-hover);
 }
+
+.tb-btn {
+  padding: 4px 9px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg-surface);
+  cursor: pointer;
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+.tb-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+
+.tb-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.tb-btn.primary {
+  background: var(--accent-fill);
+  border-color: var(--accent-fill);
+  color: var(--accent-text);
+  font-weight: 600;
+}
+
+.tb-btn.primary:hover:not(:disabled) {
+  background: var(--accent-fill-hover);
+  border-color: var(--accent-fill-hover);
+}
+
+.tb-btn.danger:not(:disabled) {
+  color: var(--danger);
+  border-color: var(--danger);
+}
+
+@media (max-width: 767px) {
+  .tb-btn {
+    padding: 7px 10px;
+    font-size: 13px;
+    min-height: 40px;
+  }
+}

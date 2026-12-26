@@ -592,14 +592,20 @@ describe('ExecEngine wall-clock timeout, statement cap, and janitor absolute TTL
     const session: PinnedSession = {
       id: 'A',
       conn: {
-        query: async (arg: string | { sql: string }) => {
-          const sql = typeof arg === 'string' ? arg : arg.sql;
-          if (sql.startsWith('SET SESSION') || sql === 'SHOW WARNINGS') return [[], []];
-          if (sql.includes('@@in_transaction')) return [[{ in_tx: 0 }], []];
-          executedUserQueries += 1;
-          await new Promise((r) => setTimeout(r, 30));
-          return [[[1]], [{ name: 'c', columnType: 3, characterSet: 63 }]];
+        connection: {
+          query: () => {
+            executedUserQueries += 1;
+            const ee = new EventEmitter();
+            setTimeout(() => {
+              ee.emit('fields', [{ name: 'c', columnType: 3, characterSet: 63 }]);
+              ee.emit('result', [1]);
+              ee.emit('end');
+            }, 30);
+            return ee;
+          },
         },
+        query: async (sql: string) =>
+          sql.includes('@@in_transaction') ? [[{ in_tx: 0 }], []] : [[], []],
         end: async () => {},
         destroy: () => {},
       } as unknown as Connection,

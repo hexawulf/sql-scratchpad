@@ -107,15 +107,6 @@ export interface SchemaTree {
   txOpen: boolean;
 }
 
-export interface EngineAdapter {
-  id: EngineId;
-  open(datasetId: string): Promise<void>;
-  exec(req: ExecRequest): Promise<ExecResponse>;
-  schema(): Promise<SchemaTree>;
-  reset(datasetId: string): Promise<void>;
-  close(): Promise<void>;
-}
-
 export interface HealthResponse {
   status: 'ok' | 'degraded' | 'maintenance';
   db: 'ok' | 'error';

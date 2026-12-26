@@ -104,7 +104,7 @@ describe('what the visitor sees is what the server has (real MariaDB 11.4)', () 
       .rows![0]!;
     expect([safe, autocommit, isolation, Number(limit)]).toEqual([1, 0, 'READ-COMMITTED', 5]);
     expect(String(mode).split(',')).toContain('ONLY_FULL_GROUP_BY');
-    expect(String(mode).split(',')).toContain('NO_ENGINE_SUBSTITUTION');
+    expect(String(mode).split(',')).toContain('ERROR_FOR_DIVISION_BY_ZERO');
     expect(String(mode).split(',')).not.toContain('STRICT_TRANS_TABLES');
 
     await exec(ws, 'SET SESSION sql_safe_updates = 0', PANEL);

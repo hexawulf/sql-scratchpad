@@ -69,6 +69,8 @@ Template databases (`tpl_*`) are seeded once during container initialization. Cl
 
 ## Execution and Import Engines
 
+Every table is InnoDB: the database image changes any other `ENGINE` in a `CREATE TABLE` (`enforce_storage_engine`), because nothing limits the memory of `MEMORY` tables.
+
 - **Pinned sessions (`A` and `B`):** each workspace maintains dedicated `mysql2/promise` connections as user `ws_<hex>` so `START TRANSACTION`, `SET SESSION`, temporary tables, and `@variables` persist across clicks. A per-session mutex returns `409 SESSION_BUSY` on concurrent execution.
 - **Statement splitting:** `dbgate-query-splitter` splits scripts with MySQL `DELIMITER` support and preserves 1-based start lines for editor error highlighting.
 - **Warnings:** statements reporting `warningStatus > 0` run `SHOW WARNINGS` so silent type conversions and notes are surfaced in the status log and Messages pane.

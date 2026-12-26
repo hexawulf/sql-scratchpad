@@ -45,6 +45,7 @@ Every vector below is verified to be **denied or bounded** with a sensible error
 | 28 | Page ids: foreign, malformed, 8,000 characters, 390 different ones | `X-Page-Id` and `/close` | No rights without the cookie (the same `404`), at most 8 are kept, none is logged | PASS |
 | 29 | Up to 12 parallel answers of one visitor, or of four visitors: rows of 5,000 characters, 4,000 columns, a million tiny values, 400 results of one `CALL` | Memory account for answers (`answer-memory.ts`), app container with 192 MB | Results are cut off or refused (`429`); the app was not restarted in these cases | PASS |
 | 30 | 1,500 empty tables with 1,000 columns each, then the table list | Size check before the list is read | `422 SCHEMA_TOO_LARGE`, no extra memory | PASS |
+| 31 | Raised session buffers, 60 `MEMORY` tables, 2 GB in temporary tables | Shipped database image with 512 MB | Buffers stay at the server's values, every table is InnoDB, `ibtmp1` stops at 512 MB (errno `1114`); at most 321 MB of memory in use | PASS |
 
 ## Hardening, Rate-Limit & Privacy Verification
 

@@ -1,3 +1,4 @@
+# syntax=docker/dockerfile:1@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
 # MariaDB 11.4.14-noble multi-arch OCI index (linux/arm64/v8 + linux/amd64)
 FROM mariadb:11.4@sha256:221c31c85c2243416cd7067326bc803694243bcf1d1edd3e655bee3e3124a476
 
@@ -28,7 +29,8 @@ COPY db/conf.d/sql-scratchpad.cnf /etc/mysql/conf.d/sql-scratchpad.cnf
 COPY db/init/00-admin-user.sh /docker-entrypoint-initdb.d/00-admin-user.sh
 COPY db/init/10-sample-library.sh /docker-entrypoint-initdb.d/10-sample-library.sh
 COPY seeds/sample-library.sql /opt/sql-scratchpad-seeds/sample-library.sql
-RUN chmod 755 /docker-entrypoint-initdb.d/00-admin-user.sh /docker-entrypoint-initdb.d/10-sample-library.sh ; chmod 644 /opt/sql-scratchpad-seeds/sample-library.sql
+RUN chmod 755 /docker-entrypoint-initdb.d/00-admin-user.sh /docker-entrypoint-initdb.d/10-sample-library.sh && \
+    chmod 644 /opt/sql-scratchpad-seeds/sample-library.sql
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=45s --retries=5 \
   CMD ["healthcheck.sh", "--connect", "--innodb_initialized"]

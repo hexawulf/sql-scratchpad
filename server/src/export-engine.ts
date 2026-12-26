@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { Readable } from 'node:stream';
 import type { FastifyBaseLogger } from 'fastify';
 import type mysqlCore from 'mysql2';
@@ -101,7 +101,11 @@ function withoutDefiner(ddl: string): string {
 /** Bodies of triggers and routines are free text: use a delimiter that does not occur in it. */
 function delimited(ddl: string): string {
   let delimiter = '$$';
-  while (ddl.includes(delimiter)) delimiter = `$${randomBytes(5).toString('hex')}$`;
+  // From the text and not random, so that the same data gives the same file.
+  for (let i = 0; ddl.includes(delimiter); i += 1) {
+    const hash = createHash('sha256').update(`${i} ${ddl}`).digest('hex');
+    delimiter = `$${hash.slice(0, 10)}$`;
+  }
   return `DELIMITER ${delimiter}\n${ddl}\n${delimiter}\nDELIMITER ;\n`;
 }
 

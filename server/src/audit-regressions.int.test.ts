@@ -237,5 +237,25 @@ describe('audit regressions against real MariaDB 11.4', () => {
       const tables = await exec(ws.wsId, 'SHOW TABLES');
       expect(tables.results[0]!.rows).toEqual([['later'], ['w']]);
     });
+
+    it('LOGIC-101: an import whose visitor leaves gives its place back when it ends', async () => {
+      const url = await ctx.app.listen({ port: 0, host: '127.0.0.1' });
+      const ws = await createWs();
+      const send = (sql: string, signal?: AbortSignal) =>
+        fetch(`${url}/api/workspaces/${ws.wsId}/import`, {
+          method: 'POST',
+          headers: { ...cookieHeader(ws.wsId), 'content-type': 'application/json' },
+          body: JSON.stringify({ sql, mode: 'append' }),
+          signal,
+        });
+      const leave = new AbortController();
+      const left = send('SELECT SLEEP(1);', leave.signal).catch((err: Error) => err.name);
+      await new Promise((r) => setTimeout(r, 300));
+      leave.abort();
+      expect(await left).toBe('AbortError');
+      await new Promise((r) => setTimeout(r, 200));
+      expect((await send('SELECT 1;')).status, 'the first import is still running').toBe(429);
+      await expect.poll(async () => (await send('SELECT 1;')).status, { timeout: 4000 }).toBe(200);
+    });
   });
 });

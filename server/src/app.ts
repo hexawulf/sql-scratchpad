@@ -144,6 +144,19 @@ const killParamsSchema = {
   },
 } as const;
 
+const CONNECTION_TIMEOUT_MS = 30_000;
+
+/** The server closes a silent connection, but these requests are silent until they are done. */
+async function whileSilent<T>(req: FastifyRequest, limitMs: number, run: () => Promise<T>) {
+  const { socket } = req.raw;
+  socket.setTimeout?.(limitMs + 15_000);
+  try {
+    return await run();
+  } finally {
+    socket.setTimeout?.(CONNECTION_TIMEOUT_MS);
+  }
+}
+
 export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
   const { config } = options;
   const ownsPool = !options.adminPool;
@@ -170,7 +183,7 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
     }),
     bodyLimit: BODY_LIMIT_BYTES,
     trustProxy: parseTrustProxy(config.TRUST_PROXY),
-    connectionTimeout: 30_000,
+    connectionTimeout: CONNECTION_TIMEOUT_MS,
     keepAliveTimeout: 30_000,
     requestTimeout: Math.max(90_000, config.IMPORT_TIMEOUT_MS + 15_000),
   });
@@ -503,7 +516,9 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
         },
         'Executing SQL batch',
       );
-      return execEngine.execute(req.params.wsId, execReq);
+      return whileSilent(req, config.EXEC_TIMEOUT_MS, () =>
+        execEngine.execute(req.params.wsId, execReq),
+      );
     },
   );
 
@@ -622,7 +637,17 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
         },
         'Importing SQL file',
       );
-      return importEngine.importSql(req.params.wsId, importReq);
+      // From here on the place belongs to the import and not to the connection: when the visitor
+      // leaves, the hooks do not run, and the import still works on until it sees that.
+      const release = importSlotReleases.get(req);
+      importSlotReleases.delete(req);
+      try {
+        return await whileSilent(req, config.IMPORT_TIMEOUT_MS, () =>
+          importEngine.importSql(req.params.wsId, importReq),
+        );
+      } finally {
+        release?.();
+      }
     },
   );
 

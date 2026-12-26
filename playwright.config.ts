@@ -8,7 +8,7 @@ export default defineConfig({
   retries: process.env.CI ? 1 : 0,
   reporter: 'list',
   use: {
-    baseURL: process.env.SQLSCRATCHPAD_BASE_URL ?? 'http://127.0.0.1:5050',
+    baseURL: process.env.SQLSCRATCHPAD_BASE_URL ?? 'http://127.0.0.1:5051',
     trace: 'on-first-retry',
   },
   projects: [

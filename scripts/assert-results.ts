@@ -30,4 +30,6 @@ const ok =
 console.log(
   `${ok ? 'PASS' : 'FAIL'}  ${file}: ${passed} passed (at least ${minimum || '?'}), ${failed} failed, ${skipped} skipped${broken ? ', errors outside the tests' : ''}`,
 );
+// It counts, but somebody should look at it. GitHub shows this line on the page of the run.
+if (stats?.flaky) console.log(`::warning::${file}: ${stats.flaky} passed only on the second try`);
 process.exit(ok ? 0 : 1);

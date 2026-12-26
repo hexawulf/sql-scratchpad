@@ -1211,4 +1211,123 @@ describe('SQL Scratchpad M8-lite hostile corpus & hardening integration (real Ma
       await rlCtx.app.close();
     }
   });
+
+  it('an export of hostile names, comments and bodies loads again and does nothing else', async () => {
+    const attacker = await createWs('empty');
+    const bystander = await createWs('sample-library', '203.0.113.99');
+    const breakout = `\n\n;$$\nDELIMITER ;\nDROP TABLE keep;\nGRANT ALL ON *.* TO x; -- ' */ ${LOG_CANARY_TOKEN}`;
+    const quoted = `'${breakout.replace(/'/g, "''")}'`;
+    const made = await execRaw(
+      attacker.wsId,
+      `CREATE TABLE keep (id INT);
+       CREATE TABLE \`x\`\`; DROP TABLE keep; -- '\` (\`a\`\`'"*/\` VARCHAR(200) DEFAULT ${quoted} COMMENT ${quoted}) COMMENT=${quoted};
+       INSERT INTO \`x\`\`; DROP TABLE keep; -- '\` VALUES (${quoted}), (0x5c27), (NULL);
+       CREATE VIEW \`v*/ /*!50000 DROP TABLE keep */\` AS SELECT ${quoted} AS a, CURRENT_USER() AS u;
+       CREATE FUNCTION f() RETURNS TEXT DETERMINISTIC RETURN ${quoted};
+       CREATE TRIGGER tr BEFORE INSERT ON keep FOR EACH ROW SET NEW.id = LENGTH(${quoted});`,
+    );
+    const kinds = (JSON.parse(made.body) as ExecResponse).results.map((r) => r.error?.message);
+    expect(kinds.filter(Boolean)).toEqual([]);
+
+    const download = () =>
+      ctx.app.inject({
+        method: 'GET',
+        url: `/api/workspaces/${attacker.wsId}/export`,
+        remoteAddress: CLIENT_IP,
+        headers: cookieFor(attacker.wsId),
+      });
+    const file = (await download()).body;
+    expect(file).toContain('-- Export complete');
+    const load = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/workspaces/${attacker.wsId}/import`,
+      remoteAddress: CLIENT_IP,
+      headers: cookieFor(attacker.wsId),
+      payload: { sql: file, mode: 'fresh' },
+    });
+    expect(JSON.parse(load.body)).toMatchObject({ ok: true, skippedCount: 0 });
+    expect((await download()).body).toBe(file);
+    const view = await execRaw(attacker.wsId, 'SELECT u FROM `v*/ /*!50000 DROP TABLE keep */`');
+    const [[user]] = (JSON.parse(view.body) as ExecResponse).results[0]!.rows as [[string]];
+    expect(user).toMatch(/^ws_/); // the visitor, never the admin
+    await assertCanaryHealthy(bystander.wsId);
+  });
+
+  it('the tables of a shared link have no more rights than typed SQL', async () => {
+    const visitor = await createWs('empty');
+    const bystander = await createWs('sample-library', '203.0.113.99');
+    await execRaw(visitor.wsId, 'CREATE TABLE mine (id INT);');
+    // The page sends the tables of a link as an import that replaces the database.
+    const open = async (setup: string): Promise<ImportResponse> => {
+      const res = await ctx.app.inject({
+        method: 'POST',
+        url: `/api/workspaces/${visitor.wsId}/import`,
+        remoteAddress: CLIENT_IP,
+        headers: cookieFor(visitor.wsId),
+        payload: { sql: setup, mode: 'fresh' },
+      });
+      return JSON.parse(res.body) as ImportResponse;
+    };
+    const cases = [
+      ...PRIVILEGE_ESCALATION_CASES,
+      ...FILE_IO_CASES,
+      { label: 'a hidden lock', sql: "SELECT 1 /*!999999 ' */, `GET_LOCK`('a', 0) /* ' */;" },
+      { label: 'a BENCHMARK in a view', sql: 'CREATE VIEW v AS SELECT `BENCHMARK`(9, 1);' },
+    ];
+    for (const { label, sql } of cases) {
+      const refused = await open(`CREATE TABLE theirs (id INT);\n${sql}\n-- Export complete\n`);
+      // Lines of dump files such as SET GLOBAL are left out, and the rest is loaded.
+      if (refused.ok)
+        expect([label, refused.skippedCount]).toEqual([expect.stringMatching(/^SET/), 1]);
+      else
+        expect([refused.error?.code, refused.statementsRun], label).toEqual([
+          'PLAYGROUND_DENIED',
+          0,
+        ]);
+    }
+    const [[limit]] = await ctx.adminPool.query<RowDataPacket[]>('SELECT @@max_connections AS n');
+    expect(limit!.n).toBe(150);
+    // Not on the list, but the rights of the user stop it.
+    const other = await open(
+      `CREATE VIEW v AS SELECT * FROM \`${bystander.database}\`.Books;\n-- Export complete\n`,
+    );
+    expect(other.error?.errno).toBe(1142);
+    await assertCanaryHealthy(bystander.wsId);
+  });
+
+  it('page ids give no rights and take no memory', async () => {
+    const mine = await createWs('empty');
+    const theirs = await createWs('empty', '203.0.113.99');
+    const pages = () => ctx.workspaceManager.getWorkspace(theirs.wsId).openPages;
+    const page = (i: number) => i.toString(16).padStart(32, '0');
+    const ask = (method: 'GET' | 'POST', path: string, wsId: string, id: string, owner: string) =>
+      ctx.app.inject({
+        method,
+        url: `/api/workspaces/${wsId}/${path}`,
+        remoteAddress: CLIENT_IP,
+        headers: { ...cookieFor(owner), 'x-page-id': id, 'content-type': 'text/plain' },
+        ...(method === 'POST' ? { payload: id } : {}),
+      });
+    await ask('GET', 'schema', theirs.wsId, page(1), theirs.wsId);
+    expect([...pages()]).toEqual([page(1)]);
+
+    const unknown = await ask('GET', 'schema', 'a'.repeat(26), page(1), mine.wsId);
+    expect(unknown.statusCode).toBe(404);
+    for (const [method, path] of [
+      ['GET', 'schema'],
+      ['GET', 'export'],
+      ['POST', 'close'],
+    ] as const) {
+      const res = await ask(method, path, theirs.wsId, page(1), mine.wsId);
+      expect([res.statusCode, res.body], path).toEqual([404, unknown.body]);
+    }
+    expect([...pages()]).toEqual([page(1)]); // still open, and nothing added
+
+    for (const id of ["' OR 1=1 -- ", '__proto__', page(2) + '0', '0'.repeat(8000)]) {
+      expect((await ask('GET', 'schema', theirs.wsId, id, theirs.wsId)).statusCode).toBe(200);
+    }
+    for (let i = 10; i < 400; i += 1) ctx.workspaceManager.pageSeen(theirs.wsId, page(i));
+    expect(pages().size).toBe(8);
+    expect(capturedLogs.join('')).not.toContain(page(1));
+  });
 });

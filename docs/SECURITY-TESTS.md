@@ -40,6 +40,9 @@ Every vector below is verified to be **denied or bounded** with a sensible error
 | 23 | `DELIMITER` abuse smuggling `GRANT` | `dbgate-query-splitter` + pre-flight denylist | Parsed cleanly without hang; smuggled `GRANT` denied | PASS |
 | 24 | Deeply nested / repeated comments (`2,000` blocks) + `/*!50000 GRANT ... */` | Comment stripper + pre-flight denylist | Parsed in < 3 s without catastrophic backtracking; conditional-comment `GRANT` denied (`PLAYGROUND_DENIED`) | PASS |
 | 25 | 5 MB single-statement string literal | `/exec` 256 KB limit + MariaDB `max_allowed_packet = 4M` | Rejected with HTTP `413` on `/exec`; rejected cleanly on `/import` by `max_allowed_packet` with DB healthy | PASS |
+| 26 | Export of hostile names, comments, defaults, routine bodies, views and triggers | Export file, then import | The file loads again without a skipped or refused statement, a second export is identical, and nothing in it runs as SQL of its own | PASS |
+| 27 | Tables of a shared link with the vectors 1 to 12, a hidden `GET_LOCK` and another workspace's table | Import that replaces the database | Refused before the database is emptied (`PLAYGROUND_DENIED`), or stopped by the rights of the user (errno `1142`) | PASS |
+| 28 | Page ids: foreign, malformed, 8,000 characters, 390 different ones | `X-Page-Id` and `/close` | No rights without the cookie (the same `404`), at most 8 are kept, none is logged | PASS |
 
 ## Hardening, Rate-Limit & Privacy Verification
 
@@ -53,7 +56,7 @@ Every vector below is verified to be **denied or bounded** with a sensible error
 | Leaving a page (`POST /api/workspaces/:wsId/close`) | Needs the ownership cookie: without it, or with the cookie of another workspace, the answer is the same `404` as for an unknown workspace, whatever the IP address. With it, `200 { ok: true }`: the workspace is dropped after 2 minutes unless a page comes back, and makes room at the per-IP and global cap before that; rate-limited at `60/min` (`429` + `Retry-After`) | PASS |
 | Separate log salt vs process-lifetime rate-limit/ownership key salt (`F3`) | Daily UTC log-salt rotation changes request log `clientIpHash` without resetting the 6-workspace per-IP cap or rate-limit keys | PASS |
 | Export (`export.int.test.ts`) | Round trip of all object types; foreign or missing cookie gives the same `404`; second export of a workspace `429`, third on the server `503`; reset, delete and a cancelled download end it and free the slot; time limit marks the file as failed | PASS |
-| Share link (`share-link.test.ts`, `e2e/share.spec.ts`) | No request contains the content before **Open** and no `exec` is sent before **Run**; damaged data, extra fields, unknown version or dataset, and data that unpacks to 200 MB are refused; markup in title and SQL stays text | PASS |
+| Share link (`share-link.test.ts`, `e2e/share.spec.ts`) | No request contains the content before **Open** and no `exec` is sent before **Run**; damaged data, extra fields, unknown version or dataset, and data that unpacks to 200 MB are refused; markup in title and SQL stays text; the preview shows line ends, long rows of spaces and invisible characters; a second link cannot take the place of the first | PASS |
 | Session-lock-aware reset, delete, and janitor (`F4`) | Reset during `SLEEP(4)` on sessions A & B sends `KILL QUERY` and waits for clean release; `DELETE` during an active import aborts cleanly with zero orphan DB/user; janitor skips busy sessions; error & timeout paths leak zero locks | PASS |
 | Static handler dotfile & traversal defence (`F5`) | `/.env`, `/%2eenv`, `/.git/config`, `/assets/.hidden`, `/assets/../.env`, and `/..%2f..%2fetc/passwd` all return HTTP `404` directly from the app independent of reverse-proxy rules | PASS |
 | Import wall-clock cap (`F7`, `IMPORT_TIMEOUT_MS`) | Default wall-clock cap is `75 s` (`75000` ms, configurable via `IMPORT_TIMEOUT_MS`), leaving margin under upstream ~100 s CDN/proxy timeouts | PASS |
@@ -74,3 +77,16 @@ Every vector below is verified to be **denied or bounded** with a sensible error
 | `INJECTION-004` (import) | `/*!50003 SELECT GET_LOCK(…) */` in an imported script | `PLAYGROUND_DENIED`; no lock taken | PASS |
 | `API-001` | `SELECT SLEEP(2)` ×3 + `SELECT 1` with `EXEC_TIMEOUT_MS=3000`, `stopOnError=false` | Response in < 4.5 s with `EXEC_TIMEOUT`; the last statement never runs; the session answers the next request | PASS |
 | `LOGIC-002` | 10 parallel `POST /api/workspaces` from one IP | exactly 6 × `201`, 4 × `429` (`MAX_WORKSPACES_PER_IP=6`) | PASS |
+
+The findings of 2026-12-27:
+
+| Finding | Vector | Expected & Observed Outcome | Result |
+|---|---|---|---|
+| `GAP-001` | 8,001 warnings for one statement with `max_error_count = 65535` | At most 64 warnings, answer below 0.1 MB | PASS |
+| `GAP-002` | 40 results of 3,600 long column names each | Answer below 5.5 MB; the statement after a cut-off one runs | PASS |
+| `LOGIC-101` | Client leaves during an import | The place is free when the import has ended | PASS |
+| `API-002` | Two exports of one visitor that are not read | The second gets `429`, another visitor gets the file | PASS |
+| `CONTAINERS-101` | Three answers of 4.5 MB that are not read | `429 ANSWERS_UNREAD` until the connections close | PASS |
+| `INJECTION-002` | `GET_LOCK` with quoted name, in `ANSI_QUOTES`, and behind comments for other versions, in four SQL modes | No lock is taken | PASS |
+| `INJECTION-003` | Export of a routine with 200,000 `$` | Below one second; the file loads again | PASS |
+| `LOGIC-102` | Import that replaces the database, with a statement that is not allowed | Refused; the tables are still there | PASS |

@@ -284,7 +284,7 @@ describe('storage and session toggle SQL', () => {
     } as Storage;
 
     const state = {
-      wsId: 'abcdef123456',
+      wsId: 'abcdef234567',
       engine: 'mariadb' as const,
       dataset: 'sample-library',
       dbChanged: true,

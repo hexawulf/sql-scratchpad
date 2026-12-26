@@ -667,26 +667,19 @@ export function onRawConnectionFailure(rawConn: unknown, onFail: (err: Error) =>
   };
 }
 
-function getRawCallbackConnection(
-  conn: import('mysql2/promise').Connection,
-): RawCallbackConnection | null {
-  const raw = (conn as unknown as { connection?: RawCallbackConnection }).connection;
-  return raw && typeof raw.query === 'function' ? raw : null;
-}
-
 interface StreamedQueryResult {
-  rowSets?: number;
-  kind: 'rows' | 'ok';
-  columns?: ColumnMeta[];
-  rows?: unknown[][];
-  truncated?: boolean;
-  bytesAdded: number;
+  /** Only for a statement that returned no rows. */
   header?: ResultSetHeader;
+  rowSets: number;
+  columns: ColumnMeta[];
+  rows: unknown[][];
+  truncated: boolean;
+  bytesAdded: number;
   killedOnTruncate: boolean;
 }
 
 function executeStreamingQuery(
-  rawConn: RawCallbackConnection,
+  conn: Connection,
   sql: string,
   rowCap: number,
   currentResponseBytes: number,
@@ -694,6 +687,7 @@ function executeStreamingQuery(
   onKillQuery: () => void,
 ): Promise<StreamedQueryResult> {
   return new Promise<StreamedQueryResult>((resolve, reject) => {
+    const rawConn = (conn as unknown as { connection: RawCallbackConnection }).connection;
     const query = rawConn.query({ sql, rowsAsArray: true });
     let settled = false;
     /** CALL can return more than one. The first is shown. */
@@ -722,24 +716,16 @@ function executeStreamingQuery(
       if (settled) return;
       settled = true;
       detachConnGuard();
-      if (rowSets > 0) {
-        resolve({
-          kind: 'rows',
-          rowSets,
-          columns,
-          rows,
-          truncated,
-          bytesAdded,
-          killedOnTruncate: killRequested,
-        });
-      } else {
-        resolve({
-          kind: 'ok',
-          header: header ?? ({ affectedRows: 0, warningStatus: 0 } as ResultSetHeader),
-          bytesAdded: 0,
-          killedOnTruncate: false,
-        });
-      }
+      if (rowSets === 0) header ??= { affectedRows: 0, warningStatus: 0 } as ResultSetHeader;
+      resolve({
+        ...(rowSets === 0 ? { header } : {}),
+        rowSets,
+        columns,
+        rows,
+        truncated,
+        bytesAdded,
+        killedOnTruncate: killRequested,
+      });
     };
 
     query.on('fields', (fields) => {
@@ -798,9 +784,7 @@ function executeStreamingQuery(
       reject(err);
     });
 
-    query.on('end', () => {
-      finishOk();
-    });
+    query.on('end', finishOk);
   });
 }
 
@@ -808,7 +792,7 @@ interface SchemaBytesRow extends RowDataPacket {
   bytes: number | string | null;
 }
 
-async function queryWorkspaceSizeBytes(conn: import('mysql2/promise').Connection): Promise<number> {
+async function queryWorkspaceSizeBytes(conn: Connection): Promise<number> {
   try {
     const [rows] = await conn.query<SchemaBytesRow[]>(
       'SELECT COALESCE(SUM(data_length + index_length), 0) AS bytes FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE()',
@@ -888,53 +872,38 @@ export class ExecEngine {
       for (let i = 0; i < statements.length; i += 1) {
         const stmt = statements[i]!;
         const t0 = process.hrtime.bigint();
+        const at = { index: i, sql: stmt.sql, startLine: stmt.startLine };
+        const elapsedMs = (): number =>
+          Math.round((Number(process.hrtime.bigint() - t0) / 1e6) * 1000) / 1000;
+        const fail = (error: StatementResult['error'], durationMs = 0): void => {
+          results.push({ ...at, kind: 'error', error, durationMs });
+        };
 
         if (i > 0 && i % 25 === 0) {
           const currentBytes = await queryWorkspaceSizeBytes(session.conn);
           if (currentBytes > this.config.MAX_WORKSPACE_BYTES) {
-            results.push({
-              index: i,
-              sql: stmt.sql,
-              startLine: stmt.startLine,
-              kind: 'error',
-              error: {
-                code: 'WORKSPACE_STORAGE_LIMIT',
-                message: 'Workspace storage limit exceeded. Reset the workspace to continue.',
-              },
-              durationMs: 0,
+            fail({
+              code: 'WORKSPACE_STORAGE_LIMIT',
+              message: 'Workspace storage limit exceeded. Reset the workspace to continue.',
             });
             break;
           }
         }
 
         if (this.workspaceManager.isSessionAbortRequested(ws, req.session)) {
-          results.push({
-            index: i,
-            sql: stmt.sql,
-            startLine: stmt.startLine,
-            kind: 'error',
-            error: {
-              code: 'ER_QUERY_INTERRUPTED',
-              errno: 1317,
-              message: 'Query execution was interrupted',
-            },
-            durationMs: 0,
+          fail({
+            code: 'ER_QUERY_INTERRUPTED',
+            errno: 1317,
+            message: 'Query execution was interrupted',
           });
           break;
         }
 
         const remainingMs = deadlineMs - Date.now();
         if (remainingMs <= 0) {
-          results.push({
-            index: i,
-            sql: stmt.sql,
-            startLine: stmt.startLine,
-            kind: 'error',
-            error: {
-              code: 'EXEC_TIMEOUT',
-              message: `Execution exceeded wall-clock limit of ${Math.round(this.config.EXEC_TIMEOUT_MS / 1000)} s`,
-            },
-            durationMs: 0,
+          fail({
+            code: 'EXEC_TIMEOUT',
+            message: `Execution exceeded wall-clock limit of ${Math.round(this.config.EXEC_TIMEOUT_MS / 1000)} s`,
           });
           break;
         }
@@ -950,17 +919,13 @@ export class ExecEngine {
             },
             'Statement blocked by playground denylist',
           );
-          results.push({
-            index: i,
-            sql: stmt.sql,
-            startLine: stmt.startLine,
-            kind: 'error',
-            error: {
+          fail(
+            {
               code: 'PLAYGROUND_DENIED',
               message: denied.message,
             },
-            durationMs: Math.round((Number(process.hrtime.bigint() - t0) / 1e6) * 1000) / 1000,
-          });
+            elapsedMs(),
+          );
           if (req.stopOnError) break;
           continue;
         }
@@ -972,142 +937,44 @@ export class ExecEngine {
             await session.conn.query(`SET SESSION max_statement_time = ${cappedSec}`);
             maxStmtTimeLowered = true;
           }
-          const rawConn = getRawCallbackConnection(session.conn);
-          if (rawConn) {
-            const streamed = await executeStreamingQuery(
-              rawConn,
-              stmt.sql,
-              this.config.ROW_CAP,
-              responseBytes,
-              this.config.RESPONSE_CAP_BYTES,
-              () => {
-                void this.workspaceManager.killSessionQuery(ws.wsId, req.session).catch(() => {});
-              },
-            );
-            const durationMs =
-              Math.round((Number(process.hrtime.bigint() - t0) / 1e6) * 1000) / 1000;
-
-            if (streamed.kind === 'rows') {
-              responseBytes += streamed.bytesAdded;
-              const rows = streamed.rows ?? [];
-              const warnings = streamed.killedOnTruncate
-                ? []
-                : await this.fetchWarnings(session.conn);
-              if (streamed.rowSets! > 1) {
-                warnings.push({
-                  level: 'Note',
-                  code: 0,
-                  message: `This statement returned ${streamed.rowSets} results. Only the first one is shown.`,
-                });
-              }
-              const stmtRes: StatementResult = {
-                index: i,
-                sql: stmt.sql,
-                startLine: stmt.startLine,
-                kind: 'rows',
-                columns: streamed.columns ?? [],
-                rows,
-                rowCount: rows.length,
-                truncated: Boolean(streamed.truncated),
-                durationMs,
-              };
-              if (warnings.length > 0) {
-                stmtRes.warnings = warnings;
-              }
-              results.push(stmtRes);
-            } else {
-              const header = streamed.header!;
-              const stmtRes: StatementResult = {
-                index: i,
-                sql: stmt.sql,
-                startLine: stmt.startLine,
-                kind: 'ok',
-                affectedRows: header.affectedRows,
-                durationMs,
-              };
-              if (header.insertId !== undefined && header.insertId !== 0) {
-                stmtRes.insertId = header.insertId;
-              }
-              if (header.warningStatus > 0) {
-                const warnings = await this.fetchWarnings(session.conn);
-                if (warnings.length > 0) {
-                  stmtRes.warnings = warnings;
-                }
-              }
-              results.push(stmtRes);
-            }
-          } else {
-            const [raw, fields] = await session.conn.query({
-              sql: stmt.sql,
-              rowsAsArray: true,
+          const { header, ...streamed } = await executeStreamingQuery(
+            session.conn,
+            stmt.sql,
+            this.config.ROW_CAP,
+            responseBytes,
+            this.config.RESPONSE_CAP_BYTES,
+            () => {
+              void this.workspaceManager.killSessionQuery(ws.wsId, req.session).catch(() => {});
+            },
+          );
+          const durationMs = elapsedMs();
+          responseBytes += streamed.bytesAdded;
+          const warnings =
+            streamed.killedOnTruncate || (header && !header.warningStatus)
+              ? []
+              : await this.fetchWarnings(session.conn);
+          if (streamed.rowSets > 1) {
+            warnings.push({
+              level: 'Note',
+              code: 0,
+              message: `This statement returned ${streamed.rowSets} results. Only the first one is shown.`,
             });
-            const durationMs =
-              Math.round((Number(process.hrtime.bigint() - t0) / 1e6) * 1000) / 1000;
-
-            if (Array.isArray(raw)) {
-              const columns: ColumnMeta[] = (fields ?? []).map((f) => ({
-                name: f.name,
-                type: formatColumnType(f),
-              }));
-
-              const totalRows = raw.length;
-              let truncated = totalRows > this.config.ROW_CAP;
-              const limit = Math.min(totalRows, this.config.ROW_CAP);
-              const rows: unknown[][] = [];
-
-              for (let r = 0; r < limit; r += 1) {
-                const row = (raw[r] as unknown[]).map((val, c) =>
-                  normalizeCellValue(val, columns[c]?.type),
-                );
-                const rowBytes = Buffer.byteLength(JSON.stringify(row), 'utf8');
-                if (responseBytes + rowBytes > this.config.RESPONSE_CAP_BYTES) {
-                  truncated = true;
-                  break;
-                }
-                responseBytes += rowBytes;
-                rows.push(row);
-              }
-
-              const warnings = await this.fetchWarnings(session.conn);
-              const stmtRes: StatementResult = {
-                index: i,
-                sql: stmt.sql,
-                startLine: stmt.startLine,
-                kind: 'rows',
-                columns,
-                rows,
-                rowCount: rows.length,
-                truncated,
-                durationMs,
-              };
-              if (warnings.length > 0) {
-                stmtRes.warnings = warnings;
-              }
-              results.push(stmtRes);
-            } else {
-              const header = raw as ResultSetHeader;
-              const stmtRes: StatementResult = {
-                index: i,
-                sql: stmt.sql,
-                startLine: stmt.startLine,
-                kind: 'ok',
-                affectedRows: header.affectedRows,
-                durationMs,
-              };
-              if (header.insertId !== undefined && header.insertId !== 0) {
-                stmtRes.insertId = header.insertId;
-              }
-              if (header.warningStatus > 0) {
-                const warnings = await this.fetchWarnings(session.conn);
-                if (warnings.length > 0) {
-                  stmtRes.warnings = warnings;
-                }
-              }
-              results.push(stmtRes);
-            }
           }
+          const result: StatementResult = header
+            ? { ...at, kind: 'ok', affectedRows: header.affectedRows, durationMs }
+            : {
+                ...at,
+                kind: 'rows',
+                columns: streamed.columns,
+                rows: streamed.rows,
+                rowCount: streamed.rows.length,
+                truncated: streamed.truncated,
+                durationMs,
+              };
+          if (header?.insertId) result.insertId = header.insertId;
+          if (warnings.length > 0) result.warnings = warnings;
+          results.push(result);
         } catch (err) {
-          const durationMs = Math.round((Number(process.hrtime.bigint() - t0) / 1e6) * 1000) / 1000;
           const mysqlErr = err as {
             code?: string;
             errno?: number;
@@ -1121,19 +988,15 @@ export class ExecEngine {
             connectionBroken = true;
           }
 
-          results.push({
-            index: i,
-            sql: stmt.sql,
-            startLine: stmt.startLine,
-            kind: 'error',
-            error: {
+          fail(
+            {
               code: mysqlErr.code ?? 'SQL_ERROR',
               errno: mysqlErr.errno,
               sqlState: mysqlErr.sqlState,
               message: mysqlErr.sqlMessage ?? mysqlErr.message ?? 'SQL execution error',
             },
-            durationMs,
-          });
+            elapsedMs(),
+          );
 
           if (req.stopOnError || connectionBroken) {
             break;
@@ -1182,9 +1045,7 @@ export class ExecEngine {
     }
   }
 
-  private async fetchWarnings(
-    conn: import('mysql2/promise').Connection,
-  ): Promise<StatementWarning[]> {
+  private async fetchWarnings(conn: Connection): Promise<StatementWarning[]> {
     try {
       const [rows] = await conn.query<WarningRow[]>('SHOW WARNINGS');
       return rows.map((r) => ({

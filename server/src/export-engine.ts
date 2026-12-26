@@ -22,7 +22,7 @@ const ER_TOO_MANY_USER_CONNECTIONS = 1203;
 const ER_USER_LIMIT_REACHED = 1226;
 
 /** The last line of a complete file. The client keeps nothing that does not end with it. */
-export const EXPORT_END = '-- Export complete';
+const EXPORT_END = '-- Export complete';
 
 /** Keeps a 0 in an AUTO_INCREMENT column, and accepts zero dates. */
 const DATA_MODE = 'NO_AUTO_VALUE_ON_ZERO';

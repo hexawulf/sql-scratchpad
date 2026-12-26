@@ -366,5 +366,30 @@ describe('audit regressions against real MariaDB 11.4', () => {
         }
       }
     });
+
+    it('INJECTION-003: a routine full of dollar signs is exported at once, and loads again', async () => {
+      const ws = await createWs();
+      const body = `/* $$ ${'$'.repeat(200_000)} */`;
+      const made = await exec(
+        ws.wsId,
+        `CREATE FUNCTION f() RETURNS INT DETERMINISTIC RETURN ${body} 7;`,
+      );
+      expect(made.results[0]!.kind).toBe('ok');
+      const started = performance.now();
+      const file = await ctx.app.inject({
+        method: 'GET',
+        url: `/api/workspaces/${ws.wsId}/export`,
+        headers: cookieHeader(ws.wsId),
+      });
+      expect(performance.now() - started).toBeLessThan(1000);
+      const load = await ctx.app.inject({
+        method: 'POST',
+        url: `/api/workspaces/${ws.wsId}/import`,
+        headers: cookieHeader(ws.wsId),
+        payload: { sql: file.body, mode: 'fresh' },
+      });
+      expect(JSON.parse(load.body)).toMatchObject({ ok: true });
+      expect((await exec(ws.wsId, 'SELECT f()')).results[0]!.rows).toEqual([[7]]);
+    });
   });
 });

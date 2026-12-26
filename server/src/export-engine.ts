@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { Readable } from 'node:stream';
 import type { FastifyBaseLogger } from 'fastify';
 import type mysqlCore from 'mysql2';
@@ -100,7 +101,7 @@ function withoutDefiner(ddl: string): string {
 /** Bodies of triggers and routines are free text: use a delimiter that does not occur in it. */
 function delimited(ddl: string): string {
   let delimiter = '$$';
-  while (ddl.includes(delimiter)) delimiter += '$';
+  while (ddl.includes(delimiter)) delimiter = `$${randomBytes(5).toString('hex')}$`;
   return `DELIMITER ${delimiter}\n${ddl}\n${delimiter}\nDELIMITER ;\n`;
 }
 

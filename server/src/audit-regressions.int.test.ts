@@ -400,7 +400,8 @@ describe('audit regressions against real MariaDB 11.4', () => {
               return { cookie, id: ((await res.json()) as { wsId: string }).wsId };
             }),
           );
-          const sql = "SELECT REPEAT('x',5000) FROM seq_1_to_900;";
+          // The pause keeps all four open at the same time. One that was read gives its memory back.
+          const sql = "SELECT REPEAT('x',5000) FROM seq_1_to_900; SELECT SLEEP(1);";
           const sent = spaces.flatMap(({ id, cookie }) =>
             ['A', 'B'].map(async (session) => {
               const res = await fetch(`${url}/api/workspaces/${id}/exec`, {

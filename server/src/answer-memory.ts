@@ -1,9 +1,12 @@
 export interface Answer {
-  /** False if there is no room for so many more bytes. */
-  take(bytes: number): boolean;
+  /** False if there is no room for so many more bytes, in so many values. */
+  take(bytes: number, values?: number): boolean;
   /** The answer was read, or its reader has left. */
   close(): void;
 }
+
+/** What a value takes in memory on top of its text. A short text or a number takes more than it shows. */
+const VALUE_BYTES = 24;
 
 /**
  * An answer needs memory from its first row until it was read. One visitor can have two large ones at
@@ -22,9 +25,10 @@ export class AnswerMemory {
 
   open(client?: string): Answer {
     let size = 0;
+    let memory = 0;
     let closed = false;
     const add = (bytes: number): void => {
-      size += bytes;
+      memory += bytes;
       this.total += bytes;
       if (client === undefined) return;
       const held = (this.held.get(client) ?? 0) + bytes;
@@ -32,21 +36,23 @@ export class AnswerMemory {
       else this.held.delete(client);
     };
     return {
-      take: (bytes) => {
+      take: (bytes, values = 0) => {
+        const needed = bytes + values * VALUE_BYTES;
         const held = client === undefined ? 0 : (this.held.get(client) ?? 0);
         if (
           closed ||
           size + bytes > this.answerCap ||
-          held + bytes > 2 * this.answerCap ||
-          this.total + bytes > 3 * this.answerCap
+          held + needed > 2 * this.answerCap ||
+          this.total + needed > 3 * this.answerCap
         )
           return false;
-        add(bytes);
+        size += bytes;
+        add(needed);
         return true;
       },
       close: () => {
         closed = true;
-        add(-size);
+        add(-memory);
       },
     };
   }

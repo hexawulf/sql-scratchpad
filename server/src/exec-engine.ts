@@ -703,7 +703,7 @@ function executeStreamingQuery(
         rowSets += 1;
         if (rowSets > 1) return;
         const all = fields.map((f) => ({ name: f.name, type: formatColumnType(f) }));
-        if (!answer.take(jsonBytes(all))) {
+        if (!answer.take(jsonBytes(all), all.length)) {
           truncated = true;
           triggerKillOnce();
           return;
@@ -733,7 +733,7 @@ function executeStreamingQuery(
       const normalized = (rowOrHeader as unknown[]).map((val, c) =>
         normalizeCellValue(val, columns[c]?.type),
       );
-      if (!answer.take(jsonBytes(normalized))) {
+      if (!answer.take(jsonBytes(normalized), normalized.length)) {
         truncated = true;
         triggerKillOnce();
         return;

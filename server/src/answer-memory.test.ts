@@ -21,6 +21,19 @@ describe('AnswerMemory', () => {
     ]);
   });
 
+  it('many short values fill the memory of a visitor, but not the limit of one answer', () => {
+    const memory = new AnswerMemory(1000);
+    const answer = memory.open('a');
+    expect([answer.take(100, 80), answer.take(10, 1), answer.take(1, 0)]).toEqual([
+      false,
+      true,
+      true,
+    ]);
+    expect([answer.take(100, 70), answer.take(900)]).toEqual([true, false]);
+    answer.close();
+    expect(memory.open('a').take(900)).toBe(true);
+  });
+
   it('gives the memory back once, and an answer without a reader gets no more', () => {
     const memory = new AnswerMemory(100);
     const left = memory.open('a');

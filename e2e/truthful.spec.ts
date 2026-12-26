@@ -159,4 +159,37 @@ test.describe('The screen tells the truth', () => {
     await expect(page.getByTestId('schema-tree-error')).toContainText('try again in 30 seconds');
     await expect(page.getByTestId('schema-tree')).not.toContainText('Tables (');
   });
+
+  test('the error mark goes away when the statement works', async ({ page }) => {
+    const mark = page.locator('.cm-error-line');
+    await run(page, 'SELECT * FROM later;');
+    await expect(mark).toHaveCount(1);
+    await page.getByTestId('add-tab-btn').click();
+    await run(page, 'CREATE TABLE later (id INT);');
+    await tab(page, 'query_1.sql').click();
+    await page.getByTestId('run-btn').click();
+    await expect(page.getByTestId('row-count-summary')).toContainText('0');
+    await expect(mark).toHaveCount(0);
+  });
+
+  test('an import that leaves a transaction open shows it', async ({ page }) => {
+    await page.getByTestId('import-file-input').setInputFiles({
+      name: 'open.sql',
+      mimeType: 'text/plain',
+      buffer: Buffer.from('CREATE TABLE a (i INT); START TRANSACTION; INSERT INTO a VALUES (1);'),
+    });
+    await page.getByTestId('import-confirm-btn').click();
+    await expect(page.getByTestId('status-log')).toContainText('Imported open.sql');
+    await expect(page.getByTestId('tx-badge').first()).toBeVisible();
+  });
+
+  test('a query from History does not get the name of a table', async ({ page }) => {
+    await run(page, "SELECT 'mine';");
+    await page.getByTestId('schema-tree').getByText('Loans', { exact: true }).dblclick();
+    await expect(tab(page, 'Loans.sql')).toHaveCount(1);
+    await page.getByTestId('history-tab-btn').click();
+    await page.getByTestId('history-panel').getByText("SELECT 'mine';").click();
+    await expect(editor(page)).toHaveText("SELECT 'mine';");
+    await expect(tab(page, 'Loans.sql')).toHaveCount(0);
+  });
 });

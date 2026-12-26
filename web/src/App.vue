@@ -235,6 +235,58 @@ function mergeStored(stored: Shared): boolean {
   return differs(content(merged), content(stored));
 }
 
+const dbEdited = ref(persisted?.dbEdited ?? 0);
+let schemaEdited = persisted?.schemaEdited ?? 0;
+
+const databaseState = () => ({
+  wsId: wsId.value,
+  dataset: currentDataset.value,
+  dbChanged: dbChanged.value,
+  txOpen: txOpen.value,
+  dbEdited: dbEdited.value,
+  schemaEdited,
+});
+type DatabaseState = ReturnType<typeof databaseState>;
+
+function setDatabaseState(state: DatabaseState): void {
+  wsId.value = state.wsId;
+  currentDataset.value = state.dataset;
+  dbChanged.value = state.dbChanged;
+  txOpen.value = state.txOpen;
+  dbEdited.value = state.dbEdited;
+  schemaEdited = state.schemaEdited;
+}
+
+/** Another window has changed the database, or has a new one: this window uses it too. */
+function takeOverDatabase(): void {
+  const stored = loadPersistedState();
+  if (!stored?.wsId || stored.dbEdited <= dbEdited.value) return;
+  const isOther = stored.wsId !== wsId.value;
+  const readTables = isOther || stored.schemaEdited !== schemaEdited;
+  if (isOther) {
+    adapter.leaveWithBeacon();
+    adapter.attach(stored.wsId);
+  }
+  setDatabaseState(stored);
+  if (readTables) void refreshSchema(false);
+}
+
+/** Notes what this window did to the database, so that the other windows follow. */
+function noteDatabase(
+  change: Partial<Pick<DatabaseState, 'wsId' | 'dataset' | 'dbChanged' | 'txOpen'>>,
+  tablesChanged: boolean,
+): void {
+  if (change.wsId === undefined) takeOverDatabase();
+  // The fraction keeps two windows apart that open at the same moment.
+  const now = Math.max(Date.now() + Math.random(), dbEdited.value + 1);
+  setDatabaseState({
+    ...databaseState(),
+    ...change,
+    dbEdited: now,
+    ...(tablesChanged ? { schemaEdited: now } : {}),
+  });
+}
+
 /** Set while this window only takes over what is stored, which it must not write again. */
 let nothingToSave = false;
 
@@ -242,11 +294,17 @@ function persistNow(): void {
   if (nothingToSave) return;
   const stored = loadPersistedState();
   if (stored) mergeStored(stored);
+  const mine = databaseState();
+  const { wsId, dataset, dbChanged, txOpen, dbEdited, schemaEdited } =
+    stored && stored.dbEdited > mine.dbEdited ? stored : mine;
   savePersistedState({
-    wsId: wsId.value,
     engine: 'mariadb',
-    dataset: currentDataset.value,
-    dbChanged: dbChanged.value,
+    wsId,
+    dataset,
+    dbChanged,
+    txOpen,
+    dbEdited,
+    schemaEdited,
     tabs: tabs.value,
     closedTabs,
     activeTab: activeTabId.value,
@@ -264,24 +322,17 @@ function handleOtherWindow(event: StorageEvent): void {
   nothingToSave = !mergeStored(stored);
   void nextTick(() => (nothingToSave = false));
   Object.assign(settings, stored.settings);
-  void followWorkspace();
+  void followDatabase();
 }
 
-async function followWorkspace(): Promise<void> {
+async function followDatabase(): Promise<void> {
   await waitForBootstrap();
-  const stored = loadPersistedState();
-  if (!stored || running.value) return;
-  currentDataset.value = stored.dataset;
-  dbChanged.value = stored.dbChanged;
-  if (!stored.wsId || stored.wsId === wsId.value) return;
-  adapter.leaveWithBeacon();
-  adapter.attach(stored.wsId);
-  wsId.value = stored.wsId;
-  await refreshSchema(false);
+  if (!running.value) takeOverDatabase(); // otherwise when the run ends
 }
 
-watch([wsId, currentDataset, dbChanged, tabs, activeTabId, historyEntries, settings], persistNow, {
-  deep: true,
+watch([dbEdited, tabs, activeTabId, historyEntries, settings], persistNow, { deep: true });
+watch(running, (now) => {
+  if (!now) void followDatabase();
 });
 
 async function waitForBootstrap(): Promise<void> {
@@ -306,10 +357,14 @@ function surfaceApiError(
   return message;
 }
 
+async function openWorkspace(dataset: string): Promise<void> {
+  await adapter.open(dataset);
+  const opened = { wsId: adapter.getWorkspaceId(), dataset, dbChanged: false, txOpen: false };
+  noteDatabase(opened, true);
+}
+
 async function recreateWorkspaceWithNotice(datasetId = currentDataset.value): Promise<void> {
-  await adapter.open(datasetId);
-  wsId.value = adapter.getWorkspaceId();
-  dbChanged.value = false;
+  await openWorkspace(datasetId);
   workspaceError.value = null;
   errorBanner.value = null;
   const msg = `Workspace expired — fresh copy of ${datasetId} loaded`;
@@ -394,8 +449,7 @@ async function bootstrap(): Promise<void> {
   }
 
   try {
-    await adapter.open(currentDataset.value);
-    wsId.value = adapter.getWorkspaceId();
+    await openWorkspace(currentDataset.value);
     workspaceError.value = null;
     errorBanner.value = null;
     await refreshSchema(false);
@@ -444,8 +498,7 @@ async function executeSql(
 
   try {
     if (!adapter.getWorkspaceId()) {
-      await adapter.open(currentDataset.value);
-      wsId.value = adapter.getWorkspaceId();
+      await openWorkspace(currentDataset.value);
       await refreshSchema(false);
     }
 
@@ -464,7 +517,14 @@ async function executeSql(
     errorBanner.value = null;
     workspaceError.value = null;
 
-    txOpen.value = response.txOpen;
+    const changed = changesDatabase(response.results);
+    const tablesChanged = containsDdlStatement(response.results);
+    if (tablesChanged || (changed && !dbChanged.value) || txOpen.value !== response.txOpen) {
+      noteDatabase(
+        { txOpen: response.txOpen, ...(changed ? { dbChanged: true } : {}) },
+        tablesChanged,
+      );
+    }
     lastResults.value = response.results;
     lastImportSummary.value = null;
     showWelcome.value = false;
@@ -509,10 +569,7 @@ async function executeSql(
       historyEntries.value = [entry, ...historyEntries.value].slice(0, MAX_HISTORY_ENTRIES);
     }
 
-    if (changesDatabase(response.results)) dbChanged.value = true;
-    if (containsDdlStatement(response.results)) {
-      await refreshSchema(false);
-    }
+    if (tablesChanged) await refreshSchema(false);
 
     return response;
   } catch (err) {
@@ -679,8 +736,7 @@ async function importScript(
   try {
     const targetDataset = mode === 'fresh' ? 'empty' : currentDataset.value;
     if (!adapter.getWorkspaceId()) {
-      await adapter.open(targetDataset);
-      wsId.value = adapter.getWorkspaceId();
+      await openWorkspace(targetDataset);
     }
     const runImportOnce = async (): Promise<ImportResponse> =>
       adapter.importSql({ sql: sqlText, mode });
@@ -709,11 +765,7 @@ async function importScript(
     };
     showWelcome.value = false;
     resultTab.value = 'messages';
-    txOpen.value = false;
-    dbChanged.value = true;
-    if (mode === 'fresh') {
-      currentDataset.value = 'empty';
-    }
+    noteDatabase({ dbChanged: true, ...(mode === 'fresh' ? { dataset: 'empty' } : {}) }, true);
 
     const dur = formatDurationSeconds(response.durationMs);
     const tablesNote =
@@ -747,6 +799,7 @@ async function importScript(
     }
 
     await refreshSchema(false);
+    noteDatabase({ txOpen: schema.value?.txOpen ?? false }, false);
     return null;
   } catch (err) {
     return surfaceApiError(`Import failed (${name})`, err, {
@@ -804,20 +857,17 @@ async function resetWorkspaceTo(datasetId: string): Promise<boolean> {
         await adapter.reset(datasetId);
       } catch (err) {
         if (err instanceof WorkspaceExpiredError) {
-          await adapter.open(datasetId);
-          wsId.value = adapter.getWorkspaceId();
+          await openWorkspace(datasetId);
         } else {
           throw err;
         }
       }
     } else {
-      await adapter.open(datasetId);
-      wsId.value = adapter.getWorkspaceId();
+      await openWorkspace(datasetId);
     }
     errorBanner.value = null;
     workspaceError.value = null;
-    txOpen.value = false;
-    dbChanged.value = false;
+    noteDatabase({ dataset: datasetId, dbChanged: false, txOpen: false }, true);
     lastResults.value = [];
     lastImportSummary.value = null;
     await refreshSchema(false);
@@ -879,13 +929,12 @@ async function handleOpenShared(): Promise<void> {
       if (lastImportSummary.value?.response.ok === false) {
         errorBanner.value = 'The shared tables were not loaded completely. See Messages.';
       }
-      currentDataset.value = query.dataset;
+      noteDatabase({ dataset: query.dataset }, false);
     } else if (query.dataset !== currentDataset.value) {
       if (!(await resetWorkspaceTo(query.dataset))) {
         sharedError.value = 'The dataset could not be loaded. Try again.';
         return;
       }
-      currentDataset.value = query.dataset;
     }
     openSqlInEditorTab(query.title.trim() || 'shared.sql', query.sql);
     sharedQuery.value = null;
@@ -945,6 +994,7 @@ function handleLoadHistory(entry: HistoryEntry): void {
     openTab(`query_${tabs.value.length + 1}.sql`, entry.sql, 'history');
     return;
   }
+  if (tab.origin === 'preview') tab.title = `query_${tabs.value.indexOf(tab) + 1}.sql`;
   tab.sql = entry.sql;
   tab.cursor = 0;
   tab.origin = 'history';

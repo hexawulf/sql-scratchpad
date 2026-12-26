@@ -1,3 +1,4 @@
+import { connect, type Socket } from 'node:net';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
@@ -292,6 +293,54 @@ describe('audit regressions against real MariaDB 11.4', () => {
         await Promise.all([unread.body!.cancel(), theirs.body!.cancel()]);
         await expect.poll(async () => (await second()).status).toBe(200);
       } finally {
+        await limited.workspaceManager.closeAllWorkspaces(true);
+        await limited.app.close();
+      }
+    });
+
+    it('CONTAINERS-101: large answers that nobody reads are limited for each visitor', async () => {
+      const config = loadConfig({ ...process.env, LOG_LEVEL: 'silent', TRUST_PROXY: '127.0.0.1' });
+      const limited = await buildApp({ config, adminPool: ctx.adminPool });
+      const sockets: Socket[] = [];
+      try {
+        const url = new URL(await limited.app.listen({ port: 0, host: '127.0.0.1' }));
+        const headers = { 'x-forwarded-for': '203.0.113.90', 'content-type': 'application/json' };
+        const created = await fetch(new URL('/api/workspaces', url), {
+          method: 'POST',
+          headers,
+          body: '{"dataset":"empty"}',
+        });
+        const { wsId } = (await created.json()) as { wsId: string };
+        const cookie = created.headers.get('set-cookie')!.split(';')[0]!;
+        const target = `/api/workspaces/${wsId}/exec`;
+        const body = JSON.stringify({ sql: "SELECT REPEAT('x',50000) FROM seq_1_to_90;" });
+        const normal = async () => {
+          const res = await fetch(new URL(target, url), {
+            method: 'POST',
+            headers: { ...headers, cookie },
+            body: '{"sql":"SELECT 1;"}',
+          });
+          return res.status === 200
+            ? 200
+            : ((await res.json()) as { error: { code: string } }).error.code;
+        };
+        // Sends a request and never reads the answer.
+        for (let i = 0; i < 3; i += 1) {
+          const socket = connect(Number(url.port), url.hostname);
+          sockets.push(socket.pause());
+          socket.on('error', () => {});
+          socket.write(
+            `POST ${target} HTTP/1.1\r\nHost: ${url.host}\r\nCookie: ${cookie}\r\n` +
+              'X-Forwarded-For: 203.0.113.90\r\nContent-Type: application/json\r\n' +
+              `Content-Length: ${body.length}\r\n\r\n${body}`,
+          );
+          await new Promise((r) => setTimeout(r, 700));
+        }
+        expect(await normal()).toBe('ANSWERS_UNREAD');
+        for (const socket of sockets) socket.destroy();
+        await expect.poll(normal).toBe(200);
+      } finally {
+        for (const socket of sockets) socket.destroy();
         await limited.workspaceManager.closeAllWorkspaces(true);
         await limited.app.close();
       }

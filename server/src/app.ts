@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
+import { finished } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import Fastify, { LogController, type FastifyInstance, type FastifyRequest } from 'fastify';
 import rateLimit from '@fastify/rate-limit';
@@ -145,6 +146,8 @@ const killParamsSchema = {
 } as const;
 
 const CONNECTION_TIMEOUT_MS = 30_000;
+/** Answers below this size do not count as unread. */
+const SMALL_ANSWER_BYTES = 64 * 1024;
 
 /** The server closes a silent connection, but these requests are silent until they are done. */
 async function whileSilent<T>(req: FastifyRequest, limitMs: number, run: () => Promise<T>) {
@@ -346,6 +349,14 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
       ? ipHasher.key(req.ip || 'unknown')
       : undefined;
 
+  /** Bytes of large answers that a client has not read yet. They stay in memory until then. */
+  const unreadBytes = new Map<string, number>();
+  const countUnread = (client: string, change: number): void => {
+    const bytes = (unreadBytes.get(client) ?? 0) + change;
+    if (bytes > 0) unreadBytes.set(client, bytes);
+    else unreadBytes.delete(client);
+  };
+
   let activeImportsGlobal = 0;
   const activeImportsByKey = new Map<string, number>();
   const importSlotReleases = new WeakMap<FastifyRequest, () => void>();
@@ -505,7 +516,21 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
     {
       schema: { params: wsIdParamsSchema, body: execBodySchema },
       config: rateLimitEnabled ? { rateLimit: { max: 60, timeWindow: '1 minute' } } : undefined,
-      preHandler: requireWorkspacePage,
+      preHandler: async (req) => {
+        await requireWorkspacePage(req);
+        const client = limitedClient(req);
+        if (client && (unreadBytes.get(client) ?? 0) >= 2 * config.RESPONSE_CAP_BYTES) {
+          const message = 'Earlier answers have not been read yet. Please retry in a few seconds.';
+          throw new ApiError(429, 'ANSWERS_UNREAD', message, 5);
+        }
+      },
+      onSend: async (req, reply, payload) => {
+        const client = limitedClient(req);
+        const bytes = typeof payload === 'string' ? Buffer.byteLength(payload) : 0;
+        if (!client || bytes < SMALL_ANSWER_BYTES) return;
+        countUnread(client, bytes);
+        finished(reply.raw, () => countUnread(client, -bytes));
+      },
     },
     async (req): Promise<ExecResponse> => {
       const execReq: ExecRequest = {

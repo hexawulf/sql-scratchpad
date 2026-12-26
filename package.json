@@ -17,7 +17,6 @@
     "test:int": "vitest run --passWithNoTests --project integration",
     "test:e2e": "playwright test",
     "test:e2e:live": "SQLSCRATCHPAD_BASE_URL=https://sql-scratchpad.com playwright test e2e/live-smoke.spec.ts --project=chromium",
-    "test:golden": "vitest run --passWithNoTests --project golden",
     "seeds:verify": "tsx scripts/verify-seeds.ts"
   },
   "devDependencies": {

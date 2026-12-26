@@ -89,8 +89,6 @@ describe('MariaDbAdapter', () => {
 
     await adapter.reset('empty');
     await adapter.kill('A');
-    await adapter.close();
-    expect(adapter.getWorkspaceId()).toBeNull();
   });
 
   it('throws WorkspaceExpiredError on 404 and ApiHttpError on 409', async () => {
@@ -198,7 +196,6 @@ describe('MariaDbAdapter', () => {
     try {
       const adapter = new MariaDbAdapter({
         initialWsId: 'wsbeacon1234',
-        initialDatabase: 'ws_123456abcdef',
         fetchImpl,
       });
       await adapter.fetchHealth();

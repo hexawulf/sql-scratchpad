@@ -8,7 +8,7 @@
 
 ## Workspace Layout
 
-- `shared/` — Shared TypeScript types (`EngineAdapter`, `ExecRequest`/`ExecResponse`, `ImportRequest`/`ImportResponse`, `SchemaTree`, `DatasetMeta`).
+- `shared/` — Shared TypeScript types (`ExecRequest`/`ExecResponse`, `ImportRequest`/`ImportResponse`, `SchemaTree`, `DatasetMeta`).
 - `server/` — Fastify 5 API, static SPA serving, MariaDB workspace provisioning, execution engine, SQL import engine, schema introspector, janitor.
 - `web/` — Vue 3 + Vite + CodeMirror 6 frontend SPA.
 - `db/` — MariaDB 11.4 Dockerfile, configuration (`db/conf.d/sql-scratchpad.cnf`), and init scripts.

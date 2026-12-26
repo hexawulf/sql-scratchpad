@@ -2,7 +2,6 @@ import type {
   ApiErrorResponse,
   CreateWorkspaceResponse,
   DatasetMeta,
-  EngineAdapter,
   ExecRequest,
   ExecResponse,
   HealthResponse,
@@ -64,37 +63,27 @@ interface MariaDbAdapterOptions {
   baseUrl?: string;
   fetchImpl?: FetchLike;
   initialWsId?: string | null;
-  initialDatabase?: string | null;
 }
 
-export class MariaDbAdapter implements EngineAdapter {
-  readonly id = 'mariadb' as const;
-
+export class MariaDbAdapter {
   /** Tells the server which pages have the workspace open, so a reload does not end it. */
   private readonly pageId = createPageId();
   private readonly baseUrl: string;
   private readonly fetchImpl: FetchLike;
   private wsId: string | null;
-  private database: string | null;
 
   constructor(options: MariaDbAdapterOptions = {}) {
     this.baseUrl = (options.baseUrl ?? '/api').replace(/\/+$/, '');
     this.fetchImpl = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
     this.wsId = options.initialWsId ?? null;
-    this.database = options.initialDatabase ?? null;
   }
 
   getWorkspaceId(): string | null {
     return this.wsId;
   }
 
-  getDatabase(): string | null {
-    return this.database;
-  }
-
-  attach(wsId: string, database: string | null = null): void {
+  attach(wsId: string): void {
     this.wsId = wsId;
-    this.database = database;
   }
 
   async fetchHealth(): Promise<HealthResponse> {
@@ -111,7 +100,6 @@ export class MariaDbAdapter implements EngineAdapter {
       body: JSON.stringify({ dataset: datasetId }),
     });
     this.wsId = res.wsId;
-    this.database = res.database;
   }
 
   async exec(req: ExecRequest): Promise<ExecResponse> {
@@ -147,9 +135,7 @@ export class MariaDbAdapter implements EngineAdapter {
     for (let retries = 0; ; retries += 1) {
       const path = `/workspaces/${encodeURIComponent(this.requireWorkspace())}/schema`;
       try {
-        const tree = await this.request<SchemaTree>(path, { method: 'GET' });
-        this.database = tree.database;
-        return tree;
+        return await this.request<SchemaTree>(path, { method: 'GET' });
       } catch (err) {
         const busy = err instanceof ApiHttpError && err.code === 'SCHEMA_BUSY';
         if (!busy || retries === MAX_SCHEMA_RETRIES) throw err;
@@ -160,14 +146,10 @@ export class MariaDbAdapter implements EngineAdapter {
 
   async reset(datasetId: string): Promise<void> {
     const wsId = this.requireWorkspace();
-    const res = await this.request<ResetWorkspaceResponse>(
-      `/workspaces/${encodeURIComponent(wsId)}/reset`,
-      {
-        method: 'POST',
-        body: JSON.stringify({ dataset: datasetId }),
-      },
-    );
-    this.database = res.database;
+    await this.request<ResetWorkspaceResponse>(`/workspaces/${encodeURIComponent(wsId)}/reset`, {
+      method: 'POST',
+      body: JSON.stringify({ dataset: datasetId }),
+    });
   }
 
   async kill(session: SessionId = 'A'): Promise<void> {
@@ -185,21 +167,6 @@ export class MariaDbAdapter implements EngineAdapter {
       `${this.baseUrl}/workspaces/${encodeURIComponent(this.wsId)}/close`,
       this.pageId,
     );
-  }
-
-  async close(): Promise<void> {
-    if (!this.wsId) return;
-    const wsId = this.wsId;
-    this.wsId = null;
-    this.database = null;
-    try {
-      await this.request<OkResponse>(`/workspaces/${encodeURIComponent(wsId)}`, {
-        method: 'DELETE',
-      });
-    } catch (err) {
-      if (err instanceof WorkspaceExpiredError) return;
-      throw err;
-    }
   }
 
   private requireWorkspace(): string {

@@ -5,7 +5,8 @@
 # Description: Copies deploy/ to a temporary directory, sets random passwords, starts
 #   deploy/docker-compose.yml with only the images, the port and the health interval replaced, and
 #   runs a query in a new workspace. Then it removes the containers, starts them again on the same
-#   volume and repeats the query. Removes everything it started.
+#   volume and repeats the query. Each time it compares the settings, users and rights of the
+#   database with scripts/compose-smoke-db.txt. Removes everything it started.
 # Usage: scripts/compose-smoke.sh <app image> <db image>   (SMOKE_PORT, default 5254)
 # Modified: 2026-12-27
 set -euo pipefail
@@ -33,15 +34,26 @@ compose() {
 }
 finish() {
   local status=$?
-  if [ "$status" -ne 0 ]; then compose ps -a; compose logs --tail 40; fi
+  if [ "$status" -ne 0 ]; then cat "$dir/up.log"; compose ps -a; compose logs --tail 40; fi
   compose down -v --timeout 5 >/dev/null 2>&1 || true
   rm -r "$dir"
   exit "$status"
 }
 trap finish EXIT
 
+# What protects the server is in this image, not in the test database of CI.
+check_db() {
+  compose exec -T db sh -c 'exec mariadb -uroot -p"$MARIADB_ROOT_PASSWORD" -N' >"$dir/db.txt" <<'SQL'
+SELECT @@local_infile, @@secure_file_priv, @@max_statement_time, @@max_recursive_iterations, @@max_allowed_packet, @@max_connections, @@sql_mode;
+SHOW GRANTS FOR 'scratchpad_admin'@'%';
+SELECT CONCAT(User, '@', Host) FROM mysql.user WHERE User NOT IN ('mariadb.sys', 'healthcheck') ORDER BY 1;
+SQL
+  sed -E "s/ IDENTIFIED BY PASSWORD '[^']+'//" "$dir/db.txt" | diff - scripts/compose-smoke-db.txt
+}
+
 for start in first second; do
-  compose up -d --wait --wait-timeout 120 2>/dev/null
+  compose up -d --wait --wait-timeout 120 >"$dir/up.log" 2>&1
+  check_db
   curl -fsS "$base/api/health" | jq -e '.status == "ok"' >/dev/null
   ws="$(curl -fsS -c "$dir/cookies" -H 'content-type: application/json' \
     -d '{"dataset":"sample-library"}' "$base/api/workspaces" | jq -er .wsId)"

@@ -926,4 +926,28 @@ describe('M8-lite hardening unit checks', () => {
       await ctx.app.close();
     }
   });
+
+  it('refuses settings that would do the opposite of what they say [INFRA-105, INFRA-106, INFRA-107]', () => {
+    const maintenance = (value: string) => loadConfig({ ...BASE_ENV, MAINTENANCE: value });
+    for (const on of ['1', 'true', 'yes', 'on', 'ON', '1 ']) {
+      expect(maintenance(on).MAINTENANCE, on).toBe(true);
+    }
+    for (const off of ['', '0', 'false', 'no', 'off']) {
+      expect(maintenance(off).MAINTENANCE, off).toBe(false);
+    }
+    expect(() => maintenance('enabled')).toThrow(/MAINTENANCE/);
+    for (const name of [
+      'WORKSPACE_CLOSE_GRACE_MS',
+      'JANITOR_INTERVAL_MS',
+      'EXEC_TIMEOUT_MS',
+      'IMPORT_TIMEOUT_MS',
+      'EXPORT_TIMEOUT_MS',
+    ]) {
+      expect(() => loadConfig({ ...BASE_ENV, [name]: '2592000000' }), name).toThrow(name);
+    }
+    for (const everybody of ['0.0.0.0/0', '0.0.0.0/1,128.0.0.0/1', '::/0', '::/1']) {
+      expect(() => parseTrustProxy(everybody), everybody).toThrow();
+    }
+    expect(parseTrustProxy('10.0.0.0/8, fd00::/16')).toHaveLength(2);
+  });
 });

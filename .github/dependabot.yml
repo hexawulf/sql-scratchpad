@@ -9,6 +9,8 @@ updates:
       day: monday
       time: '04:00'
       timezone: Asia/Taipei
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 5
     groups:
       minor-and-patch:
@@ -23,6 +25,8 @@ updates:
       day: monday
       time: '04:00'
       timezone: Asia/Taipei
+    cooldown:
+      default-days: 7
     groups:
       actions:
         patterns:
@@ -35,6 +39,8 @@ updates:
       day: monday
       time: '04:00'
       timezone: Asia/Taipei
+    cooldown:
+      default-days: 7
     ignore:
       # Stay on the Node 24 LTS line; major upgrades require planned validation.
       - dependency-name: node
@@ -48,6 +54,8 @@ updates:
       day: monday
       time: '04:00'
       timezone: Asia/Taipei
+    cooldown:
+      default-days: 7
     ignore:
       # Stay on the MariaDB 11.4 LTS line (supported until 2029): only 11.4.x
       # patch and digest updates. A server line change (11.8 / 12.x LTS, or the

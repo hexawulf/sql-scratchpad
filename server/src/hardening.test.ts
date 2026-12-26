@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import type { Pool } from 'mysql2/promise';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   IpHasher,
   buildApp,
@@ -582,6 +582,29 @@ describe('M8-lite hardening unit checks', () => {
     expect(getConnCalls).toBe(1);
     expect(releasedCalls).toBe(1);
     expect(maxConcurrentQueries).toBe(1);
+  });
+
+  it('a table list waits 2 seconds for a free slot, then says when to come back', async () => {
+    vi.useFakeTimers();
+    try {
+      let answer = (): void => {};
+      const stuck = new Promise<void>((r) => (answer = r));
+      const pool = {
+        getConnection: async () => ({ query: () => stuck.then(() => [[], []]), release: () => {} }),
+      } as unknown as Pool;
+      const reading = [1, 2, 3].map((n) => introspectWorkspaceSchema(pool, `ws_slot${n}`));
+      const late = introspectWorkspaceSchema(pool, 'ws_slot4');
+      const refused = expect(late).rejects.toMatchObject({ code: 'SCHEMA_BUSY', retryAfterSec: 2 });
+      await vi.advanceTimersByTimeAsync(1000);
+      const patient = introspectWorkspaceSchema(pool, 'ws_slot5');
+      await vi.advanceTimersByTimeAsync(1000);
+      await refused;
+      answer();
+      expect((await patient).database).toBe('ws_slot5');
+      await Promise.all(reading);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('sets hardened CSP and security headers on API responses and early 404/429 responses [WEB-002, WEB-003]', async () => {

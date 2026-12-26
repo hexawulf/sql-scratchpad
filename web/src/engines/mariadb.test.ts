@@ -114,6 +114,37 @@ describe('MariaDbAdapter', () => {
     ).rejects.toBeInstanceOf(ApiHttpError);
   });
 
+  it('asks again for a table list when the server is busy, at most 3 times', async () => {
+    vi.useFakeTimers();
+    try {
+      const busy = () =>
+        jsonResponse(
+          503,
+          { error: { code: 'SCHEMA_BUSY', message: 'Busy' } },
+          { 'retry-after': '2' },
+        );
+      const fetchImpl = vi.fn(async () => busy());
+      const adapter = new MariaDbAdapter({
+        fetchImpl: fetchImpl as unknown as typeof fetch,
+        initialWsId: 'busyws12345',
+      });
+      const refused = expect(adapter.schema()).rejects.toBeInstanceOf(ApiHttpError);
+      await vi.advanceTimersByTimeAsync(1999);
+      expect(fetchImpl).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(60_000);
+      await refused;
+      expect(fetchImpl).toHaveBeenCalledTimes(4);
+
+      fetchImpl.mockImplementationOnce(async () => busy());
+      fetchImpl.mockImplementationOnce(async () => jsonResponse(200, { database: 'ws_x' }));
+      const tree = adapter.schema();
+      await vi.advanceTimersByTimeAsync(2000);
+      expect((await tree).database).toBe('ws_x');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('parses Retry-After header onto ApiHttpError for 429 and 503 responses', async () => {
     const fetchMock = vi
       .fn()

@@ -59,8 +59,36 @@ function normalizeColumnKey(key: string): SchemaColumn['key'] {
 }
 
 const MAX_CONCURRENT_INTROSPECTIONS = 3;
+const MAX_WAIT_MS = 2000;
 let activeIntrospections = 0;
-const inFlightByDb = new Map<string, Promise<SchemaObjects>>();
+const waiting: Array<() => void> = [];
+const inFlight = new Map<string, Promise<SchemaObjects>>();
+
+/** Resolves when one of the slots is free. Visitors are served in the order they came. */
+async function takeSlot(): Promise<void> {
+  if (activeIntrospections < MAX_CONCURRENT_INTROSPECTIONS) {
+    activeIntrospections += 1;
+    return;
+  }
+  await new Promise<void>((resolve, reject) => {
+    const next = (): void => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      waiting.splice(waiting.indexOf(next), 1);
+      reject(new ApiError(503, 'SCHEMA_BUSY', 'The server is busy reading table lists.', 2));
+    }, MAX_WAIT_MS);
+    waiting.push(next);
+  });
+}
+
+function releaseSlot(): void {
+  const next = waiting.shift();
+  if (next)
+    next(); // takes over the slot
+  else activeIntrospections -= 1;
+}
 
 async function runIntrospectionOnSingleConnection(
   adminPool: Pool,
@@ -73,7 +101,7 @@ async function runIntrospectionOnSingleConnection(
     const [tableRows] = await queryable.query<BaseTableRow[]>(
       `SELECT TABLE_NAME
        FROM information_schema.TABLES
-       WHERE TABLE_SCHEMA = ? AND TABLE_TYPE = 'BASE TABLE'
+       WHERE TABLE_SCHEMA = ? AND TABLE_TYPE IN ('BASE TABLE', 'SYSTEM VERSIONED')
        ORDER BY TABLE_NAME`,
       [database],
     );
@@ -221,29 +249,25 @@ async function runIntrospectionOnSingleConnection(
   }
 }
 
-export async function introspectWorkspaceSchema(
+/** Requests for the same database share one read, but not across a reset (`version`). */
+export function introspectWorkspaceSchema(
   adminPool: Pool,
   database: string,
+  version = 0,
 ): Promise<SchemaObjects> {
-  const existing = inFlightByDb.get(database);
-  if (existing) {
-    return existing;
-  }
+  const key = `${database}:${version}`;
+  const existing = inFlight.get(key);
+  if (existing) return existing;
 
-  if (activeIntrospections >= MAX_CONCURRENT_INTROSPECTIONS) {
-    throw new ApiError(
-      503,
-      'SCHEMA_BUSY',
-      'Schema introspection is temporarily busy; please retry shortly',
-      2,
-    );
-  }
-
-  activeIntrospections += 1;
-  const promise = runIntrospectionOnSingleConnection(adminPool, database).finally(() => {
-    inFlightByDb.delete(database);
-    activeIntrospections = Math.max(0, activeIntrospections - 1);
-  });
-  inFlightByDb.set(database, promise);
+  const read = async (): Promise<SchemaObjects> => {
+    await takeSlot();
+    try {
+      return await runIntrospectionOnSingleConnection(adminPool, database);
+    } finally {
+      releaseSlot();
+    }
+  };
+  const promise = read().finally(() => inFlight.delete(key));
+  inFlight.set(key, promise);
   return promise;
 }

@@ -58,7 +58,8 @@ export function loadPersistedState(
             typeof t.id === 'string' &&
             typeof t.title === 'string' &&
             typeof t.sql === 'string' &&
-            typeof t.cursor === 'number',
+            typeof t.cursor === 'number' &&
+            (t.origin === undefined || t.origin === 'preview' || t.origin === 'history'),
         )
       : [];
 

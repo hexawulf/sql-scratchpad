@@ -35,15 +35,30 @@ export interface StatementResult {
   durationMs: number;
 }
 
+export type IsolationLevel =
+  'READ UNCOMMITTED' | 'READ COMMITTED' | 'REPEATABLE READ' | 'SERIALIZABLE';
+
+/** The switches of the Session panel. The server applies them to every new connection. */
+export interface SessionSettings {
+  safeUpdates: boolean;
+  onlyFullGroupBy: boolean;
+  strict: boolean;
+  isolation: IsolationLevel;
+  autocommit: boolean;
+}
+
 export interface ExecRequest {
   sql: string;
   session: SessionId;
   stopOnError: boolean;
+  settings?: SessionSettings;
 }
 
 export interface ExecResponse {
   results: StatementResult[];
   txOpen: boolean;
+  /** The connection was lost or closed when idle: its transaction and variables are gone. */
+  sessionReplaced?: boolean;
 }
 
 export interface SchemaColumn {

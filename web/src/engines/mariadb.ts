@@ -43,6 +43,8 @@ export function parseRetryAfterSeconds(raw: string | null | undefined): number |
   return undefined;
 }
 
+const MAX_SCHEMA_RETRIES = 3;
+
 export class WorkspaceExpiredError extends ApiHttpError {
   constructor(message = 'Workspace expired') {
     super(404, 'WORKSPACE_NOT_FOUND', message);
@@ -142,12 +144,18 @@ export class MariaDbAdapter implements EngineAdapter {
   }
 
   async schema(): Promise<SchemaTree> {
-    const wsId = this.requireWorkspace();
-    const tree = await this.request<SchemaTree>(`/workspaces/${encodeURIComponent(wsId)}/schema`, {
-      method: 'GET',
-    });
-    this.database = tree.database;
-    return tree;
+    for (let retries = 0; ; retries += 1) {
+      const path = `/workspaces/${encodeURIComponent(this.requireWorkspace())}/schema`;
+      try {
+        const tree = await this.request<SchemaTree>(path, { method: 'GET' });
+        this.database = tree.database;
+        return tree;
+      } catch (err) {
+        const busy = err instanceof ApiHttpError && err.code === 'SCHEMA_BUSY';
+        if (!busy || retries === MAX_SCHEMA_RETRIES) throw err;
+        await new Promise((resolve) => setTimeout(resolve, (err.retryAfterSec ?? 2) * 1000));
+      }
+    }
   }
 
   async reset(datasetId: string): Promise<void> {

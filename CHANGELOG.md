@@ -11,9 +11,15 @@ All notable changes to SQL Scratchpad are documented in this file.
 ### Fixed
 
 - **A reload no longer deletes your database.** Tables, data, temporary tables, `@variables` and an open transaction are still there after F5, and closing one of two tabs no longer takes the database away from the other. Once the last page is gone, the workspace is dropped after a grace time of 2 minutes (`WORKSPACE_CLOSE_GRACE_MS`). A workspace that nobody has open also makes room when a visitor or the server is at its workspace limit.
-
 - **An import no longer changes text that contains `DEFINER=…`.** The clause was also removed from string values, names and comments of views, triggers and routines.
 - **The app stays inside its memory limit.** Node sized its heap by the memory of the host, so the 192 MB container could be killed under load. The image now starts Node with fixed heap limits.
+- **The Session switches do what they show.** After Reset DB, ten idle minutes or in a new workspace, Safe Update Mode and the other switches were shown as set but were not. The server now applies them to every new database connection, and the app says when a new one has replaced the old: open transactions, temporary tables and `@variables` are gone then.
+- **Large integers keep all their digits.** Values above 2^53 were rounded, for example `9007199254740993`. Sorting a result compares `BIGINT` and `DECIMAL` values by all digits too.
+- **Binary values are shown as `0x…`** when they are not readable text, and `BIT` columns always.
+- **A table preview or a History entry no longer replaces your query.** Previews share one tab of their own, until you edit it. A History entry opens in a new tab, unless the current one is empty or unchanged.
+- **Each editor tab has its own undo history, selection and scroll position.** Undo could bring text from one tab into another.
+- **Many visitors at once all get their table list.** A request waits up to 2 seconds for its turn, the browser asks again up to 3 times, and a list that could not be read is no longer shown as `Tables (0)`. A list that was read before a reset is not shown after it. Tables with system versioning are in the list.
+- Messages say "try again in 45 seconds" when it is less than a minute.
 
 ### Dependencies
 

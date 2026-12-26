@@ -107,6 +107,21 @@ const execBodySchema = {
     sql: { type: 'string', maxLength: BODY_LIMIT_BYTES },
     session: { type: 'string', enum: ['A', 'B'], default: 'A' },
     stopOnError: { type: 'boolean', default: true },
+    settings: {
+      type: 'object',
+      required: ['safeUpdates', 'onlyFullGroupBy', 'strict', 'isolation', 'autocommit'],
+      additionalProperties: false,
+      properties: {
+        safeUpdates: { type: 'boolean' },
+        onlyFullGroupBy: { type: 'boolean' },
+        strict: { type: 'boolean' },
+        isolation: {
+          type: 'string',
+          enum: ['READ UNCOMMITTED', 'READ COMMITTED', 'REPEATABLE READ', 'SERIALIZABLE'],
+        },
+        autocommit: { type: 'boolean' },
+      },
+    },
   },
 } as const;
 
@@ -478,6 +493,7 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
         sql: req.body.sql,
         session: req.body.session ?? 'A',
         stopOnError: req.body.stopOnError ?? true,
+        ...(req.body.settings ? { settings: req.body.settings } : {}),
       };
       req.log.info(
         {
@@ -638,8 +654,12 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
     },
     async (req): Promise<SchemaTree> => {
       const ws = workspaceManager.getWorkspace(req.params.wsId);
-      const tree = await introspectWorkspaceSchema(adminPool, ws.database);
-      return { ...tree, txOpen: ws.sessions.A?.txOpen ?? false };
+      for (;;) {
+        const { resets } = ws;
+        const tree = await introspectWorkspaceSchema(adminPool, ws.database, resets);
+        // A reset in the meantime: these tables are gone.
+        if (ws.resets === resets) return { ...tree, txOpen: ws.sessions.A?.txOpen ?? false };
+      }
     },
   );
 

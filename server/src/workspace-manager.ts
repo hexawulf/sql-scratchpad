@@ -111,6 +111,10 @@ export interface PinnedSession {
   lastUsedAt: number;
   /** Whether a transaction was open after the last batch, so a reloaded page can show it. */
   txOpen: boolean;
+  /** The switches of the Session panel are set once, before the first batch of a visitor. */
+  settingsApplied: boolean;
+  /** It took the place of a connection that the visitor did not end by a reset. */
+  replaced: boolean;
 }
 
 export interface WorkspaceEntry {
@@ -131,6 +135,9 @@ export interface WorkspaceEntry {
   graceTimer: NodeJS.Timeout | null;
   /** The running export, if any. cancel() resolves when its connection is closed. */
   activeExport: { cancel: () => Promise<void> } | null;
+  /** Counts resets: what was read from the database before one is out of date. */
+  resets: number;
+  hadSession: Partial<Record<SessionId, boolean>>;
   sessions: Partial<Record<SessionId, PinnedSession>>;
   sessionLocks: Partial<Record<SessionId, boolean>>;
   sessionWaiters: Partial<Record<SessionId, Array<() => void>>>;
@@ -437,6 +444,8 @@ export class WorkspaceManager {
         leftAt: null,
         graceTimer: null,
         activeExport: null,
+        resets: 0,
+        hadSession: {},
         sessions: {},
         sessionLocks: {},
         sessionWaiters: {},
@@ -621,6 +630,7 @@ export class WorkspaceManager {
       // Mutate in-memory credentials/dataset only after provisioning succeeds [LOGIC-007]
       ws.password = newPassword;
       ws.dataset = datasetId;
+      ws.resets += 1;
       this.touchWorkspace(ws);
       return { database: ws.database };
     } catch (err) {
@@ -767,6 +777,7 @@ export class WorkspaceManager {
       multipleStatements: false,
       dateStrings: true,
       decimalNumbers: false,
+      supportBigNumbers: true, // as text above 2^53, or the last digits would be wrong
     });
 
     await conn.query('SET SESSION max_statement_time = 5');
@@ -784,7 +795,10 @@ export class WorkspaceManager {
       busy: false,
       lastUsedAt: Date.now(),
       txOpen: false,
+      settingsApplied: false,
+      replaced: ws.hadSession[sessionId] ?? false,
     };
+    ws.hadSession[sessionId] = true;
     ws.sessions[sessionId] = pinned;
     return pinned;
   }
@@ -796,6 +810,7 @@ export class WorkspaceManager {
 
   async closeAllSessions(ws: WorkspaceEntry): Promise<void> {
     await ws.activeExport?.cancel();
+    ws.hadSession = {};
     for (const sid of ['A', 'B'] as const) {
       const session = ws.sessions[sid];
       if (!session) continue;

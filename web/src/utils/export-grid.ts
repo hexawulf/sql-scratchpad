@@ -15,6 +15,28 @@ export function isNumericValue(value: unknown): boolean {
   return false;
 }
 
+const DECIMAL_RE = /^(-?)0*(\d*)(?:\.(\d*?)0*)?$/;
+
+/** Compares by all digits: BIGINT and DECIMAL values can have more than a number can hold. */
+export function compareNumeric(a: unknown, b: unknown): number {
+  const x = DECIMAL_RE.exec(String(a).trim());
+  const y = DECIMAL_RE.exec(String(b).trim());
+  if (!x || !y) return Number(a) - Number(b); // 1e+30
+  const [, xSign, xInt = '', xFrac = ''] = x;
+  const [, ySign, yInt = '', yFrac = ''] = y;
+  const xZero = xInt + xFrac === '';
+  const yZero = yInt + yFrac === '';
+  const sign = (s: string | undefined, zero: boolean): number => (zero ? 0 : s ? -1 : 1);
+  const xs = sign(xSign, xZero);
+  const ys = sign(ySign, yZero);
+  if (xs !== ys) return xs - ys;
+  const size =
+    xInt.length - yInt.length ||
+    (xInt > yInt ? 1 : xInt < yInt ? -1 : 0) ||
+    (xFrac > yFrac ? 1 : xFrac < yFrac ? -1 : 0);
+  return size * xs;
+}
+
 export function formatCellText(value: unknown): string {
   if (value === null || value === undefined) return 'NULL';
   if (typeof value === 'object') {

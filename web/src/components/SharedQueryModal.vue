@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { countStatements } from '../utils/sql-statement';
-import { showHiddenChars, type SharedQuery } from '../utils/share-link';
+import { previewBlocks, showHiddenChars, type SharedQuery } from '../utils/share-link';
 import ModalDialog from './ModalDialog.vue';
 
 const props = defineProps<{
@@ -36,12 +36,17 @@ const setupStatements = computed(() => plural(countStatements(props.query.setup 
       <dt>Query</dt>
       <dd>{{ statements }}. It runs only when you press Run.</dd>
     </dl>
-    <pre tabindex="0" aria-label="Shared query" data-testid="shared-sql">{{
-      showHiddenChars(query.sql)
-    }}</pre>
+    <pre
+      tabindex="0"
+      aria-label="Shared query"
+      data-testid="shared-sql"
+    ><span v-for="(block, i) in previewBlocks(query.sql)" :key="i">{{ block }}</span></pre>
     <details v-if="query.setup !== undefined">
       <summary>Tables and data ({{ setupStatements }}, loaded when you press Open)</summary>
-      <pre tabindex="0" aria-label="Shared tables and data">{{ showHiddenChars(query.setup) }}</pre>
+      <pre
+        tabindex="0"
+        aria-label="Shared tables and data"
+      ><span v-for="(block, i) in previewBlocks(query.setup)" :key="i">{{ block }}</span></pre>
     </details>
 
     <div v-if="effect !== 'none'" class="warning" data-testid="shared-warning">
@@ -93,6 +98,13 @@ pre {
   font-size: 12px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+/* Only the blocks in view are laid out. A crafted link would otherwise freeze the page. */
+pre span {
+  display: block;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 400px;
 }
 
 summary {

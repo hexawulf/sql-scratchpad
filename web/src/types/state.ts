@@ -32,6 +32,11 @@ export interface PersistedStateV1 {
   dataset: string;
   /** The database is no longer what the dataset gives. */
   dbChanged: boolean;
+  txOpen: boolean;
+  /** Time of the last change of one of the four above, or of the tables. The newest one wins. */
+  dbEdited: number;
+  /** Time of the last change of the tables, so that other windows read them again. */
+  schemaEdited: number;
   tabs: EditorTab[];
   activeTab: string;
   closedTabs: string[];

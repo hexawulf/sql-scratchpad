@@ -47,6 +47,7 @@ CREATE TABLE bytes_ (id INT PRIMARY KEY, b VARBINARY(20), l LONGBLOB, fixed BINA
 INSERT INTO bytes_ VALUES (1, x'FF00FE41', '', x'01', '123e4567-e89b-12d3-a456-426655440000', '::1', '{"a":"\\"q\\""}', 'it''s', 'x,y'), (2, '', NULL, NULL, NULL, NULL, '[]', 'a', '');
 CREATE TABLE generated (id INT PRIMARY KEY, twice INT AS (id * 2) STORED, thrice INT AS (id * 3) VIRTUAL, hidden_ INT INVISIBLE DEFAULT 4, CHECK (id > 0));
 INSERT INTO generated (id, hidden_) VALUES (1, 9), (2, 8);
+SET check_constraint_checks = 0; INSERT INTO generated (id) VALUES (-1); SET check_constraint_checks = 1;
 CREATE TABLE no_key (v INT, w VARCHAR(5)); INSERT INTO no_key VALUES (3, 'c'), (1, 'a'), (3, 'c'), (2, NULL);
 CREATE TABLE ${'`'}odd ${'``'} name
 ; DROP TABLE no_key; -- x${'`'} (${'`'}a ${'``'} b
@@ -56,6 +57,9 @@ INSERT INTO ${'`'}odd ${'``'} name
 CREATE VIEW z_base AS SELECT id, v FROM zero_id;
 CREATE VIEW a_top AS SELECT id FROM z_base WHERE id > 1;
 CREATE SQL SECURITY INVOKER VIEW m_view AS SELECT 'DEFINER=x@y' AS txt, COUNT(*) AS n FROM a_top;
+CREATE TABLE sales (amount INT);
+CREATE VIEW daily AS SELECT SUM(amount) AS totals FROM sales;
+CREATE VIEW totals AS SELECT * FROM daily;
 CREATE TABLE gone (id INT); CREATE VIEW broken AS SELECT id FROM gone; DROP TABLE gone;
 CREATE TABLE audit (id INT AUTO_INCREMENT PRIMARY KEY, what VARCHAR(40));
 `;
@@ -166,7 +170,7 @@ describe('export of a workspace (real MariaDB 11.4)', () => {
       first.body.replace(/\n-- 1 view.*\n/, ''),
     );
     const sums = await checksums(source);
-    expect(Object.keys(sums)).toHaveLength(19);
+    expect(Object.keys(sums)).toHaveLength(20);
     expect(await checksums(copy)).toEqual(sums);
 
     // The copy works: sequence position, trigger order, routine, view on a view.
@@ -217,6 +221,13 @@ describe('export of a workspace (real MariaDB 11.4)', () => {
     expect(body).not.toContain('(2)');
     expect(body).toMatch(/-- Export complete\n$/);
     expect(await exec(ws, 'SELECT COUNT(*) FROM t;')).toMatchObject({ txOpen: true });
+  });
+
+  it('says why when a table is locked', async () => {
+    const ws = await create();
+    await exec(ws, 'CREATE TABLE t (id INT); LOCK TABLES t WRITE;');
+    const { body } = await call(ws, 'GET', '/export');
+    expect(body).toMatch(/\n-- Export failed: a table is locked, or .* longer than 5 seconds\n$/);
   });
 
   it('a visitor who has the whole file can export again at once', async () => {

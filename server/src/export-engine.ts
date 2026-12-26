@@ -17,6 +17,7 @@ const BATCH_BYTES = 512 * 1024;
 const BATCH_MAX_ROWS = 50_000;
 const FIRST_BATCH_ROWS = 16;
 const ER_VIEW_INVALID = 1356;
+const ER_STATEMENT_TIMEOUT = 1969;
 const ER_TOO_MANY_USER_CONNECTIONS = 1203;
 const ER_USER_LIMIT_REACHED = 1226;
 
@@ -29,14 +30,14 @@ const DATA_MODE = 'NO_AUTO_VALUE_ON_ZERO';
 const HEADER = `-- SQL Scratchpad export (MariaDB)
 -- Tables with their current rows, sequences, functions, procedures, views and triggers.
 
-SET @sqlsp_client = @@character_set_client, @sqlsp_results = @@character_set_results, @sqlsp_collation = @@collation_connection, @sqlsp_mode = @@sql_mode, @sqlsp_zone = @@time_zone, @sqlsp_fk = @@foreign_key_checks, @sqlsp_unique = @@unique_checks;
+SET @sqlsp_client = @@character_set_client, @sqlsp_results = @@character_set_results, @sqlsp_collation = @@collation_connection, @sqlsp_mode = @@sql_mode, @sqlsp_zone = @@time_zone, @sqlsp_fk = @@foreign_key_checks, @sqlsp_unique = @@unique_checks, @sqlsp_check = @@check_constraint_checks;
 SET NAMES utf8mb4;
-SET time_zone = '+00:00', foreign_key_checks = 0, unique_checks = 0;
+SET time_zone = '+00:00', foreign_key_checks = 0, unique_checks = 0, check_constraint_checks = 0;
 SET sql_mode = '${DATA_MODE}';
 `;
 const FOOTER = `
 SET character_set_client = @sqlsp_client, character_set_results = @sqlsp_results, collation_connection = @sqlsp_collation;
-SET sql_mode = @sqlsp_mode, time_zone = @sqlsp_zone, foreign_key_checks = @sqlsp_fk, unique_checks = @sqlsp_unique;
+SET sql_mode = @sqlsp_mode, time_zone = @sqlsp_zone, foreign_key_checks = @sqlsp_fk, unique_checks = @sqlsp_unique, check_constraint_checks = @sqlsp_check;
 ${EXPORT_END}
 `;
 
@@ -240,8 +241,11 @@ class WorkspaceDump {
       this.stats.complete = true;
     } catch (err) {
       // The status line is long gone, so the file itself has to say that it is not complete.
-      const reason =
-        err instanceof ExportStopped ? err.message : 'the database changed or did not answer';
+      let reason = 'the database changed or did not answer';
+      if (err instanceof ExportStopped) reason = err.message;
+      else if ((err as { errno?: number }).errno === ER_STATEMENT_TIMEOUT) {
+        reason = 'a table is locked, or reading it took longer than 5 seconds';
+      }
       end = `\n-- Export failed: ${reason}\n`;
     }
     // Before the last line, so a visitor who has the whole file can start the next export.
@@ -384,15 +388,22 @@ class WorkspaceDump {
     if (broken > 0) {
       yield `\n-- ${broken} view(s) left out: they read a table or column that does not exist.\n`;
     }
+    // The server stores a view with every table it reads as `database`.`table`.
+    const reads = await this.query<RowDataPacket & { name: string; body: string }>(
+      `SELECT TABLE_NAME AS name, VIEW_DEFINITION AS body FROM information_schema.VIEWS
+       WHERE TABLE_SCHEMA = DATABASE()`,
+    );
+    const bodies = new Map(reads.map(({ name, body }) => [name, body]));
+    const database = escapeIdent(this.ws.database);
     const written = new Set<string>();
     const write = function* (this: WorkspaceDump, name: string): Generator<string> {
       if (written.has(name)) return;
       written.add(name);
-      const text = ddl.get(name)!;
+      const body = bodies.get(name) ?? '';
       for (const other of ddl.keys()) {
-        if (text.includes(escapeIdent(other))) yield* write.call(this, other);
+        if (body.includes(`${database}.${escapeIdent(other)}`)) yield* write.call(this, other);
       }
-      yield `\n${this.withoutWorkspace(withoutDefiner(text))};\n`;
+      yield `\n${this.withoutWorkspace(withoutDefiner(ddl.get(name)!))};\n`;
     };
     for (const name of ddl.keys()) yield* write.call(this, name);
   }

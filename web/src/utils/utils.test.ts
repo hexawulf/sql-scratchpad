@@ -58,6 +58,14 @@ describe('sql-statement utilities', () => {
     expect(containsDdlStatement([selectOnly])).toBe(false);
   });
 
+  it('finds the line of each statement, fast enough for a very long script', () => {
+    const script = '-- c\nSELECT 1; SELECT 2;\n\n/* a\nb */ SELECT 3;\n'.repeat(12_000);
+    const chunks = splitStatementsWithOffsets(script);
+    expect(chunks).toHaveLength(36_000);
+    expect(chunks.slice(0, 4).map((c) => c.startLine)).toEqual([2, 2, 5, 7]);
+    expect(chunks.at(-1)!.startLine).toBe(5 + 11_999 * 5);
+  });
+
   it('handles UTF-8 BOM in splitStatementsWithOffsets', () => {
     const script = '\uFEFF-- header\r\nSELECT 1;\r\nSELECT 2;';
     const chunks = splitStatementsWithOffsets(script);
@@ -280,6 +288,9 @@ describe('storage and session toggle SQL', () => {
       engine: 'mariadb' as const,
       dataset: 'sample-library',
       dbChanged: true,
+      txOpen: false,
+      dbEdited: 7.5,
+      schemaEdited: 5,
       tabs: [
         {
           id: 't1',

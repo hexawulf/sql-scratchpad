@@ -675,6 +675,7 @@ function getRawCallbackConnection(
 }
 
 interface StreamedQueryResult {
+  rowSets?: number;
   kind: 'rows' | 'ok';
   columns?: ColumnMeta[];
   rows?: unknown[][];
@@ -695,7 +696,8 @@ function executeStreamingQuery(
   return new Promise<StreamedQueryResult>((resolve, reject) => {
     const query = rawConn.query({ sql, rowsAsArray: true });
     let settled = false;
-    let isRowSet = false;
+    /** CALL can return more than one. The first is shown. */
+    let rowSets = 0;
     let columns: ColumnMeta[] = [];
     const rows: unknown[][] = [];
     let truncated = false;
@@ -720,9 +722,10 @@ function executeStreamingQuery(
       if (settled) return;
       settled = true;
       detachConnGuard();
-      if (isRowSet) {
+      if (rowSets > 0) {
         resolve({
           kind: 'rows',
+          rowSets,
           columns,
           rows,
           truncated,
@@ -741,7 +744,8 @@ function executeStreamingQuery(
 
     query.on('fields', (fields) => {
       if (Array.isArray(fields)) {
-        isRowSet = true;
+        rowSets += 1;
+        if (rowSets > 1) return;
         columns = fields.map((f) => ({
           name: f.name,
           type: formatColumnType(f),
@@ -750,10 +754,11 @@ function executeStreamingQuery(
     });
 
     query.on('result', (rowOrHeader) => {
-      if (!isRowSet) {
+      if (!Array.isArray(rowOrHeader)) {
         header = rowOrHeader as ResultSetHeader;
         return;
       }
+      if (rowSets > 1) return;
       if (truncated) {
         droppedRows += 1;
         if (droppedRows >= 8) {
@@ -988,6 +993,13 @@ export class ExecEngine {
               const warnings = streamed.killedOnTruncate
                 ? []
                 : await this.fetchWarnings(session.conn);
+              if (streamed.rowSets! > 1) {
+                warnings.push({
+                  level: 'Note',
+                  code: 0,
+                  message: `This statement returned ${streamed.rowSets} results. Only the first one is shown.`,
+                });
+              }
               const stmtRes: StatementResult = {
                 index: i,
                 sql: stmt.sql,

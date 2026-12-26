@@ -151,6 +151,7 @@ const EnvSchema = z
       .positive()
       .default(75 * 1000),
     IMPORT_MAX_STATEMENTS: z.coerce.number().int().positive().default(60_000),
+    EXPORT_TIMEOUT_MS: z.coerce.number().int().positive().default(75_000),
     IMPORT_BYTE_BUDGET_PER_HOUR: z.coerce
       .number()
       .int()

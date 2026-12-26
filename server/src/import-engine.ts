@@ -326,17 +326,22 @@ export function classifyImportSkip(sql: string): string | null {
 const QUOTED_OR_IDENT =
   `(?:` + '`(?:[^`]|``)*`' + `|'(?:[^']|'')*'` + `|"(?:[^"]|"")*"` + `|[A-Za-z0-9_.%$-]+)`;
 
-const CONDITIONAL_DEFINER_RE = new RegExp(
-  `\\/\\*!\\d*\\s+DEFINER\\s*=\\s*(?:CURRENT_USER(?:\\s*\\(\\s*\\))?|${QUOTED_OR_IDENT}\\s*@\\s*${QUOTED_OR_IDENT})\\s*\\*\\/\\s*`,
-  'gi',
-);
+const DEFINER_CLAUSE = `DEFINER\\s*=\\s*(?:CURRENT_USER(?:\\s*\\(\\s*\\))?|${QUOTED_OR_IDENT}\\s*@\\s*${QUOTED_OR_IDENT})\\s*`;
 
-const BARE_DEFINER_RE = new RegExp(
-  `\\bDEFINER\\s*=\\s*(?:CURRENT_USER(?:\\s*\\(\\s*\\))?|${QUOTED_OR_IDENT}\\s*@\\s*${QUOTED_OR_IDENT})\\s*`,
-  'gi',
-);
+// Strings, quoted names and plain comments. An open end runs to the end of the statement, so a
+// hostile one cannot make the search start over at every quote.
+const LITERAL_OR_COMMENT = [
+  String.raw`'(?:[^'\\]|\\[^]|'')*(?:'|\\?$)`,
+  String.raw`"(?:[^"\\]|\\[^]|"")*(?:"|\\?$)`,
+  '`(?:[^`]|``)*(?:`|$)',
+  String.raw`(?:--(?=\s)|#)[^\n]*`,
+  String.raw`\/\*(?!M?!)(?:[^*]|\*(?!\/))*(?:\*\/|$)`,
+].join('|');
 
-const SQL_SECURITY_DEFINER_RE = /\bSQL\s+SECURITY\s+DEFINER\b\s*/gi;
+function removeOutsideLiterals(sql: string, clause: string): string {
+  const search = new RegExp(`(${LITERAL_OR_COMMENT})|${clause}`, 'gi');
+  return sql.replace(search, (_match, literal?: string) => literal ?? '');
+}
 
 function isDefinerBearingCreate(sql: string): boolean {
   const cleaned = stripCommentsAndLiterals(sql).trim();
@@ -363,27 +368,13 @@ export function rewriteDefinerClauses(sql: string): { sql: string; reason: strin
   }
 
   const reasons: string[] = [];
-  let rewritten = sql;
-
-  const afterCondDefiner = rewritten.replace(CONDITIONAL_DEFINER_RE, '');
-  if (afterCondDefiner !== rewritten) {
-    rewritten = afterCondDefiner;
-    reasons.push('Stripped DEFINER clause');
-  }
-
-  const afterBareDefiner = rewritten.replace(BARE_DEFINER_RE, '');
-  if (afterBareDefiner !== rewritten) {
-    rewritten = afterBareDefiner;
-    if (!reasons.includes('Stripped DEFINER clause')) {
-      reasons.push('Stripped DEFINER clause');
-    }
-  }
-
-  const afterSecurity = rewritten.replace(SQL_SECURITY_DEFINER_RE, '');
-  if (afterSecurity !== rewritten) {
-    rewritten = afterSecurity;
-    reasons.push('Stripped SQL SECURITY DEFINER');
-  }
+  const withoutDefiner = removeOutsideLiterals(
+    sql,
+    `(?:\\/\\*!\\d*\\s+${DEFINER_CLAUSE}\\*\\/\\s*|\\b${DEFINER_CLAUSE})`,
+  );
+  if (withoutDefiner !== sql) reasons.push('Stripped DEFINER clause');
+  const rewritten = removeOutsideLiterals(withoutDefiner, '\\bSQL\\s+SECURITY\\s+DEFINER\\b\\s*');
+  if (rewritten !== withoutDefiner) reasons.push('Stripped SQL SECURITY DEFINER');
 
   if (reasons.length === 0) {
     return { sql, reason: null };

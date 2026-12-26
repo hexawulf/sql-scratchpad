@@ -1,5 +1,11 @@
 export const MAX_IMPORT_BYTES = 6 * 1024 * 1024;
 
+export function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(2)} MB`;
+}
+
 interface FilePickerWindow extends Window {
   showOpenFilePicker?: (options?: {
     multiple?: boolean;
@@ -10,7 +16,7 @@ interface FilePickerWindow extends Window {
     types?: { description?: string; accept: Record<string, string[]> }[];
   }) => Promise<{
     createWritable: () => Promise<{
-      write: (data: string) => Promise<void>;
+      write: (data: string | Blob) => Promise<void>;
       close: () => Promise<void>;
     }>;
   }>;
@@ -49,7 +55,7 @@ export async function openSqlFile(): Promise<{ name: string; content: string } |
   });
 }
 
-export async function saveSqlFile(filename: string, content: string): Promise<boolean> {
+export async function saveSqlFile(filename: string, content: string | Blob): Promise<boolean> {
   const safeName = filename.endsWith('.sql') ? filename : `${filename}.sql`;
   const win = window as FilePickerWindow;
   if (typeof win.showSaveFilePicker === 'function') {

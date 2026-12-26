@@ -4,9 +4,16 @@ All notable changes to SQL Scratchpad are documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- **Export .sql:** download the whole workspace as one file that loads here and in the `mariadb` client: tables with data, sequences, functions, procedures, views and triggers, without `DEFINER` clauses. A file that is not complete is never saved. The toolbar and the phone menu now have the groups Query and Database.
+
 ### Fixed
 
 - **A reload no longer deletes your database.** Tables, data, temporary tables, `@variables` and an open transaction are still there after F5, and closing one of two tabs no longer takes the database away from the other. Once the last page is gone, the workspace is dropped after a grace time of 2 minutes (`WORKSPACE_CLOSE_GRACE_MS`). A workspace that nobody has open also makes room when a visitor or the server is at its workspace limit.
+
+- **An import no longer changes text that contains `DEFINER=…`.** The clause was also removed from string values, names and comments of views, triggers and routines.
+- **The app stays inside its memory limit.** Node sized its heap by the memory of the host, so the 192 MB container could be killed under load. The image now starts Node with fixed heap limits.
 
 ### Dependencies
 

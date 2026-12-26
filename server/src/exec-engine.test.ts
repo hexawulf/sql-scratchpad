@@ -357,6 +357,23 @@ describe('import helpers: classifyImportSkip, rewriteDefinerClauses, ImportByteB
     expect(tableRes.sql).toContain("'DEFINER=root@localhost'");
   });
 
+  it('strips DEFINER clauses only outside of strings, names and comments', () => {
+    const body = `-- don't touch DEFINER=a@b\nBEGIN SELECT 'DEFINER=x@y', "it's DEFINER=x@y", 'it\\'s SQL SECURITY DEFINER', \`DEFINER=x@y\`; END`;
+    const { sql, reason } = rewriteDefinerClauses(
+      `/* it's */ CREATE DEFINER=\`u\`@\`%\` PROCEDURE p() SQL SECURITY DEFINER ${body}`,
+    );
+    expect(sql).toBe(`/* it's */ CREATE PROCEDURE p() ${body}`);
+    expect(reason).toBe('Stripped DEFINER clause; Stripped SQL SECURITY DEFINER');
+  });
+
+  it('strips DEFINER clauses in linear time', () => {
+    for (const piece of ["\\'", "'", '`', '/*', 'DEFINER=', "DEFINER='", '-- ']) {
+      const startedAt = performance.now();
+      rewriteDefinerClauses(`CREATE VIEW v AS SELECT ${piece.repeat(200_000)}`);
+      expect(performance.now() - startedAt, piece).toBeLessThan(1000);
+    }
+  });
+
   it('enforces rolling per-IP byte budget with retry-after calculation', () => {
     const budget = new ImportByteBudget(1000, 60_000);
     const t0 = 1_000_000;
@@ -517,6 +534,7 @@ describe('ExecEngine wall-clock timeout, statement cap, and janitor absolute TTL
       openPages: new Set(),
       leftAt: null,
       graceTimer: null,
+      activeExport: null,
       sessions: {},
       sessionLocks: {},
       sessionWaiters: {},
@@ -671,6 +689,7 @@ describe('Streaming row caps in ExecEngine and ImportEngine [API-002]', () => {
       openPages: new Set(),
       leftAt: null,
       graceTimer: null,
+      activeExport: null,
       sessions: {},
       sessionLocks: {},
       sessionWaiters: {},
@@ -882,6 +901,7 @@ describe('In-path storage cap and janitor busy-oversized enforcement [LOGIC-003]
       openPages: new Set(),
       leftAt: null,
       graceTimer: null,
+      activeExport: null,
       sessions: {},
       sessionLocks: {},
       sessionWaiters: {},
@@ -1014,6 +1034,7 @@ describe('WorkspaceManager failed drop retry and reset failure cleanup [LOGIC-00
       openPages: new Set(),
       leftAt: null,
       graceTimer: null,
+      activeExport: null,
       sessions: {},
       sessionLocks: {},
       sessionWaiters: {},

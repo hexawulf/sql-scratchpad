@@ -434,7 +434,7 @@ function executeImportStatementStreaming(
   conn: Connection,
   sql: string,
   maxDiscardedBytes: number,
-  onOverflowKill: () => void,
+  onOverflowKill: () => Promise<void>,
 ): Promise<{ warningStatus: number }> {
   const rawConn = (conn as unknown as { connection?: RawImportConnection }).connection;
   if (!rawConn || typeof rawConn.query !== 'function') {
@@ -452,7 +452,8 @@ function executeImportStatementStreaming(
     let isRowSet = false;
     let warningStatus = 0;
     let discardedBytes = 0;
-    let killRequested = false;
+    /** The next statement must wait for this, or the KILL could hit it. */
+    let killed: Promise<void> | undefined;
     const detachConnGuard = onRawConnectionFailure(rawConn, (err) => {
       if (settled) return;
       settled = true;
@@ -464,7 +465,8 @@ function executeImportStatementStreaming(
       if (settled) return;
       settled = true;
       detachConnGuard();
-      resolve({ warningStatus });
+      const result = { warningStatus };
+      resolve(killed ? killed.then(() => result) : result);
     };
 
     query.on('fields', (fields) => {
@@ -480,16 +482,13 @@ function executeImportStatementStreaming(
       }
       // Stream and discard result rows immediately so /import never buffers result sets in heap
       discardedBytes += estimateRowBytes(rowOrHeader as unknown[]);
-      if (!killRequested && discardedBytes > maxDiscardedBytes) {
-        killRequested = true;
-        onOverflowKill();
-      }
+      if (discardedBytes > maxDiscardedBytes) killed ??= onOverflowKill();
     });
 
     query.on('error', (err) => {
       if (settled) return;
       const mysqlErr = err as { errno?: number };
-      if (killRequested && mysqlErr.errno === 1317) {
+      if (killed && mysqlErr.errno === 1317) {
         finish();
         return;
       }
@@ -711,9 +710,7 @@ export class ImportEngine {
             session.conn,
             execSql,
             this.config.RESPONSE_CAP_BYTES,
-            () => {
-              void this.workspaceManager.killSessionQuery(ws.wsId, 'A').catch(() => {});
-            },
+            () => this.workspaceManager.killSessionQuery(ws.wsId, 'A').catch(() => {}),
           );
           warningsCount += res.warningStatus;
           statementsOk += 1;

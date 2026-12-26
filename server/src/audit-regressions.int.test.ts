@@ -10,6 +10,7 @@ import { buildApp, loadConfig, type AppContext } from './index.js';
 // covered by unit tests with a mocked engine: INJECTION-004 (denylist bypasses),
 // AUTHZ-004 (advisory locks, global metadata), AUTHZ-006 (DATA/INDEX DIRECTORY),
 // API-001 (/exec wall-clock budget) and LOGIC-002 (concurrent create burst).
+// The second part covers the audit of 2026-12-27.
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: resolve(__dirname, '..', '..', '.env'), quiet: true });
@@ -203,5 +204,38 @@ describe('audit regressions against real MariaDB 11.4', () => {
     const statuses = results.map((r) => r.status).sort();
     expect(statuses.filter((s) => s === 201)).toHaveLength(6);
     expect(statuses.filter((s) => s === 429)).toHaveLength(4);
+  });
+
+  describe('audit of 2026-12-27', () => {
+    const MB = 1024 * 1024;
+
+    it('GAP-001: warnings count as part of the answer, and there are at most 64 for a statement', async () => {
+      const ws = await createWs();
+      const body = await exec(
+        ws.wsId,
+        `SET SESSION max_error_count = 65535, sql_mode = '';
+         CREATE TABLE t (a TINYINT);
+         ${'INSERT INTO t SELECT seq FROM seq_1000_to_9000;'.repeat(3)}`,
+      );
+      expect(body.results.map((r) => r.warnings?.length ?? 0)).toEqual([0, 0, 64, 64, 64]);
+      expect(JSON.stringify(body).length).toBeLessThan(0.1 * MB);
+    });
+
+    it('GAP-002: column names count as part of the answer, and later statements still run', async () => {
+      const ws = await createWs();
+      const columns = Array.from({ length: 900 }, (_, i) => `${'c'.repeat(40)}${i} TINYINT`);
+      const body = await exec(
+        ws.wsId,
+        `CREATE TABLE w (${columns.join(',')}) ENGINE=Aria; INSERT INTO w () VALUES ();
+         ${'SELECT * FROM w a, w b, w c, w d;'.repeat(40)}
+         CREATE TABLE later (id INT); SELECT 1 AS ok;`,
+      );
+      expect(JSON.stringify(body).length).toBeLessThan(5.5 * MB);
+      expect(body.results.filter((r) => r.kind === 'error')).toEqual([]);
+      expect(body.results[2]).toMatchObject({ rowCount: 1, truncated: false });
+      expect(body.results[41]).toMatchObject({ columns: [], rows: [], truncated: true });
+      const tables = await exec(ws.wsId, 'SHOW TABLES');
+      expect(tables.results[0]!.rows).toEqual([['later'], ['w']]);
+    });
   });
 });

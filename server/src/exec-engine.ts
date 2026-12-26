@@ -603,6 +603,8 @@ export function onRawConnectionFailure(rawConn: unknown, onFail: (err: Error) =>
   };
 }
 
+const jsonBytes = (value: unknown): number => Buffer.byteLength(JSON.stringify(value), 'utf8');
+
 interface StreamedQueryResult {
   /** Only for a statement that returned no rows. */
   header?: ResultSetHeader;
@@ -620,7 +622,7 @@ function executeStreamingQuery(
   rowCap: number,
   currentResponseBytes: number,
   responseCapBytes: number,
-  onKillQuery: () => void,
+  onKillQuery: () => Promise<void>,
 ): Promise<StreamedQueryResult> {
   return new Promise<StreamedQueryResult>((resolve, reject) => {
     const rawConn = (conn as unknown as { connection: RawCallbackConnection }).connection;
@@ -634,7 +636,8 @@ function executeStreamingQuery(
     let droppedRows = 0;
     let bytesAdded = 0;
     let header: ResultSetHeader | undefined;
-    let killRequested = false;
+    /** The next statement must wait for this, or the KILL could hit it. */
+    let killed: Promise<void> | undefined;
     const detachConnGuard = onRawConnectionFailure(rawConn, (err) => {
       if (settled) return;
       settled = true;
@@ -643,9 +646,7 @@ function executeStreamingQuery(
     });
 
     const triggerKillOnce = (): void => {
-      if (killRequested) return;
-      killRequested = true;
-      onKillQuery();
+      killed ??= onKillQuery();
     };
 
     const finishOk = (): void => {
@@ -653,25 +654,31 @@ function executeStreamingQuery(
       settled = true;
       detachConnGuard();
       if (rowSets === 0) header ??= { affectedRows: 0, warningStatus: 0 } as ResultSetHeader;
-      resolve({
+      const result = {
         ...(rowSets === 0 ? { header } : {}),
         rowSets,
         columns,
         rows,
         truncated,
         bytesAdded,
-        killedOnTruncate: killRequested,
-      });
+        killedOnTruncate: killed !== undefined,
+      };
+      resolve(killed ? killed.then(() => result) : result);
     };
 
     query.on('fields', (fields) => {
       if (Array.isArray(fields)) {
         rowSets += 1;
         if (rowSets > 1) return;
-        columns = fields.map((f) => ({
-          name: f.name,
-          type: formatColumnType(f),
-        }));
+        const all = fields.map((f) => ({ name: f.name, type: formatColumnType(f) }));
+        const columnBytes = jsonBytes(all);
+        if (currentResponseBytes + columnBytes > responseCapBytes) {
+          truncated = true;
+          triggerKillOnce();
+          return;
+        }
+        bytesAdded += columnBytes;
+        columns = all;
       }
     });
 
@@ -696,7 +703,7 @@ function executeStreamingQuery(
       const normalized = (rowOrHeader as unknown[]).map((val, c) =>
         normalizeCellValue(val, columns[c]?.type),
       );
-      const rowBytes = Buffer.byteLength(JSON.stringify(normalized), 'utf8');
+      const rowBytes = jsonBytes(normalized);
       if (currentResponseBytes + bytesAdded + rowBytes > responseCapBytes) {
         truncated = true;
         triggerKillOnce();
@@ -711,7 +718,7 @@ function executeStreamingQuery(
       const mysqlErr = err as { errno?: number };
       // If we triggered KILL QUERY because the response cap was exceeded,
       // ER_QUERY_INTERRUPTED (1317) is the expected termination of the truncated stream.
-      if (killRequested && truncated && mysqlErr.errno === 1317) {
+      if (killed && truncated && mysqlErr.errno === 1317) {
         finishOk();
         return;
       }
@@ -879,9 +886,7 @@ export class ExecEngine {
             this.config.ROW_CAP,
             responseBytes,
             this.config.RESPONSE_CAP_BYTES,
-            () => {
-              void this.workspaceManager.killSessionQuery(ws.wsId, req.session).catch(() => {});
-            },
+            () => this.workspaceManager.killSessionQuery(ws.wsId, req.session).catch(() => {}),
           );
           const durationMs = elapsedMs();
           responseBytes += streamed.bytesAdded;
@@ -889,6 +894,9 @@ export class ExecEngine {
             streamed.killedOnTruncate || (header && !header.warningStatus)
               ? []
               : await this.fetchWarnings(session.conn);
+          const warningBytes = jsonBytes(warnings);
+          if (responseBytes + warningBytes > this.config.RESPONSE_CAP_BYTES) warnings.length = 0;
+          else responseBytes += warningBytes;
           if (streamed.rowSets > 1) {
             warnings.push({
               level: 'Note',
@@ -983,7 +991,8 @@ export class ExecEngine {
 
   private async fetchWarnings(conn: Connection): Promise<StatementWarning[]> {
     try {
-      const [rows] = await conn.query<WarningRow[]>('SHOW WARNINGS');
+      // 64 is the default of max_error_count, which a visitor can raise to 65,535.
+      const [rows] = await conn.query<WarningRow[]>('SHOW WARNINGS LIMIT 64');
       return rows.map((r) => ({
         level: r.Level,
         code: Number(r.Code),

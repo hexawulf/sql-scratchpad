@@ -345,5 +345,26 @@ describe('audit regressions against real MariaDB 11.4', () => {
         await limited.app.close();
       }
     });
+
+    it('INJECTION-002: no quoting and no version comment gets a server-wide lock', async () => {
+      const ws = await createWs();
+      const call = `GET_LOCK('${LOCK_NAME}', 0)`;
+      const cases = [
+        call.replace('GET_LOCK', '`GET_LOCK`'),
+        call.replace('GET_LOCK', '"GET_LOCK"'),
+        ...['/*!999999', '/*!80000', '/*M!999999', '/*!110414', '/*!110415'].flatMap((v) => [
+          `1 ${v} ' */, ${call} /* ' */`,
+          `1 ${v} /* */ ' */, ${call} /* ' */`,
+          `1 ${v} , ${call} */`,
+        ]),
+      ];
+      for (const mode of ['', 'ANSI_QUOTES', 'NO_BACKSLASH_ESCAPES', 'ANSI_QUOTES,IGNORE_SPACE']) {
+        await exec(ws.wsId, `SET SESSION sql_mode = '${mode}'`);
+        for (const sql of cases) {
+          await exec(ws.wsId, `SELECT ${sql}`);
+          expect(await lockHolder(), `${mode}: ${sql}`).toBeNull();
+        }
+      }
+    });
   });
 });

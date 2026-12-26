@@ -310,6 +310,42 @@ describe('stripCommentsAndLiterals & checkDenylist', () => {
     expect(checkDenylist('SET @@PERSIST_ONLY.max_connections = 999', db)).not.toBeNull();
   });
 
+  it('reads quoted names and version comments like the server [INJECTION-002]', () => {
+    const db = 'ws_111111111111';
+    for (const sql of [
+      "SELECT `GET_LOCK`('a', 0)",
+      "SELECT `get_lock` /* x */ ('a', 0)",
+      'SELECT `BENCHMARK`(1000, 1)',
+      'SELECT * FROM `information_schema`.`GLOBAL_VARIABLES`',
+      'SELECT * FROM information_schema . `PLUGINS`',
+      `SELECT "GET_LOCK"('a', 0)`,
+      'SELECT "IS_USED_LOCK" (\'a\')',
+      'SELECT * FROM "information_schema"."GLOBAL_STATUS"',
+      "SELECT 1 /*!999999 ' */, GET_LOCK('a', 0) /* ' */",
+      "SELECT 1 /*!80000 ' */, GET_LOCK('a', 0) /* ' */",
+      "SELECT 1 /*M!999999 ' */, GET_LOCK('a', 0) /* ' */",
+      "SELECT 1 /*!999999 /* */ ' */, GET_LOCK('a', 0) /* ' */",
+      "SELECT 1 /*!999999 ' */ /*!50001 , GET_LOCK('a', 0) */ -- '",
+      "SELECT 1 /*!110414 ' */, GET_LOCK('a', 0) /* ' */",
+      "SELECT 1 /*M!80000 , GET_LOCK('a', 0) */",
+      "SELECT 1 /*!12345 , GET_LOCK('a', 0) */",
+    ]) {
+      expect(checkDenylist(sql, db), sql).not.toBeNull();
+    }
+    for (const sql of [
+      'CREATE TABLE `benchmark` (id INT)',
+      'CREATE TABLE IF NOT EXISTS `get_lock` (id INT)',
+      'INSERT INTO `benchmark` (id) VALUES (1)',
+      'SELECT "GET_LOCK", "GRANT" FROM t',
+      'SELECT "it\'s (GET_LOCK)"',
+      "SELECT 1 /*!80000 it's for MySQL 8: GET_LOCK('a', 0) */",
+      '/*!50003 CREATE TRIGGER t BEFORE INSERT ON x FOR EACH ROW SET NEW.a = 1 */',
+      '/*M!100616 SET NOTE_VERBOSITY=0 */',
+    ]) {
+      expect(checkDenylist(sql, db), sql).toBeNull();
+    }
+  });
+
   it('blocks advisory locks, global metadata queries, and DATA/INDEX DIRECTORY [AUTHZ-004, AUTHZ-006]', () => {
     const db = 'ws_111111111111';
     for (const sql of [

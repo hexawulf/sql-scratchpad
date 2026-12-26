@@ -25,10 +25,27 @@ export interface SplitStatement {
   startLine: number;
 }
 
+/** The start of a comment that MariaDB runs, for every version or from one version on. */
+const VERSION_COMMENT_RE = /\/\*(M?)!(\d{5,6})?/y;
+const UNKNOWN_VERSION = ' \0VERSION ';
+
+/** Undefined for 11.4.1 to 11.4.99, which depends on the patch level of the server. */
+function serverRuns(version: number, onlyMariaDb: boolean): boolean | undefined {
+  // MariaDB leaves out what is meant for MySQL 5.7 to 9.
+  if (!onlyMariaDb && version >= 50700 && version <= 99999) return false;
+  if (version > 110400 && version <= 110499) return undefined;
+  return version <= 110400;
+}
+
 /**
  * Strip SQL comments and string literals (replacing them with spaces) for safe denylist inspection.
+ * With `ansiQuotes`, "x" is a name and not a string.
  */
-export function stripCommentsAndLiterals(sql: string, backslashEscapes = true): string {
+export function stripCommentsAndLiterals(
+  sql: string,
+  backslashEscapes = true,
+  ansiQuotes = false,
+): string {
   const parts: string[] = [];
   let segStart = 0;
   let i = 0;
@@ -67,19 +84,19 @@ export function stripCommentsAndLiterals(sql: string, backslashEscapes = true): 
     // Block comment /* ... */ (keep executable /*! ... */ and MariaDB /*M! ... */ inspectable)
     if (ch === '/' && next === '*') {
       flushUpTo(i);
-      if (i + 2 < n && sql[i + 2] === '!') {
-        // Conditional comment: inspect inner tokens
-        i += 3;
-        while (i < n && /[0-9]/.test(sql[i]!)) i += 1;
-        parts.push(' ');
-        segStart = i;
-        continue;
-      }
-      if (i + 3 < n && sql[i + 2] === 'M' && sql[i + 3] === '!') {
-        // MariaDB-specific executable comment /*M!NNNNN ... */: inspect inner tokens
-        i += 4;
-        while (i < n && /[0-9]/.test(sql[i]!)) i += 1;
-        parts.push(' ');
+      VERSION_COMMENT_RE.lastIndex = i;
+      const versioned = VERSION_COMMENT_RE.exec(sql);
+      if (versioned) {
+        i += versioned[0].length;
+        const runs = serverRuns(Number(versioned[2] ?? 0), versioned[1] === 'M');
+        parts.push(runs === undefined ? UNKNOWN_VERSION : ' ');
+        // What the server runs stays inspectable. The rest is a comment, with one more inside.
+        for (let depth = runs === false ? 1 : 0; depth > 0 && i < n;) {
+          if (sql.startsWith('*/', i)) depth -= 1;
+          else if (depth === 1 && sql.startsWith('/*', i)) depth += 1;
+          else i -= 1;
+          i += 2;
+        }
         segStart = i;
         continue;
       }
@@ -103,13 +120,13 @@ export function stripCommentsAndLiterals(sql: string, backslashEscapes = true): 
     }
 
     // Backtick-quoted identifier (`` doubles literal backtick; backslash is NOT an escape)
-    if (ch === '`') {
+    if (ch === '`' || (ansiQuotes && ch === '"')) {
       flushUpTo(i);
       const start = i + 1;
       i += 1;
       while (i < n) {
-        if (sql[i] === '`') {
-          if (i + 1 < n && sql[i + 1] === '`') {
+        if (sql[i] === ch) {
+          if (i + 1 < n && sql[i + 1] === ch) {
             i += 2;
             continue;
           }
@@ -118,7 +135,7 @@ export function stripCommentsAndLiterals(sql: string, backslashEscapes = true): 
         i += 1;
       }
       const inner = sql.slice(start, i);
-      if (i < n && sql[i] === '`') i += 1;
+      if (i < n && sql[i] === ch) i += 1;
       // Preserve simple alphanumeric identifiers (needed for `USE \`db\`` check); neutralize complex ones
       parts.push(/^[A-Za-z0-9_$-]+$/.test(inner) ? `\`${inner}\`` : ' ');
       segStart = i;
@@ -320,9 +337,17 @@ export function splitMariaDbStatements(sql: string, maxStatements?: number): Spl
   return result;
 }
 
-type DenylistRule =
-  | { id: string; pattern: RegExp; message: string }
-  | { id: string; test: (cleaned: string) => boolean; message: string };
+/** `quoted`: the rule also has to find names in quotes. */
+type DenylistRule = { id: string; message: string; quoted?: boolean } & (
+  { pattern: RegExp } | { test: (cleaned: string) => boolean }
+);
+
+/** A call of one of these functions, also as `name`(…), but not a table with that name. */
+const callOf = (names: string): RegExp =>
+  new RegExp(
+    `\\b(?:${names})\\s*\\(|(?<!\\b(?:TABLE|EXISTS|INTO|REFERENCES|VIEW|INDEX|KEY)\\s+)\`(?:${names})\`\\s*\\(`,
+    'i',
+  );
 
 const DENYLIST_RULES: DenylistRule[] = [
   {
@@ -383,7 +408,8 @@ const DENYLIST_RULES: DenylistRule[] = [
   },
   {
     id: 'benchmark',
-    pattern: /\bBENCHMARK\s*\(/i,
+    pattern: callOf('BENCHMARK'),
+    quoted: true,
     message: 'Not available in the playground: BENCHMARK() is disabled.',
   },
   {
@@ -394,7 +420,8 @@ const DENYLIST_RULES: DenylistRule[] = [
   },
   {
     id: 'advisory_lock',
-    pattern: /\b(?:GET_LOCK|RELEASE_LOCK|RELEASE_ALL_LOCKS|IS_FREE_LOCK|IS_USED_LOCK)\s*\(/i,
+    pattern: callOf('GET_LOCK|RELEASE_LOCK|RELEASE_ALL_LOCKS|IS_FREE_LOCK|IS_USED_LOCK'),
+    quoted: true,
     message: 'Not available in the playground: server-global advisory lock functions are disabled.',
   },
   {
@@ -406,7 +433,8 @@ const DENYLIST_RULES: DenylistRule[] = [
   {
     id: 'global_information_schema',
     pattern:
-      /\binformation_schema\s*\.\s*(?:GLOBAL_STATUS|GLOBAL_VARIABLES|PLUGINS|ALL_PLUGINS)\b/i,
+      /\binformation_schema`?\s*\.\s*`?(?:GLOBAL_STATUS|GLOBAL_VARIABLES|PLUGINS|ALL_PLUGINS)\b/i,
+    quoted: true,
     message:
       'Not available in the playground: global server metadata tables in information_schema are disabled.',
   },
@@ -414,6 +442,12 @@ const DENYLIST_RULES: DenylistRule[] = [
     id: 'data_directory',
     pattern: /\b(?:DATA|INDEX)\s+DIRECTORY\b/i,
     message: 'Not available in the playground: DATA DIRECTORY / INDEX DIRECTORY is disabled.',
+  },
+  {
+    id: 'version_comment',
+    test: (cleaned) => cleaned.includes(UNKNOWN_VERSION),
+    message:
+      'Not available in the playground: comments for a patch level of MariaDB 11.4 (/*!1104xx … */).',
   },
 ];
 
@@ -447,13 +481,14 @@ export function checkDenylistDetail(
   sql: string,
   workspaceDb: string,
 ): { ruleId: string; message: string } | null {
-  const defaultHit = checkCleanedDenylist(stripCommentsAndLiterals(sql, true), workspaceDb);
-  if (defaultHit) return defaultHit;
-
-  // Also inspect under NO_BACKSLASH_ESCAPES semantics when backslashes are present
-  if (sql.includes('\\')) {
-    const noBsHit = checkCleanedDenylist(stripCommentsAndLiterals(sql, false), workspaceDb);
-    if (noBsHit) return noBsHit;
+  // The sql_mode decides whether \\ escapes and whether "x" is a name, so look at every reading.
+  for (const backslashEscapes of sql.includes('\\') ? [true, false] : [true]) {
+    const hit = checkCleanedDenylist(stripCommentsAndLiterals(sql, backslashEscapes), workspaceDb);
+    if (hit) return hit;
+    if (!sql.includes('"')) continue;
+    const names = stripCommentsAndLiterals(sql, backslashEscapes, true);
+    const rule = DENYLIST_RULES.find((r) => r.quoted && 'pattern' in r && r.pattern.test(names));
+    if (rule) return { ruleId: rule.id, message: rule.message };
   }
 
   return null;

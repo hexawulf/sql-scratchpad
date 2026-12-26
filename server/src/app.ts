@@ -281,7 +281,12 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
           originHost = null;
         }
       }
-      if (!originHost || !requestHost || originHost.toLowerCase() !== requestHost.toLowerCase()) {
+      // With no-referrer, Firefox sends "null" for a beacon of our own page. Only a browser sets
+      // Sec-Fetch-Site, so a page of somebody else cannot claim to be this one.
+      const ownBeacon = origin === 'null' && fetchSite === 'same-origin';
+      const sameHost =
+        originHost !== null && originHost.toLowerCase() === requestHost.toLowerCase();
+      if (!ownBeacon && !sameHost) {
         req.log.warn(
           { event: 'authz.forbidden', code: 'CROSS_SITE_FORBIDDEN' },
           'Blocked mismatched Origin request',

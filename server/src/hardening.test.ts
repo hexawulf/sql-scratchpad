@@ -877,4 +877,32 @@ describe('M8-lite hardening unit checks', () => {
     expect(logs).toContain('"ruleId":"shutdown"');
     expect(logs).not.toContain(sqlCanary);
   });
+
+  it('accepts the leave request of Firefox, and "null" from nobody else [WEB-002]', async () => {
+    const ctx = await buildApp({
+      config: loadConfig(BASE_ENV),
+      adminPool: makeMockPool(true),
+      staticDir,
+    });
+    try {
+      const close = async (site: string | undefined) => {
+        const res = await ctx.app.inject({
+          method: 'POST',
+          url: '/api/workspaces/aaaaaaaaaaaa/close',
+          headers: {
+            host: 'sql-scratchpad.example',
+            origin: 'null',
+            ...(site ? { 'sec-fetch-site': site } : {}),
+          },
+        });
+        return res.statusCode;
+      };
+      expect(await close('same-origin'), 'reaches the cookie check').toBe(404);
+      for (const site of ['cross-site', 'same-site', 'none', undefined]) {
+        expect(await close(site), String(site)).toBe(403);
+      }
+    } finally {
+      await ctx.app.close();
+    }
+  });
 });

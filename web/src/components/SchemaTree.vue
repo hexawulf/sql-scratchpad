@@ -130,7 +130,9 @@ function isForeignKeyColumn(table: SchemaTable, columnName: string): boolean {
               </button>
 
               <ul v-if="expanded.tables" class="tree-branch" role="group">
-                <li v-if="schema.tables.length === 0" class="tree-leaf muted">(none)</li>
+                <li v-if="schema.tables.length === 0" class="tree-leaf muted" role="treeitem">
+                  (none)
+                </li>
                 <li
                   v-for="table in schema.tables"
                   :key="table.name"

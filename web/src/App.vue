@@ -1656,9 +1656,10 @@ onBeforeUnmount(() => {
                     data-testid="welcome-empty-state"
                   >
                     <p>
-                      Pick a dataset or import your own <code>.sql</code>. Nothing is stored on the
-                      server; workspaces are deleted after 2 h idle. Your editor tabs and query
-                      history stay in your browser's local storage.
+                      Pick a dataset or import your own <code>.sql</code>. Your database survives a
+                      reload. It is deleted 2 minutes after you close the page, or after 2 h without
+                      use, so keep your work with <strong>Export .sql</strong>. Editor tabs and
+                      history stay in your browser. A shared query is only in its link.
                     </p>
                     <div class="welcome-actions">
                       <button

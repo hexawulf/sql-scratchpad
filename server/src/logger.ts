@@ -134,7 +134,7 @@ function utcDayKey(now: Date): string {
 /**
  * Computes truncated, salted SHA-256 hashes of normalised client IPs with two independent salts:
  * - `hash(ip, now)`: log privacy hash using an in-memory random salt rotated daily (UTC).
- * - `key(ip)`: rate-limit & workspace-ownership key using a separate in-memory random salt
+ * - `key(ip)`: key for rate limits & workspaces per address using a separate in-memory random salt
  *   that lives for the entire process lifetime (never rotated, never logged).
  */
 export class IpHasher {

@@ -16,6 +16,8 @@
 - **Desktop-style layout:** resizable schema tree (tables, columns with PK/FK/UNI badges, indexes, triggers, views), multi-tab SQL editor, virtualized result grid, Messages pane, and timestamped status log.
 - **CodeMirror 6 SQL editor:** MySQL/MariaDB syntax highlighting, schema-aware table/column autocomplete, error-line highlighting, SQL formatting (`Ctrl+Shift+F`), run selection/script (`F9` / `Ctrl+Shift+Enter`), and run statement under cursor (`Ctrl+Enter`).
 - **Real MariaDB 11.4 isolation:** each workspace gets its own MariaDB database and dedicated least-privilege database user (`ws_<hex>`) with pinned connections so transactions, session variables, and temporary tables persist across runs.
+- **Export and share:** download the whole workspace as one `.sql` file, or make a link to your query, with your tables if you like. A shared link never runs by itself.
+- **Reload-safe:** tables, temporary tables, `@variables` and open transactions survive F5. Several windows keep each other's editor text.
 - **Session toggles:** toggle `sql_safe_updates`, `ONLY_FULL_GROUP_BY`, `STRICT_TRANS_TABLES`, `autocommit`, and transaction isolation levels directly from the Session drawer.
 - **Bring your own SQL:** import `.sql` scripts up to **6 MB** / **60,000 statements** (via the **Import .sql…** toolbar button or drag-and-drop onto the schema tree).
 - **Built-in datasets:**
@@ -35,12 +37,18 @@ Use **Open** to load a `.sql` file into an editor tab, or **Import .sql…** (or
 - Automatically strips `DEFINER=<user>@<host>` and `SQL SECURITY DEFINER` from imported views, triggers, procedures, functions, and events and reports every skipped or rewritten statement in the summary.
 - Surfaces contextual dataset hints on `ER_NO_SUCH_TABLE` (1146) import errors and offers an **Open in editor** button on failed imports (≤ 256 KB).
 
+## Take Your Work With You
+
+- **Export .sql** saves tables with data, sequences, functions, procedures, views and triggers. The file loads here (up to the 6 MB import limit) and in the plain `mariadb` client. Uncommitted changes, temporary tables and the old row versions of system-versioned tables are not in it.
+- **Share** makes a link of at most 8,000 characters. The query, and your tables if you include them, are in the part after `#`, which browsers never send to a server. Everyone who has the link can read them. The person who opens it first sees the complete SQL, and is warned before their own database is replaced.
+
 ## Privacy
 
 - **No accounts and no analytics.**
 - **No SQL text or imported file contents are logged.**
-- **Ephemeral server state:** workspaces exist only while in use and are deleted automatically when idle (2 h idle TTL, 12 h max lifetime in public deployments).
+- **Ephemeral server state:** a workspace is deleted 2 minutes after you close its last page, after 2 h without use, and after 12 h at the latest (defaults, see [Self-Hosting](docs/SELF-HOSTING.md)). Use **Export .sql** to keep it.
 - **Browser-local state:** editor tabs, query history, and UI preferences stay exclusively in your browser's `localStorage`.
+- **Shared queries** are only in the link itself. The server does not store or see them.
 
 ## Security
 

@@ -51,3 +51,5 @@ export class AnswerMemory {
     };
   }
 }
+
+export const jsonBytes = (value: unknown): number => Buffer.byteLength(JSON.stringify(value));

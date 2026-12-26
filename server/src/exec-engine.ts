@@ -15,7 +15,7 @@ import type {
   StatementWarning,
 } from '@sql-scratchpad/shared';
 import type { FastifyBaseLogger } from 'fastify';
-import { AnswerMemory, type Answer } from './answer-memory.js';
+import { AnswerMemory, jsonBytes, type Answer } from './answer-memory.js';
 import type { AppConfig } from './config.js';
 import { dropFinishedColumns } from './db.js';
 import { ApiError } from './errors.js';
@@ -639,8 +639,6 @@ export function onRawConnectionFailure(rawConn: unknown, onFail: (err: Error) =>
     emitter.removeListener!('end', onEnd);
   };
 }
-
-const jsonBytes = (value: unknown): number => Buffer.byteLength(JSON.stringify(value), 'utf8');
 
 interface StreamedQueryResult {
   /** Only for a statement that returned no rows. */

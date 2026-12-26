@@ -22,7 +22,7 @@ import type {
 } from '@sql-scratchpad/shared';
 import { parseIpAllowList, parseTrustProxy, type AppConfig } from './config.js';
 import { IpHasher, buildLoggerOptions, sqlLogMeta, unwrapMappedIpv4 } from './logger.js';
-import { AnswerMemory } from './answer-memory.js';
+import { AnswerMemory, jsonBytes } from './answer-memory.js';
 import { checkDbHealth, createAdminPool } from './db.js';
 import { loadDatasets } from './datasets.js';
 import { ApiError, fastifyErrorHandler, formatApiError } from './errors.js';
@@ -30,7 +30,7 @@ import { WorkspaceManager } from './workspace-manager.js';
 import { ExecEngine } from './exec-engine.js';
 import { ExportEngine } from './export-engine.js';
 import { ImportByteBudget, ImportEngine } from './import-engine.js';
-import { introspectWorkspaceSchema } from './schema-introspector.js';
+import { introspectWorkspaceSchema, schemaBusy } from './schema-introspector.js';
 import { applySecurityHeaders, registerStaticSpa } from './static.js';
 import {
   buildWorkspaceCookieClearHeader,
@@ -717,13 +717,17 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
       config: rateLimitEnabled ? { rateLimit: { max: 120, timeWindow: '1 minute' } } : undefined,
       preHandler: requireWorkspacePage,
     },
-    async (req): Promise<SchemaTree> => {
+    async (req, reply): Promise<SchemaTree> => {
       const ws = workspaceManager.getWorkspace(req.params.wsId);
       for (;;) {
         const { resets } = ws;
         const tree = await introspectWorkspaceSchema(adminPool, ws.database, resets);
         // A reset in the meantime: these tables are gone.
-        if (ws.resets === resets) return { ...tree, txOpen: ws.sessions.A?.txOpen ?? false };
+        if (ws.resets !== resets) continue;
+        const answer = answers.open(limitedClient(req));
+        finished(reply.raw, () => answer.close());
+        if (!answer.take(jsonBytes(tree))) throw schemaBusy();
+        return { ...tree, txOpen: ws.sessions.A?.txOpen ?? false };
       }
     },
   );

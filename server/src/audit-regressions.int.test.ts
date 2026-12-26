@@ -346,6 +346,25 @@ describe('audit regressions against real MariaDB 11.4', () => {
       }
     });
 
+    it('GAP-004: a table list that is too large is refused, and the rest still works', async () => {
+      const ws = await createWs();
+      const list = () =>
+        ctx.app.inject({
+          url: `/api/workspaces/${ws.wsId}/schema`,
+          headers: cookieHeader(ws.wsId),
+        });
+      const columns = Array.from({ length: 1000 }, (_, i) => `${'c'.repeat(40)}${i} TINYINT`);
+      const copies = Array.from({ length: 15 }, (_, i) => `CREATE TABLE t${i} LIKE t;`);
+      await exec(ws.wsId, `CREATE TABLE t (${columns.join(',')}) ENGINE=Aria; ${copies.join('')}`);
+      const refused = await list();
+      expect(refused.statusCode).toBe(422);
+      expect(JSON.parse(refused.body)).toMatchObject({ error: { code: 'SCHEMA_TOO_LARGE' } });
+      await exec(ws.wsId, `DROP TABLE ${copies.slice(3).map((_, i) => `t${i}`)};`);
+      const read = await list();
+      expect(read.statusCode).toBe(200);
+      expect((JSON.parse(read.body) as { tables: unknown[] }).tables).toHaveLength(4);
+    });
+
     it('GAP-002: the answers of a visitor count together, also while they are made', async () => {
       const config = loadConfig({ ...process.env, LOG_LEVEL: 'silent', TRUST_PROXY: '127.0.0.1' });
       const limited = await buildApp({ config, adminPool: ctx.adminPool });

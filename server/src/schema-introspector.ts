@@ -60,6 +60,11 @@ function normalizeColumnKey(key: string): SchemaColumn['key'] {
 
 const MAX_CONCURRENT_INTROSPECTIONS = 3;
 const MAX_WAIT_MS = 2000;
+/** About 10,000 columns. Reading a list takes many times its size in memory. */
+const MAX_LIST_BYTES = 2 * 1024 * 1024;
+export const schemaBusy = (): ApiError =>
+  new ApiError(503, 'SCHEMA_BUSY', 'The server is busy reading table lists.', 2);
+
 let activeIntrospections = 0;
 const waiting: Array<() => void> = [];
 const inFlight = new Map<string, Promise<SchemaObjects>>();
@@ -77,7 +82,7 @@ async function takeSlot(): Promise<void> {
     };
     const timer = setTimeout(() => {
       waiting.splice(waiting.indexOf(next), 1);
-      reject(new ApiError(503, 'SCHEMA_BUSY', 'The server is busy reading table lists.', 2));
+      reject(schemaBusy());
     }, MAX_WAIT_MS);
     waiting.push(next);
   });
@@ -90,6 +95,29 @@ function releaseSlot(): void {
   else activeIntrospections -= 1;
 }
 
+/** Empty tables take no storage, so only this limits how many names a visitor can make. */
+async function checkListSize(conn: Pick<Pool, 'query'>, database: string): Promise<void> {
+  const parts = [
+    'SELECT SUM(80 + LENGTH(TABLE_NAME)) AS n FROM information_schema.TABLES WHERE TABLE_SCHEMA = ?',
+    `SELECT SUM(100 + LENGTH(COLUMN_NAME) + LENGTH(COLUMN_TYPE) + IFNULL(LENGTH(COLUMN_DEFAULT), 0))
+     FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ?`,
+    `SELECT SUM(50 + LENGTH(INDEX_NAME) + LENGTH(COLUMN_NAME))
+     FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = ?`,
+    `SELECT SUM(100 + LENGTH(CONSTRAINT_NAME) + 2 * LENGTH(COLUMN_NAME))
+     FROM information_schema.KEY_COLUMN_USAGE WHERE TABLE_SCHEMA = ?`,
+    'SELECT SUM(LENGTH(TRIGGER_NAME)) FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = ?',
+    'SELECT SUM(LENGTH(VIEW_DEFINITION)) FROM information_schema.VIEWS WHERE TABLE_SCHEMA = ?',
+  ];
+  const [rows] = await conn.query<(RowDataPacket & { bytes: string | null })[]>(
+    `SELECT SUM(n) AS bytes FROM (${parts.join(' UNION ALL ')}) AS parts`,
+    parts.map(() => database),
+  );
+  if (Number(rows[0]?.bytes ?? 0) > MAX_LIST_BYTES) {
+    const message = 'Your database has too many tables and columns to list them here.';
+    throw new ApiError(422, 'SCHEMA_TOO_LARGE', message);
+  }
+}
+
 async function runIntrospectionOnSingleConnection(
   adminPool: Pool,
   database: string,
@@ -98,6 +126,7 @@ async function runIntrospectionOnSingleConnection(
     typeof adminPool.getConnection === 'function' ? await adminPool.getConnection() : null;
   const queryable = conn ?? adminPool;
   try {
+    await checkListSize(queryable, database);
     const [tableRows] = await queryable.query<BaseTableRow[]>(
       `SELECT TABLE_NAME
        FROM information_schema.TABLES

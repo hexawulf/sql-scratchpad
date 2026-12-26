@@ -122,7 +122,7 @@ const emit = defineEmits<{
 
 .history-tag {
   background: var(--bg-active);
-  color: var(--accent);
+  color: var(--accent-fill-hover);
   padding: 0 5px;
   border-radius: 3px;
   font-weight: 600;

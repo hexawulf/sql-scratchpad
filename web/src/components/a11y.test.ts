@@ -37,6 +37,7 @@ function tokens(block: 'light' | 'dark'): Record<string, string> {
 
 const tree: SchemaTreeData = {
   database: 'ws_1234567890ab',
+  txOpen: false,
   engine: 'mariadb',
   tables: [
     {
@@ -84,8 +85,8 @@ describe('accessibility (WCAG 2.1 AA)', () => {
     const wrapper = mount(TabBar, {
       props: {
         tabs: [
-          { id: 't1', title: 'query_1.sql', sql: '', cursor: 0 },
-          { id: 't2', title: 'query_2.sql', sql: '', cursor: 0 },
+          { id: 't1', title: 'query_1.sql', sql: '', cursor: 0, edited: 0 },
+          { id: 't2', title: 'query_2.sql', sql: '', cursor: 0, edited: 0 },
         ],
         activeTabId: 't1',
       },
@@ -145,6 +146,7 @@ describe('accessibility (WCAG 2.1 AA)', () => {
     const wrapper = mount(SqlEditor, {
       attachTo: document.body,
       props: {
+        tabId: 'a',
         modelValue: 'SELECT 1;',
         schema: null,
         errorLine: null,

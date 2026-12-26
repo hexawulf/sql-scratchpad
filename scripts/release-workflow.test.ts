@@ -7,6 +7,7 @@
 // CHANGELOG.md with SBOM files and SHA256SUMS.
 //
 // Run: node scripts/release-workflow.test.ts   (Node >= 24, no dependencies)
+import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
@@ -55,6 +56,7 @@ const jobs = jobBlocks(wf);
 const scan = jobs.scan ?? '';
 const publish = jobs.publish ?? '';
 const release = jobs.release ?? '';
+const files = readFileSync(`${ROOT}scripts/release-files.sh`, 'utf8');
 const hub = jobs['hub-description'] ?? '';
 
 // 1. Trigger: release tags only.
@@ -105,7 +107,7 @@ check(
 );
 
 // 4. Pins and credentials.
-const uses = [...wf.matchAll(/uses:\s*([^\s]+)\s*(?:#\s*(.+))?$/gm)]
+const uses = [...(wf + ci).matchAll(/uses:\s*([^\s]+)\s*(?:#\s*(.+))?$/gm)]
   .map((m) => ({ ref: m[1]!, comment: m[2] ?? '' }))
   .filter((u) => !u.ref.startsWith('./'));
 check(
@@ -120,9 +122,20 @@ check(
 );
 check(
   'all checkouts set persist-credentials: false',
-  (wf.match(/persist-credentials:\s*false/g) || []).length ===
-    (wf.match(/uses: actions\/checkout@/g) || []).length,
+  ((wf + ci).match(/persist-credentials:\s*false/g) || []).length ===
+    ((wf + ci).match(/uses: actions\/checkout@/g) || []).length,
 );
+for (const [name, step, pin] of [
+  ['QEMU', /uses: docker\/setup-qemu-action@/g, /\n {10}image: \S+@sha256:[0-9a-f]{64}\n/g],
+  [
+    'Buildx',
+    /uses: docker\/setup-buildx-action@/g,
+    /driver-opts: image=\S+@sha256:[0-9a-f]{64}\n/g,
+  ],
+] as const) {
+  const steps = (wf.match(step) || []).length;
+  check(`${name} runs a pinned image`, steps > 0 && (wf.match(pin) || []).length === steps);
+}
 check(
   'tagged commit must be on main',
   /merge-base --is-ancestor "\$\{TARGET_SHA\}" refs\/remotes\/origin\/main/.test(publish),
@@ -185,7 +198,11 @@ for (const [img, id] of [
     ).test(publish),
   );
 }
-check('push builds keep sbom: true', (publish.match(/sbom: true/g) || []).length === 2);
+check(
+  'push builds keep the SBOM, from a pinned generator',
+  (publish.match(/sbom: generator=docker\/buildkit-syft-scanner:\S+@sha256:[0-9a-f]{64}\n/g) || [])
+    .length === 2,
+);
 check(
   'push builds keep provenance: mode=max',
   (publish.match(/provenance: mode=max/g) || []).length === 2,
@@ -196,21 +213,64 @@ check(
 );
 
 // 9. GitHub release with assets.
-check('notes come from CHANGELOG.md via awk', /CHANGELOG\.md/.test(release) && /awk/.test(release));
-check('notes must be non-empty', /no non-empty section for/.test(release));
+check(
+  'release job uses release-files.sh for notes and SBOMs',
+  /release-files\.sh notes/.test(release) && /release-files\.sh sbom/.test(release),
+);
+check('notes come from CHANGELOG.md via awk', /awk[\s\S]*CHANGELOG\.md/.test(files));
+check('notes must be non-empty', /no non-empty section for/.test(files));
 check(
   'SBOM extracted with imagetools for both images and both archs',
-  /imagetools inspect/.test(release) &&
-    /--format '\{\{json \.SBOM\}\}'/.test(release) &&
-    /for img in sql-scratchpad sql-scratchpad-db/.test(release) &&
-    /for arch in amd64 arm64/.test(release),
+  /imagetools inspect/.test(files) &&
+    /--format '\{\{json \.SBOM\}\}'/.test(files) &&
+    /for img in sql-scratchpad sql-scratchpad-db/.test(files) &&
+    /for arch in amd64 arm64/.test(files),
 );
-check('SBOM files are SPDX documents', /SPDXRef-DOCUMENT/.test(release));
-check('SHA256SUMS asset', /sha256sum .*> SHA256SUMS/.test(release));
+check('SBOM files are SPDX documents', /SPDXRef-DOCUMENT/.test(files));
+check('SHA256SUMS asset', /sha256sum .*>SHA256SUMS/.test(files));
 check('gh release create --verify-tag', /gh release create "\$TAG" --verify-tag/.test(release));
 check(
   'existing release gets assets uploaded',
   /gh release upload "\$TAG" .*--clobber/.test(release),
+);
+
+// Nothing may switch a gate off: every condition and every exception is listed here.
+const lines = (text: string, key: string): string[] =>
+  [...text.matchAll(new RegExp(`^ *(?:- )?${key}:.*$`, 'gm'))].map(([line]) => line.trim());
+const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+const sarif = "if: always() && steps.trivy.outcome == 'success'";
+const repo = "if: github.repository == 'hexawulf/sql-scratchpad'";
+check(
+  'release: only the four SARIF uploads may fail',
+  same(lines(wf, 'continue-on-error'), Array(4).fill('continue-on-error: true')) &&
+    (wf.match(/continue-on-error: true\n +uses: github\/codeql-action\/upload-sarif@/g) || [])
+      .length === 4,
+);
+check(
+  'release: no other condition',
+  same(lines(wf, 'if'), [repo, sarif, sarif, sarif, sarif, repo, repo, repo]),
+  lines(wf, 'if'),
+);
+check('CI: no condition, no step may fail', lines(ci, '(?:if|continue-on-error)').length === 0);
+check(
+  'permissions: one block for the workflow, and one for each job that needs more',
+  lines(wf, 'permissions').length === 4 &&
+    lines(ci, 'permissions').length === 1 &&
+    Object.keys(permissionsOf(jobs.ci ?? '')).length === 0 &&
+    Object.keys(permissionsOf(hub)).length === 0,
+);
+check(
+  'no step hides a failure',
+  !/\|\| true(?!' EXIT)|\|\| :|set \+e|exit 0|\|\| exit 0/.test(
+    (wf + ci).replaceAll('2>/dev/null || true', ''),
+  ),
+);
+const gate = /name: Trivy gate[^\n]*\n[\s\S]*?run: \|\n([\s\S]*?)\n\n/.exec(wf)?.[1] ?? '';
+const gateFor = (CRIT: string, HIGH: string): number | null =>
+  spawnSync('bash', ['-e', '-c', gate], { env: { ...process.env, CRIT, HIGH } }).status;
+check(
+  'the gate itself passes 0/0 and stops 1/0, 0/1 and missing numbers',
+  same([gateFor('0', '0'), gateFor('1', '0'), gateFor('0', '1'), gateFor('', '')], [0, 1, 1, 1]),
 );
 
 // 10. .trivyignore entries (if any) carry a reason and an expiry.
@@ -225,8 +285,45 @@ if (existsSync(`${ROOT}.trivyignore`)) {
   );
 }
 
-// 11. CI runs this test.
-check('CI runs the contract test', /node scripts\/release-workflow\.test\.ts/.test(ci));
+// 11. CI: the checks of a release run on every pull request.
+for (const step of [
+  'node scripts/release-workflow.test.ts',
+  'node scripts/leak-guard.ts',
+  'node scripts/bundle-budget.ts',
+  'bash scripts/release-files.sh',
+  'bash scripts/compose-smoke.sh',
+]) {
+  check(`CI runs ${step}`, ci.includes(step));
+}
+check(
+  'CI checks the results of all four test runs',
+  (ci.match(/node scripts\/assert-results\.ts/g) || []).length === 4,
+);
+check(
+  'CI needs no write permission (the release calls it with contents: read)',
+  /^permissions:\s*\n {2}contents: read\s*$/m.test(ci) && !/:\s*write\b/.test(ci),
+);
+// The ruleset protect-main requires exactly these names.
+for (const name of [
+  'Lint, Build, Unit & Integration Tests',
+  'E2E Tests (Playwright Chromium)',
+  'Security Scans (Audit, Trivy, Hadolint, Actionlint)',
+]) {
+  check(`CI job "${name}"`, ci.includes(`\n    name: ${name}\n`));
+}
+
+// 12. Images: not root, and every OS layer can be refreshed.
+const appImage = readFileSync(`${ROOT}Dockerfile`, 'utf8');
+const dbImage = readFileSync(`${ROOT}db/Dockerfile`, 'utf8');
+check(
+  'the app image is built with a pinned Dockerfile syntax',
+  /^# syntax=docker\/dockerfile:1@sha256:[0-9a-f]{64}\n/.test(appImage),
+);
+check('the app image runs as node', /^USER node$/m.test(appImage));
+check(
+  'both images have the APT_REFRESH layer',
+  [appImage, dbImage].every((text) => /^ARG APT_REFRESH=/m.test(text)),
+);
 
 console.log(`release-workflow contract: passed: ${pass}  failed: ${fail}`);
 process.exit(fail ? 1 : 0);

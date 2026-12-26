@@ -71,9 +71,9 @@ export function formatNoticeLine(
   };
 }
 
-function formatRetryAfterMinutes(retryAfterSec: number): string {
-  const minutes = Math.max(1, Math.ceil(retryAfterSec / 60));
-  return minutes === 1 ? 'try again in 1 minute' : `try again in ${minutes} minutes`;
+function formatRetryAfter(seconds: number): string {
+  const [n, unit] = seconds < 60 ? [seconds, 'second'] : [Math.ceil(seconds / 60), 'minute'];
+  return `try again in ${n} ${unit}${n === 1 ? '' : 's'}`;
 }
 
 export function formatApiErrorForUser(err: unknown): {
@@ -83,7 +83,7 @@ export function formatApiErrorForUser(err: unknown): {
   if (err instanceof ApiHttpError && (err.status === 429 || err.status === 503)) {
     const base = err.message.trim() || `Request failed with status ${err.status}`;
     if (err.retryAfterSec !== undefined && err.retryAfterSec > 0) {
-      const retryPhrase = formatRetryAfterMinutes(err.retryAfterSec);
+      const retryPhrase = formatRetryAfter(err.retryAfterSec);
       const separator = /[.!?]$/.test(base) ? ' ' : '. ';
       return {
         message: `${base}${separator}Please ${retryPhrase}.`,

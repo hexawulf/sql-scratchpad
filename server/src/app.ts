@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
+import { finished } from 'node:stream';
 import { fileURLToPath } from 'node:url';
-import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
+import Fastify, { LogController, type FastifyInstance, type FastifyRequest } from 'fastify';
 import rateLimit from '@fastify/rate-limit';
 import type { Pool } from 'mysql2/promise';
 import type {
@@ -21,13 +22,16 @@ import type {
 } from '@sql-scratchpad/shared';
 import { parseIpAllowList, parseTrustProxy, type AppConfig } from './config.js';
 import { IpHasher, buildLoggerOptions, sqlLogMeta, unwrapMappedIpv4 } from './logger.js';
+import { AnswerMemory, jsonBytes } from './answer-memory.js';
+import { ClientSlots } from './client-slots.js';
 import { checkDbHealth, createAdminPool } from './db.js';
 import { loadDatasets } from './datasets.js';
 import { ApiError, fastifyErrorHandler, formatApiError } from './errors.js';
 import { WorkspaceManager } from './workspace-manager.js';
 import { ExecEngine } from './exec-engine.js';
+import { ExportEngine } from './export-engine.js';
 import { ImportByteBudget, ImportEngine } from './import-engine.js';
-import { introspectWorkspaceSchema } from './schema-introspector.js';
+import { introspectWorkspaceSchema, schemaBusy } from './schema-introspector.js';
 import { applySecurityHeaders, registerStaticSpa } from './static.js';
 import {
   buildWorkspaceCookieClearHeader,
@@ -54,6 +58,9 @@ export const BODY_LIMIT_BYTES = 256 * 1024;
 const IMPORT_SQL_MAX_BYTES = 6 * 1024 * 1024;
 const IMPORT_BODY_LIMIT_BYTES = 7 * 1024 * 1024;
 const MAX_CONCURRENT_IMPORTS_GLOBAL = 2;
+const MAX_CONCURRENT_EXECS_PER_IP = 4;
+/** A query that has to wait for others of the same address gives up after this time. */
+const EXEC_SLOT_WAIT_MS = 5000;
 const MAX_CONCURRENT_IMPORTS_PER_IP = 1;
 const HEALTH_CACHE_TTL_MS = 2_000;
 
@@ -106,6 +113,21 @@ const execBodySchema = {
     sql: { type: 'string', maxLength: BODY_LIMIT_BYTES },
     session: { type: 'string', enum: ['A', 'B'], default: 'A' },
     stopOnError: { type: 'boolean', default: true },
+    settings: {
+      type: 'object',
+      required: ['safeUpdates', 'onlyFullGroupBy', 'strict', 'isolation', 'autocommit'],
+      additionalProperties: false,
+      properties: {
+        safeUpdates: { type: 'boolean' },
+        onlyFullGroupBy: { type: 'boolean' },
+        strict: { type: 'boolean' },
+        isolation: {
+          type: 'string',
+          enum: ['READ UNCOMMITTED', 'READ COMMITTED', 'REPEATABLE READ', 'SERIALIZABLE'],
+        },
+        autocommit: { type: 'boolean' },
+      },
+    },
   },
 } as const;
 
@@ -128,6 +150,19 @@ const killParamsSchema = {
   },
 } as const;
 
+const CONNECTION_TIMEOUT_MS = 30_000;
+
+/** The server closes a silent connection, but these requests are silent until they are done. */
+async function whileSilent<T>(req: FastifyRequest, limitMs: number, run: () => Promise<T>) {
+  const { socket } = req.raw;
+  socket.setTimeout?.(limitMs + 15_000);
+  try {
+    return await run();
+  } finally {
+    socket.setTimeout?.(CONNECTION_TIMEOUT_MS);
+  }
+}
+
 export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
   const { config } = options;
   const ownsPool = !options.adminPool;
@@ -148,13 +183,13 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
 
   const app = Fastify({
     logger: buildLoggerOptions(config.LOG_LEVEL, ipHasher, options.logStream),
-    disableRequestLogging: (req) => {
-      const pathOnly = req.url.split('?')[0] ?? '/';
-      return pathOnly === '/api/health' && isLoopbackIp(req.ip);
-    },
+    logController: new LogController({
+      disableRequestLogging: (req) =>
+        req.url.split('?')[0] === '/api/health' && isLoopbackIp(req.ip),
+    }),
     bodyLimit: BODY_LIMIT_BYTES,
     trustProxy: parseTrustProxy(config.TRUST_PROXY),
-    connectionTimeout: 30_000,
+    connectionTimeout: CONNECTION_TIMEOUT_MS,
     keepAliveTimeout: 30_000,
     requestTimeout: Math.max(90_000, config.IMPORT_TIMEOUT_MS + 15_000),
   });
@@ -185,6 +220,18 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
     );
   }
 
+  // Without this, a wrong TRUST_PROXY only shows when all visitors share one limit.
+  let warnedAboutProxy = false;
+  app.addHook('onRequest', async (req) => {
+    if (warnedAboutProxy || !req.headers['x-forwarded-for']) return;
+    if (req.ip !== req.raw.socket.remoteAddress) return;
+    warnedAboutProxy = true;
+    req.log.warn(
+      { event: 'config.proxy_not_trusted' },
+      'X-Forwarded-For from an address that is not in TRUST_PROXY: visitors behind that proxy share one limit',
+    );
+  });
+
   if (config.MAINTENANCE) {
     app.addHook('onRequest', async (req, reply) => {
       const rawPath = req.url.split('?')[0] ?? '/';
@@ -208,14 +255,6 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
             ),
           );
       }
-    });
-  }
-
-  const staticDir = options.staticDir ?? resolve(__dirname, '..', '..', 'web', 'dist');
-  const staticRegistered = registerStaticSpa(app, staticDir);
-  if (!staticRegistered) {
-    app.setNotFoundHandler((_req, reply) => {
-      void reply.code(404).send(formatApiError('NOT_FOUND', 'Route not found'));
     });
   }
 
@@ -249,7 +288,12 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
           originHost = null;
         }
       }
-      if (!originHost || !requestHost || originHost.toLowerCase() !== requestHost.toLowerCase()) {
+      // With no-referrer, Firefox sends "null" for a beacon of our own page. Only a browser sets
+      // Sec-Fetch-Site, so a page of somebody else cannot claim to be this one.
+      const ownBeacon = origin === 'null' && fetchSite === 'same-origin';
+      const sameHost =
+        originHost !== null && originHost.toLowerCase() === requestHost.toLowerCase();
+      if (!ownBeacon && !sameHost) {
         req.log.warn(
           { event: 'authz.forbidden', code: 'CROSS_SITE_FORBIDDEN' },
           'Blocked mismatched Origin request',
@@ -287,10 +331,22 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
     });
   }
 
+  // One visit loads about ten files.
+  const pageLimit = rateLimitEnabled
+    ? { preHandler: app.rateLimit({ max: 600, timeWindow: '1 minute' }) }
+    : {};
+  const staticDir = options.staticDir ?? resolve(__dirname, '..', '..', 'web', 'dist');
+  const staticRegistered = registerStaticSpa(app, staticDir, pageLimit);
+  if (!staticRegistered) {
+    app.setNotFoundHandler((_req, reply) => {
+      void reply.code(404).send(formatApiError('NOT_FOUND', 'Route not found'));
+    });
+  }
+
   const workspaceManager = new WorkspaceManager(adminPool, config, datasets, app.log, ipHasher);
   const execEngine = new ExecEngine(workspaceManager, config, app.log, ipHasher);
 
-  // Shared ownership gate for the 7 :wsId routes (AUTHZ-001). A missing or wrong cookie
+  // Shared ownership gate for the 8 :wsId routes (AUTHZ-001). A missing or wrong cookie
   // returns EXACTLY the same 404 as an unknown wsId, so a stranger holding a leaked wsId
   // cannot tell whether the workspace exists (no oracle). The timing-safe compare lives in
   // verifyWorkspaceCookie.
@@ -301,9 +357,29 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
       throw new ApiError(404, 'WORKSPACE_NOT_FOUND', 'Workspace not found or expired');
     }
   };
+  // Every route but /close: the request also proves that a page has this workspace open.
+  const requireWorkspacePage = async (req: FastifyRequest): Promise<void> => {
+    await requireWorkspaceCookie(req);
+    workspaceManager.pageSeen((req.params as { wsId: string }).wsId, req.headers['x-page-id']);
+  };
   const importEngine = new ImportEngine(workspaceManager, config, app.log, ipHasher);
+  const exportEngine = new ExportEngine(workspaceManager, adminPool, config, app.log, ipHasher);
   const importByteBudget = new ImportByteBudget(config.IMPORT_BYTE_BUDGET_PER_HOUR);
   importByteBudget.startPruner();
+
+  /** Undefined if the limits do not apply to this client. */
+  const limitedClient = (req: FastifyRequest): string | undefined =>
+    rateLimitEnabled && !loadtestAllowIps.has(unwrapMappedIpv4(req.ip || ''))
+      ? ipHasher.key(req.ip || 'unknown')
+      : undefined;
+
+  const answers = new AnswerMemory(config.RESPONSE_CAP_BYTES);
+  // The driver reads a row, up to 5 MB, before its size can be checked. With twelve at the same time
+  // (six workspaces with two sessions), one visitor could use up the memory of the server.
+  const execSlots = new ClientSlots(MAX_CONCURRENT_EXECS_PER_IP, EXEC_SLOT_WAIT_MS, () => {
+    const message = `${MAX_CONCURRENT_EXECS_PER_IP} queries from your network address are still running. Please retry when one of them has ended.`;
+    return new ApiError(429, 'EXEC_CONCURRENCY_LIMIT', message, 5);
+  });
 
   let activeImportsGlobal = 0;
   const activeImportsByKey = new Map<string, number>();
@@ -411,6 +487,11 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
         ownerIpHash,
         bypassPerIp,
       );
+      workspaceManager.pageSeen(created.wsId, req.headers['x-page-id']);
+      if (req.raw.socket.destroyed) {
+        // The visitor reloaded or left before the answer: nobody knows this workspace.
+        workspaceManager.pageLeft(created.wsId, req.headers['x-page-id']);
+      }
       const cookieValue = signWorkspaceId(workspaceCookieKey, created.wsId);
       void reply.header(
         'set-cookie',
@@ -438,7 +519,7 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
     {
       schema: { params: wsIdParamsSchema, body: datasetBodySchema },
       config: rateLimitEnabled ? { rateLimit: { max: 10, timeWindow: '1 hour' } } : undefined,
-      preHandler: requireWorkspaceCookie,
+      preHandler: requireWorkspacePage,
     },
     async (req): Promise<ResetWorkspaceResponse> => {
       const res = await workspaceManager.resetWorkspace(req.params.wsId, req.body.dataset);
@@ -459,13 +540,21 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
     {
       schema: { params: wsIdParamsSchema, body: execBodySchema },
       config: rateLimitEnabled ? { rateLimit: { max: 60, timeWindow: '1 minute' } } : undefined,
-      preHandler: requireWorkspaceCookie,
+      preHandler: async (req) => {
+        await requireWorkspacePage(req);
+        if (answers.isFull(limitedClient(req))) {
+          const message =
+            'Your last answers are still on their way. Please retry in a few seconds.';
+          throw new ApiError(429, 'ANSWERS_UNREAD', message, 5);
+        }
+      },
     },
-    async (req): Promise<ExecResponse> => {
+    async (req, reply): Promise<ExecResponse> => {
       const execReq: ExecRequest = {
         sql: req.body.sql,
         session: req.body.session ?? 'A',
         stopOnError: req.body.stopOnError ?? true,
+        ...(req.body.settings ? { settings: req.body.settings } : {}),
       };
       req.log.info(
         {
@@ -475,7 +564,26 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
         },
         'Executing SQL batch',
       );
-      return execEngine.execute(req.params.wsId, execReq);
+      const answer = answers.open(limitedClient(req));
+      finished(reply.raw, () => answer.close());
+      const ws = workspaceManager.getWorkspace(req.params.wsId);
+      const { resets } = ws;
+      return whileSilent(req, EXEC_SLOT_WAIT_MS + config.EXEC_TIMEOUT_MS, async () => {
+        const release = await execSlots.take(limitedClient(req));
+        try {
+          // The query was meant for the database before the reset, or nobody waits for it any more.
+          if (ws.resets !== resets || req.raw.socket.destroyed) {
+            throw new ApiError(
+              409,
+              'WORKSPACE_BUSY',
+              'The workspace was reset before the query ran',
+            );
+          }
+          return await execEngine.execute(req.params.wsId, execReq, answer);
+        } finally {
+          release();
+        }
+      });
     },
   );
 
@@ -506,7 +614,7 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
         // Ownership cookie (AUTHZ-001): a missing/wrong cookie must look exactly like an
         // unknown wsId (same 404) and must run BEFORE the getWorkspace existence probe so it
         // never reveals whether the workspace exists.
-        await requireWorkspaceCookie(req);
+        await requireWorkspacePage(req);
         // Throws 404 WORKSPACE_NOT_FOUND / WORKSPACE_EXPIRED before reading request body
         workspaceManager.getWorkspace(wsId);
 
@@ -594,7 +702,36 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
         },
         'Importing SQL file',
       );
-      return importEngine.importSql(req.params.wsId, importReq);
+      // From here on the place belongs to the import and not to the connection: when the visitor
+      // leaves, the hooks do not run, and the import still works on until it sees that.
+      const release = importSlotReleases.get(req);
+      importSlotReleases.delete(req);
+      try {
+        return await whileSilent(req, config.IMPORT_TIMEOUT_MS, () =>
+          importEngine.importSql(req.params.wsId, importReq),
+        );
+      } finally {
+        release?.();
+      }
+    },
+  );
+
+  app.get<{ Params: { wsId: string } }>(
+    '/api/workspaces/:wsId/export',
+    {
+      schema: { params: wsIdParamsSchema },
+      config: rateLimitEnabled ? { rateLimit: { max: 20, timeWindow: '1 hour' } } : undefined,
+      preHandler: requireWorkspacePage,
+    },
+    async (req, reply) => {
+      const { file, cancel } = await exportEngine.start(req.params.wsId, limitedClient(req));
+      // Ends a statement that is still running when the visitor cancels the download.
+      reply.raw.once('close', () => void cancel());
+      if (reply.raw.destroyed) void cancel();
+      return reply
+        .type('application/sql; charset=utf-8')
+        .header('content-disposition', 'attachment; filename="export.sql"')
+        .send(file);
     },
   );
 
@@ -603,12 +740,20 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
     {
       schema: { params: wsIdParamsSchema },
       config: rateLimitEnabled ? { rateLimit: { max: 120, timeWindow: '1 minute' } } : undefined,
-      preHandler: requireWorkspaceCookie,
+      preHandler: requireWorkspacePage,
     },
-    async (req): Promise<SchemaTree> => {
+    async (req, reply): Promise<SchemaTree> => {
       const ws = workspaceManager.getWorkspace(req.params.wsId);
-      workspaceManager.touchWorkspace(ws);
-      return introspectWorkspaceSchema(adminPool, ws.database);
+      for (;;) {
+        const { resets } = ws;
+        const tree = await introspectWorkspaceSchema(adminPool, ws.database, resets);
+        // A reset in the meantime: these tables are gone.
+        if (ws.resets !== resets) continue;
+        const answer = answers.open(limitedClient(req));
+        finished(reply.raw, () => answer.close());
+        if (!answer.take(jsonBytes(tree))) throw schemaBusy();
+        return { ...tree, txOpen: ws.sessions.A?.txOpen ?? false };
+      }
     },
   );
 
@@ -617,7 +762,7 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
     {
       schema: { params: killParamsSchema },
       config: rateLimitEnabled ? { rateLimit: { max: 60, timeWindow: '1 minute' } } : undefined,
-      preHandler: requireWorkspaceCookie,
+      preHandler: requireWorkspacePage,
     },
     async (req): Promise<OkResponse> => {
       await workspaceManager.killSessionQuery(req.params.wsId, req.params.session);
@@ -632,21 +777,18 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
       config: rateLimitEnabled ? { rateLimit: { max: 60, timeWindow: '1 minute' } } : undefined,
       preHandler: requireWorkspaceCookie,
     },
-    async (req, reply): Promise<OkResponse> => {
-      // Ownership is now proven by the sqlsp_ws cookie (checked in the preHandler above),
-      // which replaces the IP-hash owner check that broke roaming/mobile clients (AUTHZ-001).
-      await workspaceManager.deleteWorkspace(req.params.wsId);
-      void reply.header(
-        'set-cookie',
-        buildWorkspaceCookieClearHeader(req.params.wsId, req.protocol === 'https'),
-      );
+    async (req): Promise<OkResponse> => {
+      // The leave beacon. A reload sends it too, so nothing is dropped here: the workspace gets
+      // the grace time once no page is left. The body is the page id; pages from before 0.6.0
+      // send none.
+      const pagesOpen = workspaceManager.pageLeft(req.params.wsId, req.body);
       req.log.info(
         {
-          event: 'workspace.delete',
+          event: 'workspace.leave',
           wsIdHash: ipHasher.tokenHash(req.params.wsId),
-          via: 'beacon',
+          pagesOpen,
         },
-        'Workspace deleted',
+        'Page left the workspace',
       );
       return { ok: true };
     },
@@ -657,7 +799,7 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
     {
       schema: { params: wsIdParamsSchema },
       config: rateLimitEnabled ? { rateLimit: { max: 60, timeWindow: '1 minute' } } : undefined,
-      preHandler: requireWorkspaceCookie,
+      preHandler: requireWorkspacePage,
     },
     async (req, reply): Promise<OkResponse> => {
       await workspaceManager.deleteWorkspace(req.params.wsId);

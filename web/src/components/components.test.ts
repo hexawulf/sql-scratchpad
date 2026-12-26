@@ -38,6 +38,34 @@ describe('Vue components', () => {
     expect(wrapper.emitted('clear')).toHaveLength(1);
   });
 
+  it('ResultGrid sorts large integers and decimals by all their digits', async () => {
+    const sorted = async (type: string, values: unknown[]): Promise<unknown[]> => {
+      const wrapper = mount(ResultGrid, {
+        props: { columns: [{ name: 'n', type }], rows: values.map((v) => [v]) },
+      });
+      await wrapper.get('button[role="columnheader"]').trigger('click');
+      return (wrapper.vm as unknown as { sortedRows: unknown[][] }).sortedRows.map((r) => r[0]);
+    };
+    const ids = ['9007199254740995', 7, '-9007199254740993', '9007199254740993', null, 0];
+    expect(await sorted('BIGINT', ids)).toEqual([
+      '-9007199254740993',
+      0,
+      7,
+      '9007199254740993',
+      '9007199254740995',
+      null,
+    ]);
+    const sums = ['10000000000000000.02', '-0.50', '-0.5000001', '10000000000000000.010', '0.0'];
+    expect(await sorted('DECIMAL', sums)).toEqual([
+      '-0.5000001',
+      '-0.50',
+      '0.0',
+      '10000000000000000.010',
+      '10000000000000000.02',
+    ]);
+    expect(await sorted('DOUBLE', [1e300, 2.5, -1e-9, 1e21])).toEqual([-1e-9, 2.5, 1e21, 1e300]);
+  });
+
   it('ResultGrid renders row count, truncated notice, and escapes HTML in cells', () => {
     const wrapper = mount(ResultGrid, {
       props: {
@@ -62,6 +90,7 @@ describe('Vue components', () => {
   it('SchemaTree renders database, tables, columns with PK/FK badges, and views', () => {
     const tree: SchemaTreeData = {
       database: 'ws_1234567890ab',
+      txOpen: false,
       engine: 'mariadb',
       tables: [
         {
@@ -113,7 +142,7 @@ describe('Vue components', () => {
   it('TabBar renders tab title and emits add/select', async () => {
     const wrapper = mount(TabBar, {
       props: {
-        tabs: [{ id: 't1', title: 'query_1.sql', sql: 'SELECT 1;', cursor: 0 }],
+        tabs: [{ id: 't1', title: 'query_1.sql', sql: 'SELECT 1;', cursor: 0, edited: 0 }],
         activeTabId: 't1',
       },
     });
@@ -483,6 +512,7 @@ describe('App workspace lifecycle and 429/503 error UX', () => {
       if (url === '/api/workspaces/wsreuse123456/schema' && method === 'GET') {
         return makeJsonResponse(200, {
           database: 'ws_112233445566',
+          txOpen: false,
           engine: 'mariadb',
           tables: [],
           views: [],
@@ -538,9 +568,15 @@ describe('App workspace lifecycle and 429/503 error UX', () => {
     expect(createCalls).toHaveLength(1);
     expect(resetCalls).toHaveLength(2);
 
-    // pagehide frees slot via navigator.sendBeacon to /api/workspaces/:wsId/close
+    // pagehide tells the server that this page is gone; the id stays stored for a reload
     window.dispatchEvent(new Event('pagehide'));
-    expect(beaconSpy).toHaveBeenCalledWith('/api/workspaces/wsreuse123456/close');
+    expect(beaconSpy).toHaveBeenCalledWith(
+      '/api/workspaces/wsreuse123456/close',
+      expect.stringMatching(/^[0-9a-f]{32}$/),
+    );
+    expect(JSON.parse(window.localStorage.getItem('sql-scratchpad:v1')!).wsId).toBe(
+      'wsreuse123456',
+    );
 
     wrapper.unmount();
   });
@@ -579,6 +615,7 @@ describe('App workspace lifecycle and 429/503 error UX', () => {
       if (url === '/api/workspaces/wsmsgclear123/schema' && method === 'GET') {
         return makeJsonResponse(200, {
           database: 'ws_aabbccddeeff',
+          txOpen: false,
           engine: 'mariadb',
           tables: [],
           views: [],

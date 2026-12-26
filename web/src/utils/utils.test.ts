@@ -58,6 +58,14 @@ describe('sql-statement utilities', () => {
     expect(containsDdlStatement([selectOnly])).toBe(false);
   });
 
+  it('finds the line of each statement, fast enough for a very long script', () => {
+    const script = '-- c\nSELECT 1; SELECT 2;\n\n/* a\nb */ SELECT 3;\n'.repeat(12_000);
+    const chunks = splitStatementsWithOffsets(script);
+    expect(chunks).toHaveLength(36_000);
+    expect(chunks.slice(0, 4).map((c) => c.startLine)).toEqual([2, 2, 5, 7]);
+    expect(chunks.at(-1)!.startLine).toBe(5 + 11_999 * 5);
+  });
+
   it('handles UTF-8 BOM in splitStatementsWithOffsets', () => {
     const script = '\uFEFF-- header\r\nSELECT 1;\r\nSELECT 2;';
     const chunks = splitStatementsWithOffsets(script);
@@ -165,7 +173,7 @@ describe('status-format (status log wording)', () => {
     expect(lines[1]?.message).toBe('[09:05:01] Warning 1265: Data truncated');
   });
 
-  it('formats 429 and 503 ApiHttpError messages with Retry-After in minutes', () => {
+  it('formats 429 and 503 ApiHttpError messages with Retry-After in seconds or minutes', () => {
     const capErr = new ApiHttpError(
       429,
       'PER_IP_WORKSPACE_LIMIT',
@@ -180,7 +188,7 @@ describe('status-format (status log wording)', () => {
 
     const shortErr = new ApiHttpError(429, 'RATE_LIMITED', 'Rate limit exceeded', 45);
     expect(formatApiErrorForUser(shortErr)).toEqual({
-      message: 'Rate limit exceeded. Please try again in 1 minute.',
+      message: 'Rate limit exceeded. Please try again in 45 seconds.',
       isRateLimitOrCapacity: true,
     });
 
@@ -276,10 +284,24 @@ describe('storage and session toggle SQL', () => {
     } as Storage;
 
     const state = {
-      wsId: 'abcdef123456',
+      wsId: 'abcdef234567',
       engine: 'mariadb' as const,
       dataset: 'sample-library',
-      tabs: [{ id: 't1', title: 'library_queries.sql', sql: 'SELECT * FROM Books;', cursor: 5 }],
+      dbChanged: true,
+      txOpen: false,
+      dbEdited: 7.5,
+      schemaEdited: 5,
+      tabs: [
+        {
+          id: 't1',
+          title: 'library_queries.sql',
+          sql: 'SELECT * FROM Books;',
+          cursor: 5,
+          edited: 7,
+        },
+      ],
+      closedTabs: ['t0'],
+      historyClearedAt: '2026-09-30T00:00:00.000Z',
       activeTab: 't1',
       history: [
         {
@@ -296,6 +318,17 @@ describe('storage and session toggle SQL', () => {
     savePersistedState(state, fakeStorage);
     expect(map.has(STORAGE_KEY)).toBe(true);
     expect(loadPersistedState(fakeStorage)).toEqual(state);
+  });
+
+  it('does not take over a damaged id or cursor [WEB-008]', () => {
+    const load = (state: object) =>
+      loadPersistedState({ getItem: () => JSON.stringify(state) } as unknown as Storage)!;
+    for (const wsId of ['x', '../../health', 'ABCDEFGH', 7, null, undefined]) {
+      expect(load({ wsId }).wsId, String(wsId)).toBeNull();
+    }
+    expect(load({ wsId: 'abcdefgh2345' }).wsId).toBe('abcdefgh2345');
+    const tab = { id: 'a', title: 'a.sql', sql: 'SELECT 1;\r\n', cursor: -4.5 };
+    expect(load({ tabs: [tab] }).tabs[0]).toMatchObject({ sql: 'SELECT 1;\n', cursor: 0 });
   });
 
   it('builds SET SESSION SQL for MariaDB session toggles', () => {

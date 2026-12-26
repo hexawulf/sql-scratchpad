@@ -12,6 +12,6 @@ export const ABOUT_INFO = {
   sisterProjectUrl: SISTER_PROJECT_URL,
   builtWith: 'MariaDB, Vue 3, CodeMirror 6, Fastify',
   privacy:
-    'No accounts, no analytics, and no SQL logged. Workspaces are temporary and deleted after 2 h idle; editor tabs and history stay in your browser.',
+    'No accounts, no analytics, and no SQL logged. Workspaces are deleted 2 minutes after you close the page or after 2 h idle; editor tabs and history stay in your browser, and a shared query is only in its link.',
   disclaimer: 'Not affiliated with any university.',
 } as const;

@@ -130,7 +130,9 @@ function isForeignKeyColumn(table: SchemaTable, columnName: string): boolean {
               </button>
 
               <ul v-if="expanded.tables" class="tree-branch" role="group">
-                <li v-if="schema.tables.length === 0" class="tree-leaf muted">(none)</li>
+                <li v-if="schema.tables.length === 0" class="tree-leaf muted" role="treeitem">
+                  (none)
+                </li>
                 <li
                   v-for="table in schema.tables"
                   :key="table.name"
@@ -290,7 +292,7 @@ function isForeignKeyColumn(table: SchemaTable, columnName: string): boolean {
   align-items: center;
   justify-content: center;
   background: var(--bg-active);
-  color: var(--accent);
+  color: var(--accent-fill-hover);
   font-weight: 600;
   font-size: 13px;
   pointer-events: none;
@@ -428,7 +430,7 @@ function isForeignKeyColumn(table: SchemaTable, columnName: string): boolean {
 
 .key-badge.fk {
   background: var(--bg-active);
-  color: var(--accent);
+  color: var(--accent-fill-hover);
 }
 
 .key-badge.uni {

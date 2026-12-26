@@ -2,8 +2,8 @@
 
 SQL Scratchpad runs as two prebuilt multi-arch (`linux/amd64`, `linux/arm64`) Docker images published on Docker Hub — no local Node.js or build toolchain is required:
 
-- **`0xwulf/sql-scratchpad-db:0.5.3`** — MariaDB 11.4 LTS with conservative memory settings and the `sample-library` template database.
-- **`0xwulf/sql-scratchpad:0.5.3`** — Node 24 Fastify API + prebuilt Vue 3 static SPA.
+- **`0xwulf/sql-scratchpad-db:0.6.0`** — MariaDB 11.4 LTS with conservative memory settings and the `sample-library` template database.
+- **`0xwulf/sql-scratchpad:0.6.0`** — Node 24 Fastify API + prebuilt Vue 3 static SPA.
 
 ## Resource Requirements
 
@@ -48,18 +48,19 @@ SQL Scratchpad runs as two prebuilt multi-arch (`linux/amd64`, `linux/arm64`) Do
 
    ```bash
    curl -s http://127.0.0.1:5050/api/health
-   # Expected: {"status":"ok","db":"ok","version":"0.5.3"}
+   # Expected: {"status":"ok","db":"ok","version":"0.6.0"}
    ```
 
    Open `http://127.0.0.1:5050` in your browser.
 
 ## Verifying Release Images
 
-Every release (from 0.4.0) scans both images for linux/amd64 and linux/arm64 with Trivy and is blocked before the Docker Hub push if any fixable CRITICAL or HIGH finding exists. Both pushed multi-arch indexes carry a GitHub artifact attestation, and the GitHub release has one SPDX SBOM per image and architecture plus `SHA256SUMS`. Check a digest before you pin it (requires the GitHub CLI):
+Every release (from 0.4.0) scans both images for linux/amd64 and linux/arm64 with Trivy and is blocked before the Docker Hub push if any fixable CRITICAL or HIGH finding exists. Both pushed multi-arch indexes carry a GitHub artifact attestation, and the GitHub release has one SPDX SBOM per image and architecture plus `SHA256SUMS`. Check a digest before you pin it (requires the GitHub CLI). The check accepts only what the release workflow of this repository built from that tag:
 
 ```bash
-gh attestation verify oci://index.docker.io/0xwulf/sql-scratchpad@sha256:<digest> --owner hexawulf
-gh attestation verify oci://index.docker.io/0xwulf/sql-scratchpad-db@sha256:<digest> --owner hexawulf
+FROM="--repo hexawulf/sql-scratchpad --signer-workflow hexawulf/sql-scratchpad/.github/workflows/release.yml"
+gh attestation verify oci://index.docker.io/0xwulf/sql-scratchpad@sha256:<digest> $FROM --source-ref refs/tags/vX.Y.Z
+gh attestation verify oci://index.docker.io/0xwulf/sql-scratchpad-db@sha256:<digest> $FROM --source-ref refs/tags/vX.Y.Z
 gh release download vX.Y.Z -R hexawulf/sql-scratchpad -D sqlsp-release ; cd sqlsp-release ; sha256sum -c SHA256SUMS
 ```
 
@@ -93,14 +94,16 @@ docker compose -f deploy/docker-compose.build.yml up -d --build
 | `LOG_LEVEL` | `info` | Pino log level (`fatal`, `error`, `warn`, `info`, `debug`, `trace`, `silent`). Client IPs are logged only as daily-salted SHA-256 hashes. |
 | `WORKSPACE_TTL_MS` | `7200000` | Idle workspace TTL in ms (default **2 hours**). |
 | `WORKSPACE_MAX_TTL_MS` | `43200000` | Absolute maximum workspace lifetime in ms (default **12 hours**). |
+| `WORKSPACE_CLOSE_GRACE_MS` | `120000` | How long a workspace stays after its last page was closed or reloaded, in ms (default **2 minutes**). |
 | `SESSION_IDLE_TTL_MS` | `600000` | Idle pinned session timeout in ms (default **10 minutes**; rolls back open transactions). |
 | `JANITOR_INTERVAL_MS` | `300000` | Background janitor sweep interval in ms (default **5 minutes**). |
 | `MAX_WORKSPACES` | `50` | Maximum concurrent live workspaces globally before returning HTTP `503`. |
 | `MAX_WORKSPACES_PER_IP` | `6` | Maximum concurrent live workspaces per client key (IPv4 or IPv6 prefix) before returning HTTP `429` with `Retry-After`. Defaults to `6` to accommodate shared IPv4 / CGNAT and campus/office NAT while keeping per-key usage bounded. |
-| `IPV6_PREFIX_BITS` | `64` | Prefix length (`1`–`128`) used to collapse native IPv6 client addresses before hashing for rate limits and workspace ownership. IPv4-mapped IPv6 (`::ffff:a.b.c.d`) is unwrapped to plain IPv4 first. |
+| `IPV6_PREFIX_BITS` | `64` | Prefix length (`1`–`128`) used to collapse native IPv6 client addresses before hashing for rate limits and the number of workspaces. IPv4-mapped IPv6 (`::ffff:a.b.c.d`) is unwrapped to plain IPv4 first. |
 | `MAX_WORKSPACE_BYTES` | `52428800` | Per-workspace disk cap in bytes (50 MB). |
 | `IMPORT_TIMEOUT_MS` | `75000` | Wall-clock cap for `POST /api/workspaces/:wsId/import` (75 s, leaving margin under upstream ~100 s CDN/proxy timeouts). |
 | `IMPORT_MAX_STATEMENTS` | `60000` | Maximum statements per imported `.sql` file. |
+| `EXPORT_TIMEOUT_MS` | `75000` | Time limit for one export in ms (default **75 seconds**), including the download. |
 | `IMPORT_BYTE_BUDGET_PER_HOUR` | `31457280` | Per-IP rolling hourly import byte budget (30 MB). |
 | `MAINTENANCE` | `0` | Set to `1` to enable maintenance mode: all `/api/*` routes except `/api/health` return `503`, `/api/health` returns `{"status":"maintenance"}`, and the static UI displays a maintenance banner. |
 
@@ -118,7 +121,8 @@ By default, `deploy/docker-compose.yml` binds `127.0.0.1:5050`. When exposing SQ
   docker network inspect sql-scratchpad_edge --format '{{range .IPAM.Config}}{{.Gateway}}{{end}}'
   ```
 
-  Then set `TRUST_PROXY=<gateway-ip>` (for example `TRUST_PROXY=172.18.0.1`) in `deploy/app.env`.
+  Then set `TRUST_PROXY=<gateway-ip>` (for example `TRUST_PROXY=172.18.0.1`) in `deploy/app.env`. After `docker compose down`, Docker can give the network another address. The setting then no longer fits, and all visitors share one rate limit. The app logs `config.proxy_not_trusted` once when that happens.
+- **Do not serve the app over plain HTTP to other computers.** Browsers ignore `Cross-Origin-Opener-Policy` there, so a page that opened the app keeps control over its window. The ownership cookie would also travel unencrypted.
 - **Do not duplicate app security headers:** The app container emits `Content-Security-Policy`, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`, `Cross-Origin-Opener-Policy`, and `Cross-Origin-Resource-Policy` on both static and `/api/*` responses.
 
 ### Example: nginx
@@ -209,6 +213,16 @@ sql-scratchpad.example.com {
   FLUSH PRIVILEGES;
   SQL
   ```
+
+### Changing the database passwords
+
+The passwords in `db.env` are used only when the volume is created. To change the password of the app later, set it in the database, then in both env files, and restart the app:
+
+```bash
+docker compose -f deploy/docker-compose.yml exec db sh -c 'mariadb -uroot -p"$MARIADB_ROOT_PASSWORD"'
+# MariaDB> ALTER USER 'scratchpad_admin'@'%' IDENTIFIED BY '<new password>';
+docker compose -f deploy/docker-compose.yml up -d
+```
 
 ## Maintenance Kill Switch
 

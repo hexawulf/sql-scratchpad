@@ -35,15 +35,30 @@ export interface StatementResult {
   durationMs: number;
 }
 
+export type IsolationLevel =
+  'READ UNCOMMITTED' | 'READ COMMITTED' | 'REPEATABLE READ' | 'SERIALIZABLE';
+
+/** The switches of the Session panel. The server applies them to every new connection. */
+export interface SessionSettings {
+  safeUpdates: boolean;
+  onlyFullGroupBy: boolean;
+  strict: boolean;
+  isolation: IsolationLevel;
+  autocommit: boolean;
+}
+
 export interface ExecRequest {
   sql: string;
   session: SessionId;
   stopOnError: boolean;
+  settings?: SessionSettings;
 }
 
 export interface ExecResponse {
   results: StatementResult[];
   txOpen: boolean;
+  /** The connection was lost or closed when idle: its transaction and variables are gone. */
+  sessionReplaced?: boolean;
 }
 
 export interface SchemaColumn {
@@ -88,15 +103,8 @@ export interface SchemaTree {
   engine: EngineId;
   tables: SchemaTable[];
   views: SchemaView[];
-}
-
-export interface EngineAdapter {
-  id: EngineId;
-  open(datasetId: string): Promise<void>;
-  exec(req: ExecRequest): Promise<ExecResponse>;
-  schema(): Promise<SchemaTree>;
-  reset(datasetId: string): Promise<void>;
-  close(): Promise<void>;
+  /** Session A has an open transaction, so a reloaded page can show it. */
+  txOpen: boolean;
 }
 
 export interface HealthResponse {

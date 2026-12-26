@@ -30,7 +30,18 @@ function readGitSha(): string {
 }
 
 export default defineConfig({
-  plugins: [vue()],
+  plugins: [
+    vue(),
+    {
+      // Every browser that the app supports reads woff2.
+      name: 'woff2-only',
+      enforce: 'pre',
+      transform: (code, id) =>
+        id.includes('/@fontsource/')
+          ? code.replace(/, url\([^)]+\.woff\) format\('woff'\)/g, '')
+          : null,
+    },
+  ],
   define: {
     __APP_VERSION__: JSON.stringify(readAppVersion()),
     __GIT_SHA__: JSON.stringify(readGitSha()),
@@ -57,6 +68,6 @@ export default defineConfig({
     sourcemap: false,
     // The CSP (server/src/static.ts) has no data: in font-src, so small font
     // subsets must ship as files instead of being inlined as data: URIs.
-    assetsInlineLimit: (filePath) => (/\.woff2?$/.test(filePath) ? false : undefined),
+    assetsInlineLimit: (filePath) => (/\.woff2$/.test(filePath) ? false : undefined),
   },
 });

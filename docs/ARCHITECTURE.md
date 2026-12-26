@@ -6,9 +6,9 @@ SQL Scratchpad is a TypeScript monorepo (`pnpm` workspaces) with three packages 
 
 | Directory | Role |
 |---|---|
-| `shared/` | Engine-agnostic TypeScript contracts (`EngineAdapter`, `ExecRequest`, `ExecResponse`, `ImportRequest`, `ImportResponse`, `SchemaTree`, `DatasetMeta`). |
-| `server/` | Fastify 5 HTTP API, static SPA server, workspace manager, execution engine, SQL import engine, schema introspector, and janitor. |
-| `web/` | Vue 3 + Vite + CodeMirror 6 frontend SPA with virtualized result grid, schema tree, import modal, and `localStorage` state persistence. |
+| `shared/` | Engine-agnostic TypeScript contracts (`ExecRequest`, `ExecResponse`, `ImportRequest`, `ImportResponse`, `SchemaTree`, `DatasetMeta`). |
+| `server/` | Fastify 5 HTTP API, static SPA server, workspace manager, execution engine, SQL import and export engines, schema introspector, and janitor. |
+| `web/` | Vue 3 + Vite + CodeMirror 6 frontend SPA with virtualized result grid, schema tree, import and share dialogs, and `localStorage` state persistence. |
 | `db/` | MariaDB 11.4 LTS Dockerfile, conservative memory/safety configuration (`db/conf.d/sql-scratchpad.cnf`), and init scripts (`00-admin-user.sh`, `10-sample-library.sh`). |
 | `seeds/` | Sample dataset (`sample-library.sql`) in plain standard SQL, checked on MariaDB 11.4 by `pnpm seeds:verify`. |
 
@@ -39,11 +39,21 @@ SQL Scratchpad relies on MariaDB's own privilege system rather than regex sandbo
 3. Resource limits are attached directly to the MariaDB account: `MAX_USER_CONNECTIONS 3`, `MAX_QUERIES_PER_HOUR 100000`, `MAX_UPDATES_PER_HOUR 100000`, `MAX_STATEMENT_TIME 5`.
 4. If the API restarts, in-memory workspace credentials are lost and the janitor drops orphaned `ws_*` databases and users on startup; the browser automatically provisions a fresh workspace on the next 404.
 
+### Reloads and Closed Tabs
+
+The browser cannot say whether a page is being closed or reloaded, so leaving never deletes a workspace at once:
+
+1. Every page load makes a random page id (32 hex digits) and sends it as `x-page-id` with each request. The server keeps the last 8 ids per workspace. A page id is no credential; it only counts open pages.
+2. On `pagehide` the page sends a beacon to `/close` with its page id. When no page is left, the lifetime shrinks to `WORKSPACE_CLOSE_GRACE_MS` (**2 min**), and a timer drops the database and user when it ends.
+3. Any later request with the ownership cookie restores the normal lifetime. The absolute lifetime stays as it is.
+4. When a visitor or the server is at the workspace limit, the workspace that was left first makes room. A workspace with an open page is never taken.
+5. `GET …/schema` also reports `txOpen`, so a reloaded page can show that a transaction is still open.
+
 ### Workspace Ownership Cookie
 
-Knowing a `wsId` is not enough to use a workspace. On `POST /api/workspaces` the server sets an `HttpOnly; SameSite=Strict; Path=/api/workspaces/<wsId>` cookie named `sqlsp_ws` whose value is `base64url(HMAC-SHA256(key, wsId))`. The HMAC key is 32 random bytes generated at app start and kept only in API process memory (no env var, no file) — the same memory the workspace registry lives in, so a restart invalidates every cookie and drops every workspace together. The cookie carries `Secure` when the request is HTTPS (via `req.protocol` behind `TRUST_PROXY`) and a `Max-Age` capped at the workspace's absolute lifetime. Each workspace has its own cookie, scoped to its own path, so a second tab with its own workspace never overwrites the first one's cookie; `close` and `DELETE` expire it (`Max-Age=0`).
+Knowing a `wsId` is not enough to use a workspace. On `POST /api/workspaces` the server sets an `HttpOnly; SameSite=Strict; Path=/api/workspaces/<wsId>` cookie named `sqlsp_ws` whose value is `base64url(HMAC-SHA256(key, wsId))`. The HMAC key is 32 random bytes generated at app start and kept only in API process memory (no env var, no file) — the same memory the workspace registry lives in, so a restart invalidates every cookie and drops every workspace together. The cookie carries `Secure` when the request is HTTPS (via `req.protocol` behind `TRUST_PROXY`) and a `Max-Age` capped at the workspace's absolute lifetime. Each workspace has its own cookie, scoped to its own path, so a second tab with its own workspace never overwrites the first one's cookie; `DELETE` expires it (`Max-Age=0`), `close` does not, because a reload needs it again.
 
-A single pre-handler verifies the cookie with a timing-safe compare on all seven `:wsId` routes (`exec`, `import`, `reset`, `schema`, `kill`, `close`, `DELETE`). A missing, wrong, or another workspace's cookie returns exactly the same `404 WORKSPACE_NOT_FOUND` as an unknown `wsId`, so a leaked `wsId` reveals nothing. Because the cookie binds to the `wsId` rather than the client IP, a phone that changes networks keeps its workspace; the browser falls back to creating a new workspace on any `404`, the same path it already uses for an expired one.
+A single pre-handler verifies the cookie with a timing-safe compare on all eight `:wsId` routes (`exec`, `import`, `export`, `reset`, `schema`, `kill`, `close`, `DELETE`). A missing, wrong, or another workspace's cookie returns exactly the same `404 WORKSPACE_NOT_FOUND` as an unknown `wsId`, so a leaked `wsId` reveals nothing. Because the cookie binds to the `wsId` rather than the client IP, a phone that changes networks keeps its workspace; the browser falls back to creating a new workspace on any `404`, the same path it already uses for an expired one.
 
 ## Dataset Cloning
 
@@ -58,6 +68,8 @@ Template databases (`tpl_*`) are seeded once during container initialization. Cl
 `CREATE TABLE ... LIKE` is **never** used because MariaDB/MySQL drops foreign key constraints when cloning tables with `LIKE`.
 
 ## Execution and Import Engines
+
+Every table is InnoDB: the database image changes any other `ENGINE` in a `CREATE TABLE` (`enforce_storage_engine`), because nothing limits the memory of `MEMORY` tables.
 
 - **Pinned sessions (`A` and `B`):** each workspace maintains dedicated `mysql2/promise` connections as user `ws_<hex>` so `START TRANSACTION`, `SET SESSION`, temporary tables, and `@variables` persist across clicks. A per-session mutex returns `409 SESSION_BUSY` on concurrent execution.
 - **Statement splitting:** `dbgate-query-splitter` splits scripts with MySQL `DELIMITER` support and preserves 1-based start lines for editor error highlighting.
@@ -79,10 +91,45 @@ Template databases (`tpl_*`) are seeded once during container initialization. Cl
 | `POST /api/workspaces/:wsId/reset` | 10/h per key | Reset workspace to a dataset (kills/waits for busy sessions first) |
 | `POST /api/workspaces/:wsId/exec` | 256 KB, 60/min per key | Execute SQL on pinned session A or B |
 | `POST /api/workspaces/:wsId/import` | 6 MB, 20/h & 30 MB/h per key | Bulk-import a `.sql` script into the workspace |
-| `GET /api/workspaces/:wsId/schema` | 120/min per key | Introspect tables, columns, indexes, FKs, triggers, views |
+| `GET /api/workspaces/:wsId/export` | 20/h per key, 1 per workspace, 2 on the server, 75 s | Stream the workspace as a `.sql` file |
+| `GET /api/workspaces/:wsId/schema` | 120/min per key, 3 reads at a time (others wait up to 2 s) | Introspect tables, columns, indexes, FKs, triggers, views |
 | `POST /api/workspaces/:wsId/sessions/:session/kill` | 60/min per key | `KILL QUERY` on a running statement |
-| `POST /api/workspaces/:wsId/close` | 60/min per key, cookie-checked | Best-effort `sendBeacon` workspace close on `pagehide` (same teardown as `DELETE`) |
+| `POST /api/workspaces/:wsId/close` | 60/min per key, cookie-checked | `sendBeacon` on `pagehide`: this page has left. Starts the grace time when it was the last one |
 | `DELETE /api/workspaces/:wsId` | 60/min per key | Drop workspace database and user (kills/waits for busy sessions first) |
+
+## Sessions and Values
+
+- **Settings:** each `exec` carries the five switches of the Session panel (safe updates, `ONLY_FULL_GROUP_BY`, strict mode, isolation, autocommit), checked by the JSON schema. The server applies them once per connection, before the first statement of the visitor, so a manual `SET SESSION` stays in force. The 5 s statement limit is not one of them.
+- **Lost connections:** when a connection was closed after 10 idle minutes or was lost, the next answer has `sessionReplaced: true` and the app shows a notice.
+- **Values:** integers above 2^53 are sent as text. Values that MariaDB marks as binary are sent as text if they are valid UTF-8 without control characters, otherwise as `0x…`.
+- **Table lists** are read through the admin pool, 3 at a time. Requests for the same workspace share one read, but never across a reset.
+
+## Export
+
+`GET /api/workspaces/:wsId/export` streams one `.sql` file. It runs as the workspace's own user on a third connection, in a read-only consistent snapshot, so uncommitted changes of the sessions A and B are not in it.
+
+- **Order:** sequences, tables with data, functions and procedures, views (each after the views it reads, taken from the definition that the server stores), triggers. Triggers come last, so they do not fire for the exported rows. Views that no longer work are left out, and a comment gives their number.
+- **Short statements:** `MAX_STATEMENT_TIME` (5 s) also counts the time a `SELECT` waits for a slow reader. So each `SELECT` is read to its end first (about 512 KB) and sent after that. The next one continues at the position reached. `USE INDEX ()` reads in table order, which cannot change inside the snapshot, so tables without a primary key work too.
+- **Values:** numbers, dates and text as the server prints them, binary values as `0x…`, `FLOAT` through `DOUBLE` so that no digit is lost.
+- **End mark:** the last line is `-- Export complete`. After an error or the time limit it is `-- Export failed: …` with the reason, for example a locked table, and the browser saves nothing.
+- **Not included:** temporary tables, the old row versions of system-versioned tables, and events (a workspace cannot have any). A single row larger than 4 MB as SQL text cannot be imported here again (`max_allowed_packet`).
+- **Sequences** continue after the values that the server had reserved (`CACHE`, 1,000 by default), so numbers can be skipped. A short sequence without `CYCLE` can be used up in the copy.
+- A cancelled download, a reset or a delete ends the export and its connection at once.
+
+## Editor State in the Browser
+
+Tabs, history and settings are only in `localStorage` (`sql-scratchpad:v1`), never on the server. All windows of a browser use the same entry, so each window merges before it saves and when a `storage` event arrives (`web/src/utils/window-sync.ts`): per tab the newer edit wins, closed tabs are on a list so that a late window cannot bring them back, and the histories are joined. If you type in a tab that another window has changed in the meantime, your text goes to a new tab, so both texts stay.
+
+The workspace id, the dataset and the open-transaction mark belong together and have one time of change (`dbEdited`). The newest wins in all windows. A second time (`schemaEdited`) tells the other windows when to read the table list again. A window with a running query follows when the query ends.
+
+## Share Links
+
+`https://<host>/#q=1.<data>`: `1` is the version, and `<data>` is JSON, packed with gzip and base64url. The fields are `v`, `dataset`, `title`, `sql` and, with own tables, `setup` (an export file). It all happens in `web/src/utils/share-link.ts`; there is no route for it.
+
+- **Private:** browsers do not send the part after `#`, so no request and no log has it. The app removes it from the address bar after reading.
+- **Strict reading:** at most 1 MB unpacked, exactly these fields, a known version and a known dataset. Anything else gives one message and the app goes on.
+- **No surprise:** a dialog shows the title, the dataset and all SQL as plain text. Characters that are invisible or turn the reading direction are shown as `⟨U+202E⟩`. The text is split into blocks of at most 2,000 characters, and only those in view are laid out, because a long one can freeze a browser. **Open** adds an editor tab and runs nothing.
+- **Own tables** are loaded by the normal `POST …/import` with all its limits, as the visitor's own database user. This, or another dataset, replaces the database, so the dialog says so and offers the export first.
 
 ## Janitor
 

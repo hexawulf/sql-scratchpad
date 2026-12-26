@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import type { Pool } from 'mysql2/promise';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   IpHasher,
   buildApp,
@@ -547,6 +547,26 @@ describe('M8-lite hardening unit checks', () => {
     }
   });
 
+  it('GAP-004: the size of a table list is added up a few tables at a time', async () => {
+    const asked: string[][] = [];
+    const pool = {
+      query: (sql: string, values: string[]) => {
+        if (sql.startsWith('SELECT TABLE_NAME')) {
+          return Promise.resolve([
+            Array.from({ length: 500 }, (_, i) => ({ TABLE_NAME: `t${i}` })),
+          ]);
+        }
+        if (/information_schema\.COLUMNS/.test(sql))
+          asked.push(values.filter((v) => v !== 'ws_wide'));
+        return Promise.resolve([[{ bytes: String(asked.length * 1024 * 1024) }]]);
+      },
+    } as unknown as Pool;
+    await expect(introspectWorkspaceSchema(pool, 'ws_wide')).rejects.toMatchObject({
+      code: 'SCHEMA_TOO_LARGE',
+    });
+    expect(asked.map((names) => new Set(names).size)).toEqual([10, 10]);
+  });
+
   it('runs schema introspection on a single borrowed connection with per-db single-flight deduplication [LOGIC-004]', async () => {
     let getConnCalls = 0;
     let releasedCalls = 0;
@@ -582,6 +602,29 @@ describe('M8-lite hardening unit checks', () => {
     expect(getConnCalls).toBe(1);
     expect(releasedCalls).toBe(1);
     expect(maxConcurrentQueries).toBe(1);
+  });
+
+  it('a table list waits 2 seconds for a free slot, then says when to come back', async () => {
+    vi.useFakeTimers();
+    try {
+      let answer = (): void => {};
+      const stuck = new Promise<void>((r) => (answer = r));
+      const pool = {
+        getConnection: async () => ({ query: () => stuck.then(() => [[], []]), release: () => {} }),
+      } as unknown as Pool;
+      const reading = [1, 2, 3].map((n) => introspectWorkspaceSchema(pool, `ws_slot${n}`));
+      const late = introspectWorkspaceSchema(pool, 'ws_slot4');
+      const refused = expect(late).rejects.toMatchObject({ code: 'SCHEMA_BUSY', retryAfterSec: 2 });
+      await vi.advanceTimersByTimeAsync(1000);
+      const patient = introspectWorkspaceSchema(pool, 'ws_slot5');
+      await vi.advanceTimersByTimeAsync(1000);
+      await refused;
+      answer();
+      expect((await patient).database).toBe('ws_slot5');
+      await Promise.all(reading);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('sets hardened CSP and security headers on API responses and early 404/429 responses [WEB-002, WEB-003]', async () => {
@@ -853,5 +896,108 @@ describe('M8-lite hardening unit checks', () => {
     expect(logs).toContain('"event":"playground.denied"');
     expect(logs).toContain('"ruleId":"shutdown"');
     expect(logs).not.toContain(sqlCanary);
+  });
+
+  it('accepts the leave request of Firefox, and "null" from nobody else [WEB-002]', async () => {
+    const ctx = await buildApp({
+      config: loadConfig(BASE_ENV),
+      adminPool: makeMockPool(true),
+      staticDir,
+    });
+    try {
+      const close = async (site: string | undefined) => {
+        const res = await ctx.app.inject({
+          method: 'POST',
+          url: '/api/workspaces/aaaaaaaaaaaa/close',
+          headers: {
+            host: 'sql-scratchpad.example',
+            origin: 'null',
+            ...(site ? { 'sec-fetch-site': site } : {}),
+          },
+        });
+        return res.statusCode;
+      };
+      expect(await close('same-origin'), 'reaches the cookie check').toBe(404);
+      for (const site of ['cross-site', 'same-site', 'none', undefined]) {
+        expect(await close(site), String(site)).toBe(403);
+      }
+    } finally {
+      await ctx.app.close();
+    }
+  });
+
+  it('limits requests for pages and files, and for paths that do not exist [API-004]', async () => {
+    const ctx = await buildApp({
+      config: loadConfig(BASE_ENV),
+      adminPool: makeMockPool(true),
+      staticDir,
+    });
+    try {
+      const get = async (url: string, remoteAddress: string) =>
+        (await ctx.app.inject({ method: 'GET', url, remoteAddress })).statusCode;
+      const codes: number[] = [];
+      for (let i = 0; i < 601; i += 1) codes.push(await get('/', '198.51.100.61'));
+      expect(codes.slice(0, 600).every((code) => code === 200)).toBe(true);
+      expect(codes[600]).toBe(429);
+      expect(await get('/api/nothing', '198.51.100.61')).toBe(429);
+      expect(await get('/', '198.51.100.62')).toBe(200);
+      expect(await get('/api/nothing', '198.51.100.62')).toBe(404);
+    } finally {
+      await ctx.app.close();
+    }
+  });
+
+  it('refuses settings that would do the opposite of what they say [INFRA-105, INFRA-106, INFRA-107]', () => {
+    const maintenance = (value: string) => loadConfig({ ...BASE_ENV, MAINTENANCE: value });
+    for (const on of ['1', 'true', 'yes', 'on', 'ON', '1 ']) {
+      expect(maintenance(on).MAINTENANCE, on).toBe(true);
+    }
+    for (const off of ['', '0', 'false', 'no', 'off']) {
+      expect(maintenance(off).MAINTENANCE, off).toBe(false);
+    }
+    expect(() => maintenance('enabled')).toThrow(/MAINTENANCE/);
+    for (const name of [
+      'WORKSPACE_CLOSE_GRACE_MS',
+      'JANITOR_INTERVAL_MS',
+      'EXEC_TIMEOUT_MS',
+      'IMPORT_TIMEOUT_MS',
+      'EXPORT_TIMEOUT_MS',
+    ]) {
+      expect(() => loadConfig({ ...BASE_ENV, [name]: '2592000000' }), name).toThrow(name);
+    }
+    for (const everybody of ['0.0.0.0/0', '0.0.0.0/1,128.0.0.0/1', '::/0', '::/1']) {
+      expect(() => parseTrustProxy(everybody), everybody).toThrow();
+    }
+    expect(parseTrustProxy('10.0.0.0/8, fd00::/16')).toHaveLength(2);
+  });
+
+  it('says once when a proxy is not in TRUST_PROXY [INFRA-104]', async () => {
+    const logs = async (trustProxy: string): Promise<number> => {
+      const chunks: string[] = [];
+      const logStream = new PassThrough();
+      logStream.on('data', (chunk: Buffer) => chunks.push(chunk.toString('utf8')));
+      const ctx = await buildApp({
+        config: loadConfig({ ...BASE_ENV, LOG_LEVEL: 'info', TRUST_PROXY: trustProxy }),
+        adminPool: makeMockPool(true),
+        staticDir,
+        logStream,
+      });
+      try {
+        for (let i = 0; i < 3; i += 1) {
+          await ctx.app.inject({
+            method: 'GET',
+            url: '/api/datasets',
+            remoteAddress: '198.51.100.7',
+            headers: { 'x-forwarded-for': '203.0.113.5' },
+          });
+        }
+      } finally {
+        await ctx.app.close();
+      }
+      return chunks.join('').split('config.proxy_not_trusted').length - 1;
+    };
+    expect(await logs('')).toBe(1);
+    expect(await logs('198.51.100.9')).toBe(1);
+    expect(await logs('198.51.100.7')).toBe(0);
   });
 });

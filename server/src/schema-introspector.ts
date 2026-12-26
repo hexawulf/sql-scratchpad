@@ -50,27 +50,111 @@ interface ViewRow extends RowDataPacket {
   VIEW_DEFINITION: string | null;
 }
 
+/** What information_schema knows; the route adds the session state. */
+export type SchemaObjects = Omit<SchemaTree, 'txOpen'>;
+
 function normalizeColumnKey(key: string): SchemaColumn['key'] {
   if (key === 'PRI' || key === 'UNI' || key === 'MUL') return key;
   return '';
 }
 
 const MAX_CONCURRENT_INTROSPECTIONS = 3;
+const MAX_WAIT_MS = 2000;
+/** About 10,000 columns. Reading a list takes many times its size in memory. */
+const MAX_LIST_BYTES = 2 * 1024 * 1024;
+const TABLES_PER_CHECK = 10;
+
+export const schemaBusy = (): ApiError =>
+  new ApiError(503, 'SCHEMA_BUSY', 'The server is busy reading table lists.', 2);
+
 let activeIntrospections = 0;
-const inFlightByDb = new Map<string, Promise<SchemaTree>>();
+const waiting: Array<() => void> = [];
+const inFlight = new Map<string, Promise<SchemaObjects>>();
+
+/** Resolves when one of the slots is free. Visitors are served in the order they came. */
+async function takeSlot(): Promise<void> {
+  if (activeIntrospections < MAX_CONCURRENT_INTROSPECTIONS) {
+    activeIntrospections += 1;
+    return;
+  }
+  await new Promise<void>((resolve, reject) => {
+    const next = (): void => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      waiting.splice(waiting.indexOf(next), 1);
+      reject(schemaBusy());
+    }, MAX_WAIT_MS);
+    waiting.push(next);
+  });
+}
+
+function releaseSlot(): void {
+  const next = waiting.shift();
+  if (next)
+    next(); // takes over the slot
+  else activeIntrospections -= 1;
+}
+
+/**
+ * Empty tables take no storage, so only this limits how many names a visitor can make. It looks at a few
+ * tables at a time: for 500,000 columns at once the database itself has not enough memory.
+ */
+async function checkListSize(conn: Pick<Pool, 'query'>, database: string): Promise<void> {
+  let bytes = 0;
+  const add = async (parts: string[], values: string[]): Promise<void> => {
+    const [rows] = await conn.query<(RowDataPacket & { bytes: string | null })[]>(
+      `SELECT SUM(n) AS bytes FROM (${parts.join(' UNION ALL ')}) AS parts`,
+      values,
+    );
+    bytes += Number(rows[0]?.bytes ?? 0);
+    if (bytes <= MAX_LIST_BYTES) return;
+    const message = 'Your database has too many tables and columns to list them here.';
+    throw new ApiError(422, 'SCHEMA_TOO_LARGE', message);
+  };
+  await add(
+    [
+      'SELECT SUM(80 + LENGTH(TABLE_NAME)) AS n FROM information_schema.TABLES WHERE TABLE_SCHEMA = ?',
+      'SELECT SUM(LENGTH(TRIGGER_NAME)) FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = ?',
+      'SELECT SUM(LENGTH(VIEW_DEFINITION)) FROM information_schema.VIEWS WHERE TABLE_SCHEMA = ?',
+    ],
+    [database, database, database],
+  );
+  const [tables] = await conn.query<BaseTableRow[]>(
+    'SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = ?',
+    [database],
+  );
+  const perTable = [
+    `SELECT SUM(100 + LENGTH(COLUMN_NAME) + LENGTH(COLUMN_TYPE) + IFNULL(LENGTH(COLUMN_DEFAULT), 0)) AS n
+     FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?`,
+    `SELECT SUM(50 + LENGTH(INDEX_NAME) + LENGTH(COLUMN_NAME))
+     FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?`,
+    `SELECT SUM(100 + LENGTH(CONSTRAINT_NAME) + 2 * LENGTH(COLUMN_NAME))
+     FROM information_schema.KEY_COLUMN_USAGE WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?`,
+  ];
+  for (let i = 0; i < tables.length; i += TABLES_PER_CHECK) {
+    const some = tables.slice(i, i + TABLES_PER_CHECK);
+    await add(
+      some.flatMap(() => perTable),
+      some.flatMap((table) => perTable.flatMap(() => [database, table.TABLE_NAME])),
+    );
+  }
+}
 
 async function runIntrospectionOnSingleConnection(
   adminPool: Pool,
   database: string,
-): Promise<SchemaTree> {
+): Promise<SchemaObjects> {
   const conn: PoolConnection | null =
     typeof adminPool.getConnection === 'function' ? await adminPool.getConnection() : null;
   const queryable = conn ?? adminPool;
   try {
+    await checkListSize(queryable, database);
     const [tableRows] = await queryable.query<BaseTableRow[]>(
       `SELECT TABLE_NAME
        FROM information_schema.TABLES
-       WHERE TABLE_SCHEMA = ? AND TABLE_TYPE = 'BASE TABLE'
+       WHERE TABLE_SCHEMA = ? AND TABLE_TYPE IN ('BASE TABLE', 'SYSTEM VERSIONED')
        ORDER BY TABLE_NAME`,
       [database],
     );
@@ -218,29 +302,25 @@ async function runIntrospectionOnSingleConnection(
   }
 }
 
-export async function introspectWorkspaceSchema(
+/** Requests for the same database share one read, but not across a reset (`version`). */
+export function introspectWorkspaceSchema(
   adminPool: Pool,
   database: string,
-): Promise<SchemaTree> {
-  const existing = inFlightByDb.get(database);
-  if (existing) {
-    return existing;
-  }
+  version = 0,
+): Promise<SchemaObjects> {
+  const key = `${database}:${version}`;
+  const existing = inFlight.get(key);
+  if (existing) return existing;
 
-  if (activeIntrospections >= MAX_CONCURRENT_INTROSPECTIONS) {
-    throw new ApiError(
-      503,
-      'SCHEMA_BUSY',
-      'Schema introspection is temporarily busy; please retry shortly',
-      2,
-    );
-  }
-
-  activeIntrospections += 1;
-  const promise = runIntrospectionOnSingleConnection(adminPool, database).finally(() => {
-    inFlightByDb.delete(database);
-    activeIntrospections = Math.max(0, activeIntrospections - 1);
-  });
-  inFlightByDb.set(database, promise);
+  const read = async (): Promise<SchemaObjects> => {
+    await takeSlot();
+    try {
+      return await runIntrospectionOnSingleConnection(adminPool, database);
+    } finally {
+      releaseSlot();
+    }
+  };
+  const promise = read().finally(() => inFlight.delete(key));
+  inFlight.set(key, promise);
   return promise;
 }

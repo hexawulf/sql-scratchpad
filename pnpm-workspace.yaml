@@ -6,6 +6,12 @@ packages:
 allowBuilds:
   esbuild: false
 
+# A stolen package is usually found within days, so nothing younger than two days gets in, and no
+# version that was published with weaker proof than the ones before it. This also checks the lockfile.
+# For an urgent security fix, name the package and version in minimumReleaseAgeExclude.
+minimumReleaseAge: 2880
+trustPolicy: no-downgrade
+
 # Dependabot alerts (dev-only chain: @vue/test-utils -> js-beautify 2.0.3).
 # js-beautify still pins glob ^13 and editorconfig ^3 (minimatch ~10).
 overrides:

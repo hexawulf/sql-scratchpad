@@ -4,6 +4,57 @@ All notable changes to SQL Scratchpad are documented in this file.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-27
+
+Your database survives a reload, you can export it as a `.sql` file and share a query as a link. A second security audit closes several ways to stop the server. Update both images together: `0xwulf/sql-scratchpad-db` has new limits for memory and disk, and existing data stays.
+
+### Added
+
+- **Export .sql:** download the whole workspace as one file that loads here and in the `mariadb` client: tables with data, sequences, functions, procedures, views and triggers, without `DEFINER` clauses. A file that is not complete is never saved. The toolbar and the phone menu now have the groups Query and Database.
+- **Share:** a link to your query, with your tables and data if you like. Everything is in the part of the link after `#`, which a browser never sends, so the server neither stores nor sees it. Opening a link first shows the complete SQL. Nothing runs until you press Run, and the app warns before your own database is replaced. A link has at most 8,000 characters.
+
+### Fixed
+
+- **A reload no longer deletes your database.** Tables, data, temporary tables, `@variables` and an open transaction are still there after F5, and closing one of two tabs no longer takes the database away from the other. Once the last page is gone, the workspace is dropped after a grace time of 2 minutes (`WORKSPACE_CLOSE_GRACE_MS`). A workspace that nobody has open also makes room when a visitor or the server is at its workspace limit.
+- **An import no longer changes text that contains `DEFINER=…`.** The clause was also removed from string values, names and comments of views, triggers and routines.
+- **The app stays inside its memory limit.** Node sized its heap by the memory of the host, so the 192 MB container could be killed under load. The image now starts Node with fixed heap limits.
+- **The Session switches do what they show.** After Reset DB, ten idle minutes or in a new workspace, Safe Update Mode and the other switches were shown as set but were not. The server now applies them to every new database connection, and the app says when a new one has replaced the old: open transactions, temporary tables and `@variables` are gone then.
+- **Large integers keep all their digits.** Values above 2^53 were rounded, for example `9007199254740993`. Sorting a result compares `BIGINT` and `DECIMAL` values by all digits too.
+- **Binary values are shown as `0x…`** when they are not readable text, and `BIT` columns always.
+- **A table preview or a History entry no longer replaces your query.** Previews share one tab of their own, until you edit it. A History entry opens in a new tab, unless the current one is empty or unchanged.
+- **Each editor tab has its own undo history, selection and scroll position.** Undo could bring text from one tab into another.
+- **Many visitors at once all get their table list.** A request waits up to 2 seconds for its turn, the browser asks again up to 3 times, and a list that could not be read is no longer shown as `Tables (0)`. A list that was read before a reset is not shown after it. Tables with system versioning are in the list.
+- **Two windows keep each other's text.** The window that saved last replaced the tabs and the history of the other one. Now new, changed and closed tabs, the history, the settings, the dataset and the table list follow in all windows. If you type in the same tab in two windows, each text gets a tab of its own.
+- **`CALL` shows the rows of a procedure.** It failed with an internal error message before. If a procedure returns more than one result, the first one is shown, with a note.
+- The red error mark goes away when the statement works the next time.
+- Labels for foreign keys, datasets and file sizes have enough contrast in both themes (WCAG 2.1 AA).
+- Messages say "try again in 45 seconds" when it is less than a minute.
+- **An import into a fresh workspace checks the script first.** A refused script emptied the database before.
+- **More than eight open tabs keep their database.** Closing the newer ones could take it away from the oldest.
+- **Leaving the page works in Firefox.** Its leave request was refused, so the database stayed for up to 2 hours.
+
+### Security
+
+These come from a second full audit of the code, the images and the release process.
+
+- **Prepared scripts and large answers need much less time and memory.** Splitting a prepared script took minutes, a script that starts with `DELIMITER` was not counted before it was read, and warnings and column names did not count towards the 5 MB of an answer.
+- **All answers of a visitor count together.** Many at the same time needed more memory than the app has. There is room for two large ones for each visitor and three on the server; a result that does not fit is cut off, as before with one over 5 MB. When large answers of others fill the server, small results still arrive, and a result without room gives a message instead of an empty table.
+- **One visitor runs at most 4 queries at the same time.** More of them wait for up to 5 seconds. Twelve at once, each with rows of almost 5 MB, could stop the app.
+- **A row above 5 MB is refused.** Before, one such query or export could stop the app. The session starts anew after it.
+- **A database with about 10,000 columns or more has no table list.** The app says so instead of running out of memory. Queries, import and export still work.
+- **One visitor can no longer block imports or exports for everybody.** An interrupted import gives its place back, a visitor has one export at a time, and whoever does not read large answers has to wait.
+- **The list of refused statements reads quoted names and version comments like MariaDB does.** MariaDB's own rights stopped these statements before, too.
+- **A shared query shows exactly what will run.** The preview has the real line ends, marks long gaps and invisible characters, and a second link cannot replace the first one just before you press Open.
+- **Raised session buffers, `MEMORY` tables and temporary tables can no longer use up the memory or disk of the database.** The database image caps the buffers of a session, and temporary tables together have 512 MB. Every table is InnoDB now: a `CREATE TABLE` with another `ENGINE` works, but the table is InnoDB. The SQL mode `NO_ENGINE_SUBSTITUTION` is no longer on by default.
+- Requests for pages and files have a limit of 600 per minute for each address.
+- **Self-hosting:** the app does not start with a setting that would do the opposite of what it says, for example a `TRUST_PROXY` range that trusts everyone or an unknown value for `MAINTENANCE`. It logs a warning when it gets proxy headers from an address it does not trust.
+- The image contains only the server: no test code, source maps or Yarn.
+- **Release process:** all build helpers are pinned, new package versions wait two days, and CI starts the production compose file and checks the settings and rights of the database image. The documented command to check an image now names the release workflow too.
+
+### Dependencies
+
+- Runtime: `vue` 3.5.48, `@codemirror/view` 6.44.5, `@tanstack/vue-virtual` 3.14.4, `@fastify/rate-limit` 11.3.1. The rest are development tools, and pnpm 12.31.0.
+
 ## [0.5.3] - 2026-12-25
 
 Dependency security release. No API or schema change. Both images are published as 0.5.3; `0xwulf/sql-scratchpad-db` is a rebuild of the same MariaDB 11.4.14 with a fresh OS-package layer.

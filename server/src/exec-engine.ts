@@ -5,16 +5,19 @@ interface RichSplitItem {
   text: string;
   trimStart: { position: number; line: number; column: number };
 }
-import type { FieldPacket, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
+import type { Connection, FieldPacket, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import type {
   ColumnMeta,
   ExecRequest,
   ExecResponse,
+  SessionSettings,
   StatementResult,
   StatementWarning,
 } from '@sql-scratchpad/shared';
 import type { FastifyBaseLogger } from 'fastify';
+import { AnswerMemory, jsonBytes, type Answer } from './answer-memory.js';
 import type { AppConfig } from './config.js';
+import { dropFinishedColumns, isRowTooLarge } from './db.js';
 import { ApiError } from './errors.js';
 import type { IpHasher } from './logger.js';
 import type { WorkspaceManager } from './workspace-manager.js';
@@ -24,10 +27,27 @@ export interface SplitStatement {
   startLine: number;
 }
 
+/** The start of a comment that MariaDB runs, for every version or from one version on. */
+const VERSION_COMMENT_RE = /\/\*(M?)!(\d{5,6})?/y;
+const UNKNOWN_VERSION = ' \0VERSION ';
+
+/** Undefined for 11.4.1 to 11.4.99, which depends on the patch level of the server. */
+function serverRuns(version: number, onlyMariaDb: boolean): boolean | undefined {
+  // MariaDB leaves out what is meant for MySQL 5.7 to 9.
+  if (!onlyMariaDb && version >= 50700 && version <= 99999) return false;
+  if (version > 110400 && version <= 110499) return undefined;
+  return version <= 110400;
+}
+
 /**
  * Strip SQL comments and string literals (replacing them with spaces) for safe denylist inspection.
+ * With `ansiQuotes`, "x" is a name and not a string.
  */
-export function stripCommentsAndLiterals(sql: string, backslashEscapes = true): string {
+export function stripCommentsAndLiterals(
+  sql: string,
+  backslashEscapes = true,
+  ansiQuotes = false,
+): string {
   const parts: string[] = [];
   let segStart = 0;
   let i = 0;
@@ -66,19 +86,19 @@ export function stripCommentsAndLiterals(sql: string, backslashEscapes = true): 
     // Block comment /* ... */ (keep executable /*! ... */ and MariaDB /*M! ... */ inspectable)
     if (ch === '/' && next === '*') {
       flushUpTo(i);
-      if (i + 2 < n && sql[i + 2] === '!') {
-        // Conditional comment: inspect inner tokens
-        i += 3;
-        while (i < n && /[0-9]/.test(sql[i]!)) i += 1;
-        parts.push(' ');
-        segStart = i;
-        continue;
-      }
-      if (i + 3 < n && sql[i + 2] === 'M' && sql[i + 3] === '!') {
-        // MariaDB-specific executable comment /*M!NNNNN ... */: inspect inner tokens
-        i += 4;
-        while (i < n && /[0-9]/.test(sql[i]!)) i += 1;
-        parts.push(' ');
+      VERSION_COMMENT_RE.lastIndex = i;
+      const versioned = VERSION_COMMENT_RE.exec(sql);
+      if (versioned) {
+        i += versioned[0].length;
+        const runs = serverRuns(Number(versioned[2] ?? 0), versioned[1] === 'M');
+        parts.push(runs === undefined ? UNKNOWN_VERSION : ' ');
+        // What the server runs stays inspectable. The rest is a comment, with one more inside.
+        for (let depth = runs === false ? 1 : 0; depth > 0 && i < n;) {
+          if (sql.startsWith('*/', i)) depth -= 1;
+          else if (depth === 1 && sql.startsWith('/*', i)) depth += 1;
+          else i -= 1;
+          i += 2;
+        }
         segStart = i;
         continue;
       }
@@ -102,13 +122,13 @@ export function stripCommentsAndLiterals(sql: string, backslashEscapes = true): 
     }
 
     // Backtick-quoted identifier (`` doubles literal backtick; backslash is NOT an escape)
-    if (ch === '`') {
+    if (ch === '`' || (ansiQuotes && ch === '"')) {
       flushUpTo(i);
       const start = i + 1;
       i += 1;
       while (i < n) {
-        if (sql[i] === '`') {
-          if (i + 1 < n && sql[i + 1] === '`') {
+        if (sql[i] === ch) {
+          if (i + 1 < n && sql[i + 1] === ch) {
             i += 2;
             continue;
           }
@@ -117,7 +137,7 @@ export function stripCommentsAndLiterals(sql: string, backslashEscapes = true): 
         i += 1;
       }
       const inner = sql.slice(start, i);
-      if (i < n && sql[i] === '`') i += 1;
+      if (i < n && sql[i] === ch) i += 1;
       // Preserve simple alphanumeric identifiers (needed for `USE \`db\`` check); neutralize complex ones
       parts.push(/^[A-Za-z0-9_$-]+$/.test(inner) ? `\`${inner}\`` : ' ');
       segStart = i;
@@ -212,157 +232,93 @@ function stripLeadingNonConditionalComments(sql: string): {
 
 const MAX_DELIMITER_LENGTH = 16;
 
-function validateCustomDelimiters(sql: string): boolean {
-  const n = sql.length;
-  let pos = 0;
-  let sawDelimiterDirective = false;
-  while (pos < n) {
-    let lineEnd = sql.indexOf('\n', pos);
-    if (lineEnd === -1) lineEnd = n;
-    let i = pos;
-    while (i < lineEnd) {
-      const ch = sql[i]!;
-      if (ch === ' ' || ch === '\t' || ch === '\r') {
-        i += 1;
-        continue;
-      }
-      if (ch === '/' && i + 1 < lineEnd && sql[i + 1] === '*') {
-        const closeIdx = sql.indexOf('*/', i + 2);
-        if (closeIdx === -1 || closeIdx + 2 > lineEnd) break;
-        i = closeIdx + 2;
-        continue;
-      }
-      break;
-    }
-    if (
-      lineEnd - i >= 10 &&
-      (sql[i] === 'D' || sql[i] === 'd') &&
-      sql.slice(i, i + 9).toUpperCase() === 'DELIMITER' &&
-      (sql[i + 9] === ' ' || sql[i + 9] === '\t')
-    ) {
-      sawDelimiterDirective = true;
-      const rawToken = sql
-        .slice(i + 10, lineEnd)
-        .replace(/\r$/, '')
-        .trim();
-      if (rawToken.length > MAX_DELIMITER_LENGTH) {
-        throw new ApiError(
-          400,
-          'INVALID_DELIMITER',
-          `DELIMITER exceeds maximum allowed length of ${MAX_DELIMITER_LENGTH} characters`,
-        );
-      }
-      for (let k = 0; k < rawToken.length; k += 1) {
-        const code = rawToken.charCodeAt(k);
-        if (code < 0x20 || code === 0x7f) {
-          throw new ApiError(
-            400,
-            'INVALID_DELIMITER',
-            'DELIMITER must not contain control characters',
-          );
-        }
-      }
-    }
-    pos = lineEnd + 1;
-  }
-  return sawDelimiterDirective;
-}
+/** The same line as in dbgate-query-splitter. */
+const DELIMITER_LINE_RE = /DELIMITER[ \t]+([^\n]+)/iy;
 
 /**
- * Fast O(N) statement-count pre-check for standard semicolon-delimited scripts (no custom DELIMITER)
- * that rejects scripts exceeding `maxStatements` before invoking dbgate-query-splitter.
+ * One pass over a script with the rules of dbgate-query-splitter, before the splitter gets it.
+ * The splitter keeps an object for every piece, so there must not be more than the server can hold.
  */
-function enforceStatementCountPrecheck(sql: string, maxStatements: number): void {
+function checkScript(sql: string, maxStatements = Infinity): void {
   const n = sql.length;
+  let delimiter = ';';
   let i = 0;
-  let count = 0;
+  let statements = 0;
+  let onlyComments = 0;
   let hasToken = false;
+  let hasComment = false;
+  let dataOnLine = false;
 
-  while (i < n) {
-    const ch = sql[i]!;
-    const next = i + 1 < n ? sql[i + 1] : '';
-
-    if (ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n') {
-      i += 1;
-      continue;
-    }
-    if (ch === '-' && next === '-' && (i + 2 >= n || /\s/.test(sql[i + 2]!))) {
-      const nl = sql.indexOf('\n', i + 2);
-      i = nl === -1 ? n : nl + 1;
-      continue;
-    }
-    if (ch === '#') {
-      const nl = sql.indexOf('\n', i + 1);
-      i = nl === -1 ? n : nl + 1;
-      continue;
-    }
-    if (ch === '/' && next === '*') {
-      if (sql[i + 2] === '!' || (sql[i + 2] === 'M' && sql[i + 3] === '!')) {
-        hasToken = true;
-      }
-      const close = sql.indexOf('*/', i + 2);
-      i = close === -1 ? n : close + 2;
-      continue;
-    }
-    if (ch === "'" || ch === '"' || ch === '`') {
-      hasToken = true;
-      const quote = ch;
-      i += 1;
-      while (i < n) {
-        if (quote !== '`' && sql[i] === '\\' && i + 1 < n) {
-          i += 2;
-          continue;
-        }
-        if (sql[i] === quote) {
-          if (i + 1 < n && sql[i + 1] === quote) {
-            i += 2;
-            continue;
-          }
-          i += 1;
-          break;
-        }
-        i += 1;
-      }
-      continue;
-    }
-    if (ch === ';') {
-      if (hasToken) {
-        count += 1;
-        hasToken = false;
-        if (count > maxStatements) {
-          throw new ApiError(
-            400,
-            'TOO_MANY_STATEMENTS',
-            `Script exceeds the limit of ${maxStatements} statements.`,
-          );
-        }
-      }
-      i += 1;
-      continue;
-    }
-    hasToken = true;
-    i += 1;
-  }
-  if (hasToken) {
-    count += 1;
-    if (count > maxStatements) {
+  const endPiece = (): void => {
+    if (hasToken) statements += 1;
+    else if (hasComment) onlyComments += 1;
+    hasToken = false;
+    hasComment = false;
+    if (statements > maxStatements || onlyComments > maxStatements) {
       throw new ApiError(
         400,
         'TOO_MANY_STATEMENTS',
         `Script exceeds the limit of ${maxStatements} statements.`,
       );
     }
+  };
+
+  while (i < n) {
+    const ch = sql[i]!;
+    if (ch === "'" || ch === '"' || ch === '`') {
+      i += 1;
+      while (i < n && sql[i] !== ch) i += ch !== '`' && sql[i] === '\\' ? 2 : 1;
+      i += 1;
+      hasToken = dataOnLine = true;
+    } else if (ch === delimiter[0] && sql.startsWith(delimiter, i)) {
+      endPiece();
+      i += delimiter.length;
+    } else if (ch === '\n') {
+      dataOnLine = false;
+      i += 1;
+    } else if (ch === ' ' || ch === '\t' || ch === '\r') {
+      i += 1;
+    } else if ((ch === '-' && sql[i + 1] === '-') || (ch === '/' && sql[i + 1] === '*')) {
+      if (sql.startsWith('/*!', i) || sql.startsWith('/*M!', i)) hasToken = true;
+      const close = ch === '-' ? sql.indexOf('\n', i) : sql.indexOf('*/', i + 2) + 2;
+      i = close < i + 2 ? n : close;
+      hasComment = dataOnLine = true;
+    } else {
+      DELIMITER_LINE_RE.lastIndex = i;
+      const line = dataOnLine ? null : DELIMITER_LINE_RE.exec(sql);
+      if (line) {
+        endPiece();
+        delimiter = checkDelimiter(line[1]!.trim());
+        i += line[0].length;
+      } else {
+        hasToken = dataOnLine = true;
+        i += 1;
+      }
+    }
   }
+  endPiece();
+}
+
+function checkDelimiter(delimiter: string): string {
+  if (delimiter.length > MAX_DELIMITER_LENGTH) {
+    throw new ApiError(
+      400,
+      'INVALID_DELIMITER',
+      `DELIMITER exceeds maximum allowed length of ${MAX_DELIMITER_LENGTH} characters`,
+    );
+  }
+  // eslint-disable-next-line no-control-regex
+  if (/[\0-\x1f\x7f]/.test(delimiter)) {
+    throw new ApiError(400, 'INVALID_DELIMITER', 'DELIMITER must not contain control characters');
+  }
+  return delimiter;
 }
 
 export function splitMariaDbStatements(sql: string, maxStatements?: number): SplitStatement[] {
   // Strip UTF-8 BOM before splitting so dbgate-query-splitter does not treat it
   // as a data token on line 1 (which would break line-1 DELIMITER directives).
   const normalized = sql.charCodeAt(0) === 0xfeff ? sql.slice(1) : sql;
-  const hasCustomDelimiter = validateCustomDelimiters(normalized);
-  if (maxStatements !== undefined && !hasCustomDelimiter) {
-    enforceStatementCountPrecheck(normalized, maxStatements);
-  }
+  checkScript(normalized, maxStatements);
   const items = splitQuery(normalized, {
     ...mysqlSplitterOptions,
     returnRichInfo: true,
@@ -383,9 +339,17 @@ export function splitMariaDbStatements(sql: string, maxStatements?: number): Spl
   return result;
 }
 
-type DenylistRule =
-  | { id: string; pattern: RegExp; message: string }
-  | { id: string; test: (cleaned: string) => boolean; message: string };
+/** `quoted`: the rule also has to find names in quotes. */
+type DenylistRule = { id: string; message: string; quoted?: boolean } & (
+  { pattern: RegExp } | { test: (cleaned: string) => boolean }
+);
+
+/** A call of one of these functions, also as `name`(…), but not a table with that name. */
+const callOf = (names: string): RegExp =>
+  new RegExp(
+    `\\b(?:${names})\\s*\\(|(?<!\\b(?:TABLE|EXISTS|INTO|REFERENCES|VIEW|INDEX|KEY)\\s+)\`(?:${names})\`\\s*\\(`,
+    'i',
+  );
 
 const DENYLIST_RULES: DenylistRule[] = [
   {
@@ -446,7 +410,8 @@ const DENYLIST_RULES: DenylistRule[] = [
   },
   {
     id: 'benchmark',
-    pattern: /\bBENCHMARK\s*\(/i,
+    pattern: callOf('BENCHMARK'),
+    quoted: true,
     message: 'Not available in the playground: BENCHMARK() is disabled.',
   },
   {
@@ -457,7 +422,8 @@ const DENYLIST_RULES: DenylistRule[] = [
   },
   {
     id: 'advisory_lock',
-    pattern: /\b(?:GET_LOCK|RELEASE_LOCK|RELEASE_ALL_LOCKS|IS_FREE_LOCK|IS_USED_LOCK)\s*\(/i,
+    pattern: callOf('GET_LOCK|RELEASE_LOCK|RELEASE_ALL_LOCKS|IS_FREE_LOCK|IS_USED_LOCK'),
+    quoted: true,
     message: 'Not available in the playground: server-global advisory lock functions are disabled.',
   },
   {
@@ -469,7 +435,8 @@ const DENYLIST_RULES: DenylistRule[] = [
   {
     id: 'global_information_schema',
     pattern:
-      /\binformation_schema\s*\.\s*(?:GLOBAL_STATUS|GLOBAL_VARIABLES|PLUGINS|ALL_PLUGINS)\b/i,
+      /\binformation_schema`?\s*\.\s*`?(?:GLOBAL_STATUS|GLOBAL_VARIABLES|PLUGINS|ALL_PLUGINS)\b/i,
+    quoted: true,
     message:
       'Not available in the playground: global server metadata tables in information_schema are disabled.',
   },
@@ -477,6 +444,12 @@ const DENYLIST_RULES: DenylistRule[] = [
     id: 'data_directory',
     pattern: /\b(?:DATA|INDEX)\s+DIRECTORY\b/i,
     message: 'Not available in the playground: DATA DIRECTORY / INDEX DIRECTORY is disabled.',
+  },
+  {
+    id: 'version_comment',
+    test: (cleaned) => cleaned.includes(UNKNOWN_VERSION),
+    message:
+      'Not available in the playground: comments for a patch level of MariaDB 11.4 (/*!1104xx … */).',
   },
 ];
 
@@ -510,13 +483,14 @@ export function checkDenylistDetail(
   sql: string,
   workspaceDb: string,
 ): { ruleId: string; message: string } | null {
-  const defaultHit = checkCleanedDenylist(stripCommentsAndLiterals(sql, true), workspaceDb);
-  if (defaultHit) return defaultHit;
-
-  // Also inspect under NO_BACKSLASH_ESCAPES semantics when backslashes are present
-  if (sql.includes('\\')) {
-    const noBsHit = checkCleanedDenylist(stripCommentsAndLiterals(sql, false), workspaceDb);
-    if (noBsHit) return noBsHit;
+  // The sql_mode decides whether \\ escapes and whether "x" is a name, so look at every reading.
+  for (const backslashEscapes of sql.includes('\\') ? [true, false] : [true]) {
+    const hit = checkCleanedDenylist(stripCommentsAndLiterals(sql, backslashEscapes), workspaceDb);
+    if (hit) return hit;
+    if (!sql.includes('"')) continue;
+    const names = stripCommentsAndLiterals(sql, backslashEscapes, true);
+    const rule = DENYLIST_RULES.find((r) => r.quoted && 'pattern' in r && r.pattern.test(names));
+    if (rule) return { ruleId: rule.id, message: rule.message };
   }
 
   return null;
@@ -574,14 +548,33 @@ export function formatColumnType(field: FieldPacket): string {
   return MYSQL_TYPE_NAMES[code] ?? `TYPE_${code}`;
 }
 
-function normalizeCellValue(val: unknown): unknown {
+const utf8Decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+const CONTROL_CHARS_RE = /[\0-\x08\x0b\x0c\x0e-\x1f\x7f]/; // eslint-disable-line no-control-regex
+
+function toHex(val: Buffer): string {
+  return `0x${val.toString('hex').toUpperCase()}`;
+}
+
+/** MariaDB also marks ordinary text as binary, so only what is not readable becomes 0x… */
+function binaryToText(val: Buffer): string {
+  try {
+    const text = utf8Decoder.decode(val);
+    if (!CONTROL_CHARS_RE.test(text)) return text;
+  } catch {
+    // Not UTF-8
+  }
+  return toHex(val);
+}
+
+function normalizeCellValue(val: unknown, type?: string): unknown {
   if (val === null || val === undefined) return null;
   if (typeof val === 'bigint') {
     const asNum = Number(val);
     return Number.isSafeInteger(asNum) ? asNum : val.toString();
   }
   if (Buffer.isBuffer(val)) {
-    return val.toString('utf8');
+    // b'01000001' is the number 65, not the letter A.
+    return type === 'BIT' ? toHex(val) : binaryToText(val);
   }
   return val;
 }
@@ -647,93 +640,95 @@ export function onRawConnectionFailure(rawConn: unknown, onFail: (err: Error) =>
   };
 }
 
-function getRawCallbackConnection(
-  conn: import('mysql2/promise').Connection,
-): RawCallbackConnection | null {
-  const raw = (conn as unknown as { connection?: RawCallbackConnection }).connection;
-  return raw && typeof raw.query === 'function' ? raw : null;
-}
-
 interface StreamedQueryResult {
-  kind: 'rows' | 'ok';
-  columns?: ColumnMeta[];
-  rows?: unknown[][];
-  truncated?: boolean;
-  bytesAdded: number;
+  /** Only for a statement that returned no rows. */
   header?: ResultSetHeader;
+  rowSets: number;
+  columns: ColumnMeta[];
+  rows: unknown[][];
+  truncated: boolean;
+  /** Cut off because of the other answers that are held at the moment, not because of its own size. */
+  crowded: boolean;
   killedOnTruncate: boolean;
 }
 
 function executeStreamingQuery(
-  rawConn: RawCallbackConnection,
+  conn: Connection,
   sql: string,
   rowCap: number,
-  currentResponseBytes: number,
-  responseCapBytes: number,
-  onKillQuery: () => void,
+  answer: Answer,
+  onKillQuery: () => Promise<void>,
 ): Promise<StreamedQueryResult> {
   return new Promise<StreamedQueryResult>((resolve, reject) => {
+    const rawConn = (conn as unknown as { connection: RawCallbackConnection }).connection;
     const query = rawConn.query({ sql, rowsAsArray: true });
+    dropFinishedColumns(query);
     let settled = false;
-    let isRowSet = false;
+    /** CALL can return more than one. The first is shown. */
+    let rowSets = 0;
     let columns: ColumnMeta[] = [];
     const rows: unknown[][] = [];
     let truncated = false;
+    let crowded = false;
     let droppedRows = 0;
-    let bytesAdded = 0;
     let header: ResultSetHeader | undefined;
-    let killRequested = false;
+    /** The next statement must wait for this, or the KILL could hit it. */
+    let killed: Promise<void> | undefined;
     const detachConnGuard = onRawConnectionFailure(rawConn, (err) => {
       if (settled) return;
       settled = true;
       detachConnGuard();
-      reject(err);
+      const message =
+        'A row of this result is larger than 5 MB. The session was closed, and the next query starts a new one.';
+      reject(
+        isRowTooLarge(err)
+          ? Object.assign(new Error(message), { code: 'ROW_TOO_LARGE', fatal: true })
+          : err,
+      );
     });
 
     const triggerKillOnce = (): void => {
-      if (killRequested) return;
-      killRequested = true;
-      onKillQuery();
+      killed ??= onKillQuery();
     };
 
     const finishOk = (): void => {
       if (settled) return;
       settled = true;
       detachConnGuard();
-      if (isRowSet) {
-        resolve({
-          kind: 'rows',
-          columns,
-          rows,
-          truncated,
-          bytesAdded,
-          killedOnTruncate: killRequested,
-        });
-      } else {
-        resolve({
-          kind: 'ok',
-          header: header ?? ({ affectedRows: 0, warningStatus: 0 } as ResultSetHeader),
-          bytesAdded: 0,
-          killedOnTruncate: false,
-        });
-      }
+      if (rowSets === 0) header ??= { affectedRows: 0, warningStatus: 0 } as ResultSetHeader;
+      const result = {
+        ...(rowSets === 0 ? { header } : {}),
+        rowSets,
+        columns,
+        rows,
+        truncated,
+        crowded,
+        killedOnTruncate: killed !== undefined,
+      };
+      resolve(killed ? killed.then(() => result) : result);
     };
 
     query.on('fields', (fields) => {
       if (Array.isArray(fields)) {
-        isRowSet = true;
-        columns = fields.map((f) => ({
-          name: f.name,
-          type: formatColumnType(f),
-        }));
+        rowSets += 1;
+        if (rowSets > 1) return;
+        const all = fields.map((f) => ({ name: f.name, type: formatColumnType(f) }));
+        if (!answer.take(jsonBytes(all), all.length)) {
+          truncated = true;
+          crowded = answer.crowded;
+          triggerKillOnce();
+          return;
+        }
+        columns = all;
       }
     });
 
     query.on('result', (rowOrHeader) => {
-      if (!isRowSet) {
+      if (!Array.isArray(rowOrHeader)) {
         header = rowOrHeader as ResultSetHeader;
         return;
       }
+      if (rowSets > 1) return;
       if (truncated) {
         droppedRows += 1;
         if (droppedRows >= 8) {
@@ -746,14 +741,15 @@ function executeStreamingQuery(
         droppedRows += 1;
         return;
       }
-      const normalized = (rowOrHeader as unknown[]).map(normalizeCellValue);
-      const rowBytes = Buffer.byteLength(JSON.stringify(normalized), 'utf8');
-      if (currentResponseBytes + bytesAdded + rowBytes > responseCapBytes) {
+      const normalized = (rowOrHeader as unknown[]).map((val, c) =>
+        normalizeCellValue(val, columns[c]?.type),
+      );
+      if (!answer.take(jsonBytes(normalized), normalized.length)) {
         truncated = true;
+        crowded = answer.crowded;
         triggerKillOnce();
         return;
       }
-      bytesAdded += rowBytes;
       rows.push(normalized);
     });
 
@@ -762,7 +758,7 @@ function executeStreamingQuery(
       const mysqlErr = err as { errno?: number };
       // If we triggered KILL QUERY because the response cap was exceeded,
       // ER_QUERY_INTERRUPTED (1317) is the expected termination of the truncated stream.
-      if (killRequested && truncated && mysqlErr.errno === 1317) {
+      if (killed && truncated && mysqlErr.errno === 1317) {
         finishOk();
         return;
       }
@@ -771,9 +767,7 @@ function executeStreamingQuery(
       reject(err);
     });
 
-    query.on('end', () => {
-      finishOk();
-    });
+    query.on('end', finishOk);
   });
 }
 
@@ -781,7 +775,7 @@ interface SchemaBytesRow extends RowDataPacket {
   bytes: number | string | null;
 }
 
-async function queryWorkspaceSizeBytes(conn: import('mysql2/promise').Connection): Promise<number> {
+async function queryWorkspaceSizeBytes(conn: Connection): Promise<number> {
   try {
     const [rows] = await conn.query<SchemaBytesRow[]>(
       'SELECT COALESCE(SUM(data_length + index_length), 0) AS bytes FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE()',
@@ -792,6 +786,28 @@ async function queryWorkspaceSizeBytes(conn: import('mysql2/promise').Connection
   }
 }
 
+/** A new connection starts with the defaults of the server, not with what the panel shows. */
+async function applySessionSettings(conn: Connection, settings: SessionSettings): Promise<void> {
+  const [[row]] = await conn.query<RowDataPacket[]>('SELECT @@sql_mode AS sql_mode');
+  const modes = new Set(String(row!.sql_mode).split(',').filter(Boolean));
+  for (const [mode, on] of [
+    ['STRICT_TRANS_TABLES', settings.strict],
+    ['ONLY_FULL_GROUP_BY', settings.onlyFullGroupBy],
+  ] as const) {
+    if (on) modes.add(mode);
+    else modes.delete(mode);
+  }
+  await conn.query(
+    'SET SESSION sql_mode = ?, sql_safe_updates = ?, autocommit = ?, transaction_isolation = ?',
+    [
+      [...modes].join(','),
+      Number(settings.safeUpdates),
+      Number(settings.autocommit),
+      settings.isolation.replace(' ', '-'),
+    ],
+  );
+}
+
 export class ExecEngine {
   constructor(
     private readonly workspaceManager: WorkspaceManager,
@@ -800,7 +816,11 @@ export class ExecEngine {
     private readonly ipHasher?: IpHasher,
   ) {}
 
-  async execute(wsId: string, req: ExecRequest): Promise<ExecResponse> {
+  async execute(
+    wsId: string,
+    req: ExecRequest,
+    answer = new AnswerMemory(this.config.RESPONSE_CAP_BYTES).open(),
+  ): Promise<ExecResponse> {
     const ws = this.workspaceManager.getWorkspace(wsId);
     this.workspaceManager.touchWorkspace(ws);
 
@@ -808,7 +828,6 @@ export class ExecEngine {
     let connectionBroken = false;
     let maxStmtTimeLowered = false;
     const results: StatementResult[] = [];
-    let responseBytes = 0;
 
     try {
       const statements = splitMariaDbStatements(req.sql, this.config.EXEC_MAX_STATEMENTS);
@@ -829,58 +848,48 @@ export class ExecEngine {
         );
       }
 
+      if (req.settings && !session.settingsApplied) {
+        await applySessionSettings(session.conn, req.settings);
+        session.settingsApplied = true;
+      }
+
       const deadlineMs = Date.now() + this.config.EXEC_TIMEOUT_MS;
 
       for (let i = 0; i < statements.length; i += 1) {
         const stmt = statements[i]!;
         const t0 = process.hrtime.bigint();
+        const at = { index: i, sql: stmt.sql, startLine: stmt.startLine };
+        const elapsedMs = (): number =>
+          Math.round((Number(process.hrtime.bigint() - t0) / 1e6) * 1000) / 1000;
+        const fail = (error: StatementResult['error'], durationMs = 0): void => {
+          results.push({ ...at, kind: 'error', error, durationMs });
+        };
 
         if (i > 0 && i % 25 === 0) {
           const currentBytes = await queryWorkspaceSizeBytes(session.conn);
           if (currentBytes > this.config.MAX_WORKSPACE_BYTES) {
-            results.push({
-              index: i,
-              sql: stmt.sql,
-              startLine: stmt.startLine,
-              kind: 'error',
-              error: {
-                code: 'WORKSPACE_STORAGE_LIMIT',
-                message: 'Workspace storage limit exceeded. Reset the workspace to continue.',
-              },
-              durationMs: 0,
+            fail({
+              code: 'WORKSPACE_STORAGE_LIMIT',
+              message: 'Workspace storage limit exceeded. Reset the workspace to continue.',
             });
             break;
           }
         }
 
         if (this.workspaceManager.isSessionAbortRequested(ws, req.session)) {
-          results.push({
-            index: i,
-            sql: stmt.sql,
-            startLine: stmt.startLine,
-            kind: 'error',
-            error: {
-              code: 'ER_QUERY_INTERRUPTED',
-              errno: 1317,
-              message: 'Query execution was interrupted',
-            },
-            durationMs: 0,
+          fail({
+            code: 'ER_QUERY_INTERRUPTED',
+            errno: 1317,
+            message: 'Query execution was interrupted',
           });
           break;
         }
 
         const remainingMs = deadlineMs - Date.now();
         if (remainingMs <= 0) {
-          results.push({
-            index: i,
-            sql: stmt.sql,
-            startLine: stmt.startLine,
-            kind: 'error',
-            error: {
-              code: 'EXEC_TIMEOUT',
-              message: `Execution exceeded wall-clock limit of ${Math.round(this.config.EXEC_TIMEOUT_MS / 1000)} s`,
-            },
-            durationMs: 0,
+          fail({
+            code: 'EXEC_TIMEOUT',
+            message: `Execution exceeded wall-clock limit of ${Math.round(this.config.EXEC_TIMEOUT_MS / 1000)} s`,
           });
           break;
         }
@@ -896,17 +905,13 @@ export class ExecEngine {
             },
             'Statement blocked by playground denylist',
           );
-          results.push({
-            index: i,
-            sql: stmt.sql,
-            startLine: stmt.startLine,
-            kind: 'error',
-            error: {
+          fail(
+            {
               code: 'PLAYGROUND_DENIED',
               message: denied.message,
             },
-            durationMs: Math.round((Number(process.hrtime.bigint() - t0) / 1e6) * 1000) / 1000,
-          });
+            elapsedMs(),
+          );
           if (req.stopOnError) break;
           continue;
         }
@@ -918,133 +923,57 @@ export class ExecEngine {
             await session.conn.query(`SET SESSION max_statement_time = ${cappedSec}`);
             maxStmtTimeLowered = true;
           }
-          const rawConn = getRawCallbackConnection(session.conn);
-          if (rawConn) {
-            const streamed = await executeStreamingQuery(
-              rawConn,
-              stmt.sql,
-              this.config.ROW_CAP,
-              responseBytes,
-              this.config.RESPONSE_CAP_BYTES,
-              () => {
-                void this.workspaceManager.killSessionQuery(ws.wsId, req.session).catch(() => {});
-              },
-            );
-            const durationMs =
-              Math.round((Number(process.hrtime.bigint() - t0) / 1e6) * 1000) / 1000;
-
-            if (streamed.kind === 'rows') {
-              responseBytes += streamed.bytesAdded;
-              const rows = streamed.rows ?? [];
-              const warnings = streamed.killedOnTruncate
-                ? []
-                : await this.fetchWarnings(session.conn);
-              const stmtRes: StatementResult = {
-                index: i,
-                sql: stmt.sql,
-                startLine: stmt.startLine,
-                kind: 'rows',
-                columns: streamed.columns ?? [],
-                rows,
-                rowCount: rows.length,
-                truncated: Boolean(streamed.truncated),
-                durationMs,
-              };
-              if (warnings.length > 0) {
-                stmtRes.warnings = warnings;
-              }
-              results.push(stmtRes);
-            } else {
-              const header = streamed.header!;
-              const stmtRes: StatementResult = {
-                index: i,
-                sql: stmt.sql,
-                startLine: stmt.startLine,
-                kind: 'ok',
-                affectedRows: header.affectedRows,
-                durationMs,
-              };
-              if (header.insertId !== undefined && header.insertId !== 0) {
-                stmtRes.insertId = header.insertId;
-              }
-              if (header.warningStatus > 0) {
-                const warnings = await this.fetchWarnings(session.conn);
-                if (warnings.length > 0) {
-                  stmtRes.warnings = warnings;
-                }
-              }
-              results.push(stmtRes);
-            }
-          } else {
-            const [raw, fields] = await session.conn.query({
-              sql: stmt.sql,
-              rowsAsArray: true,
-            });
-            const durationMs =
-              Math.round((Number(process.hrtime.bigint() - t0) / 1e6) * 1000) / 1000;
-
-            if (Array.isArray(raw)) {
-              const columns: ColumnMeta[] = (fields ?? []).map((f) => ({
-                name: f.name,
-                type: formatColumnType(f),
-              }));
-
-              const totalRows = raw.length;
-              let truncated = totalRows > this.config.ROW_CAP;
-              const limit = Math.min(totalRows, this.config.ROW_CAP);
-              const rows: unknown[][] = [];
-
-              for (let r = 0; r < limit; r += 1) {
-                const row = (raw[r] as unknown[]).map(normalizeCellValue);
-                const rowBytes = Buffer.byteLength(JSON.stringify(row), 'utf8');
-                if (responseBytes + rowBytes > this.config.RESPONSE_CAP_BYTES) {
-                  truncated = true;
-                  break;
-                }
-                responseBytes += rowBytes;
-                rows.push(row);
-              }
-
-              const warnings = await this.fetchWarnings(session.conn);
-              const stmtRes: StatementResult = {
-                index: i,
-                sql: stmt.sql,
-                startLine: stmt.startLine,
-                kind: 'rows',
-                columns,
-                rows,
-                rowCount: rows.length,
-                truncated,
-                durationMs,
-              };
-              if (warnings.length > 0) {
-                stmtRes.warnings = warnings;
-              }
-              results.push(stmtRes);
-            } else {
-              const header = raw as ResultSetHeader;
-              const stmtRes: StatementResult = {
-                index: i,
-                sql: stmt.sql,
-                startLine: stmt.startLine,
-                kind: 'ok',
-                affectedRows: header.affectedRows,
-                durationMs,
-              };
-              if (header.insertId !== undefined && header.insertId !== 0) {
-                stmtRes.insertId = header.insertId;
-              }
-              if (header.warningStatus > 0) {
-                const warnings = await this.fetchWarnings(session.conn);
-                if (warnings.length > 0) {
-                  stmtRes.warnings = warnings;
-                }
-              }
-              results.push(stmtRes);
-            }
+          const { header, ...streamed } = await executeStreamingQuery(
+            session.conn,
+            stmt.sql,
+            this.config.ROW_CAP,
+            answer,
+            () => this.workspaceManager.killSessionQuery(ws.wsId, req.session).catch(() => {}),
+          );
+          const durationMs = elapsedMs();
+          if (streamed.crowded && streamed.rows.length === 0) {
+            // Without this, the visitor would see an empty result, which is a wrong one.
+            const message =
+              'There is no room for this result at the moment, because other large results are still on their way. Please try again in a few seconds.';
+            fail({ code: 'SERVER_BUSY', message }, durationMs);
+            if (req.stopOnError) break;
+            continue;
           }
+          const warnings =
+            streamed.killedOnTruncate || (header && !header.warningStatus)
+              ? []
+              : await this.fetchWarnings(session.conn);
+          if (!answer.take(jsonBytes(warnings))) warnings.length = 0;
+          if (streamed.crowded) {
+            warnings.push({
+              level: 'Note',
+              code: 0,
+              message:
+                'This result was cut off early, because other large results are still on their way. Try again in a few seconds.',
+            });
+          }
+          if (streamed.rowSets > 1) {
+            warnings.push({
+              level: 'Note',
+              code: 0,
+              message: `This statement returned ${streamed.rowSets} results. Only the first one is shown.`,
+            });
+          }
+          const result: StatementResult = header
+            ? { ...at, kind: 'ok', affectedRows: header.affectedRows, durationMs }
+            : {
+                ...at,
+                kind: 'rows',
+                columns: streamed.columns,
+                rows: streamed.rows,
+                rowCount: streamed.rows.length,
+                truncated: streamed.truncated,
+                durationMs,
+              };
+          if (header?.insertId) result.insertId = header.insertId;
+          if (warnings.length > 0) result.warnings = warnings;
+          results.push(result);
         } catch (err) {
-          const durationMs = Math.round((Number(process.hrtime.bigint() - t0) / 1e6) * 1000) / 1000;
           const mysqlErr = err as {
             code?: string;
             errno?: number;
@@ -1058,19 +987,15 @@ export class ExecEngine {
             connectionBroken = true;
           }
 
-          results.push({
-            index: i,
-            sql: stmt.sql,
-            startLine: stmt.startLine,
-            kind: 'error',
-            error: {
+          fail(
+            {
               code: mysqlErr.code ?? 'SQL_ERROR',
               errno: mysqlErr.errno,
               sqlState: mysqlErr.sqlState,
               message: mysqlErr.sqlMessage ?? mysqlErr.message ?? 'SQL execution error',
             },
-            durationMs,
-          });
+            elapsedMs(),
+          );
 
           if (req.stopOnError || connectionBroken) {
             break;
@@ -1085,12 +1010,16 @@ export class ExecEngine {
             'SELECT @@in_transaction AS in_tx',
           );
           txOpen = Number(txRows[0]?.in_tx ?? 0) === 1;
+          session.txOpen = txOpen;
         } catch {
           connectionBroken = true;
         }
       }
 
-      return { results, txOpen };
+      const response: ExecResponse = { results, txOpen };
+      if (session.replaced) response.sessionReplaced = true;
+      session.replaced = false;
+      return response;
     } finally {
       if (
         maxStmtTimeLowered &&
@@ -1115,11 +1044,10 @@ export class ExecEngine {
     }
   }
 
-  private async fetchWarnings(
-    conn: import('mysql2/promise').Connection,
-  ): Promise<StatementWarning[]> {
+  private async fetchWarnings(conn: Connection): Promise<StatementWarning[]> {
     try {
-      const [rows] = await conn.query<WarningRow[]>('SHOW WARNINGS');
+      // 64 is the default of max_error_count, which a visitor can raise to 65,535.
+      const [rows] = await conn.query<WarningRow[]>('SHOW WARNINGS LIMIT 64');
       return rows.map((r) => ({
         level: r.Level,
         code: Number(r.Code),

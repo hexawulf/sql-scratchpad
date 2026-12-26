@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue';
 import { useVirtualizer } from '@tanstack/vue-virtual';
 import type { ColumnMeta } from '@sql-scratchpad/shared';
 import {
+  compareNumeric,
   formatCellText,
   isNumericColumnType,
   isNumericValue,
@@ -45,11 +46,8 @@ const sortedRows = computed<unknown[][]>(() => {
     if (av === null || av === undefined) return bv === null || bv === undefined ? 0 : 1;
     if (bv === null || bv === undefined) return -1;
     if (colNumeric || (isNumericValue(av) && isNumericValue(bv))) {
-      const an = Number(av);
-      const bn = Number(bv);
-      if (!Number.isNaN(an) && !Number.isNaN(bn)) {
-        return (an - bn) * dir;
-      }
+      const order = compareNumeric(av, bv);
+      if (!Number.isNaN(order)) return order * dir;
     }
     return String(av).localeCompare(String(bv)) * dir;
   });

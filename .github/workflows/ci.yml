@@ -67,8 +67,20 @@ jobs:
       - name: Build
         run: pnpm build
 
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Bundle budget
+        run: node scripts/bundle-budget.ts
+
+      - name: Leak guard (tracked files and web/dist)
+        run: node scripts/leak-guard.ts
+
+      # The numbers below are the tests that exist: raise them with every new test.
       - name: Unit and component tests
-        run: pnpm exec vitest run --project unit --project web
+        run: |
+          pnpm exec vitest run --project unit --project web --reporter=default --reporter=json --outputFile.json=test-results/unit.json
+          node scripts/assert-results.ts test-results/unit.json 186
 
       - name: Provision admin user and seed MariaDB template
         env:
@@ -101,7 +113,9 @@ jobs:
           DB_HOST: 127.0.0.1
           DB_PORT: '3307'
           SQLSCRATCHPAD_ADMIN_PASSWORD: ci-admin-password
-        run: pnpm test:int
+        run: |
+          pnpm test:int --reporter=default --reporter=json --outputFile.json=test-results/int.json
+          node scripts/assert-results.ts test-results/int.json 83
 
   e2e:
     name: E2E Tests (Playwright Chromium)
@@ -193,11 +207,13 @@ jobs:
           }
           trap 'kill "${APP_PID:-}" 2>/dev/null || true' EXIT
           LOADTEST_ALLOW_IPS=127.0.0.1 start_app
-          pnpm exec playwright test --project=chromium --workers=1 --grep-invert "per-IP workspace cap"
+          PLAYWRIGHT_JSON_OUTPUT_FILE=e2e.json pnpm exec playwright test --project=chromium --workers=1 --reporter=list,json --grep-invert "per-IP workspace cap"
+          node scripts/assert-results.ts e2e.json 65
           kill "${APP_PID}"
           wait "${APP_PID}" 2>/dev/null || true
           start_app
-          pnpm exec playwright test --project=chromium --workers=1 --grep "per-IP workspace cap"
+          PLAYWRIGHT_JSON_OUTPUT_FILE=e2e-cap.json pnpm exec playwright test --project=chromium --workers=1 --reporter=list,json --grep "per-IP workspace cap"
+          node scripts/assert-results.ts e2e-cap.json 1
 
   security:
     name: Security Scans (Audit, Trivy, Hadolint, Actionlint)
@@ -226,6 +242,22 @@ jobs:
 
       - name: Release workflow contract test
         run: node scripts/release-workflow.test.ts
+
+      # The steps that otherwise run only on a tag, against the images of the last release.
+      - name: Dry run of the release files (notes, SBOMs, checksums)
+        run: |
+          image() { grep -oE "0xwulf/$1:[0-9.]+@sha256:[0-9a-f]{64}" deploy/docker-compose.yml; }
+          app="$(image sql-scratchpad)" db="$(image sql-scratchpad-db)"
+          version="${app#*:}" version="${version%@*}"
+          for mode in notes sbom; do
+            bash scripts/release-files.sh "$mode" "$version" "${app#*@}" "${db#*@}" "$RUNNER_TEMP/release"
+          done
+
+      - name: Start the production compose file with images built from this commit
+        run: |
+          docker build --quiet -t sqlsp-ci/app .
+          docker build --quiet -t sqlsp-ci/db -f db/Dockerfile .
+          bash scripts/compose-smoke.sh sqlsp-ci/app sqlsp-ci/db
 
       - name: Trivy filesystem scan (vuln, secret)
         run: >-

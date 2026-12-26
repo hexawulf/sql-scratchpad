@@ -2,7 +2,6 @@ import type {
   ApiErrorResponse,
   CreateWorkspaceResponse,
   DatasetMeta,
-  EngineAdapter,
   ExecRequest,
   ExecResponse,
   HealthResponse,
@@ -43,6 +42,8 @@ export function parseRetryAfterSeconds(raw: string | null | undefined): number |
   return undefined;
 }
 
+const MAX_SCHEMA_RETRIES = 3;
+
 export class WorkspaceExpiredError extends ApiHttpError {
   constructor(message = 'Workspace expired') {
     super(404, 'WORKSPACE_NOT_FOUND', message);
@@ -52,39 +53,37 @@ export class WorkspaceExpiredError extends ApiHttpError {
 
 type FetchLike = typeof fetch;
 
+/** 32 random hex digits. Not crypto.randomUUID(): that one needs HTTPS, which a LAN host may lack. */
+function createPageId(): string {
+  const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
 interface MariaDbAdapterOptions {
   baseUrl?: string;
   fetchImpl?: FetchLike;
   initialWsId?: string | null;
-  initialDatabase?: string | null;
 }
 
-export class MariaDbAdapter implements EngineAdapter {
-  readonly id = 'mariadb' as const;
-
+export class MariaDbAdapter {
+  /** Tells the server which pages have the workspace open, so a reload does not end it. */
+  private readonly pageId = createPageId();
   private readonly baseUrl: string;
   private readonly fetchImpl: FetchLike;
   private wsId: string | null;
-  private database: string | null;
 
   constructor(options: MariaDbAdapterOptions = {}) {
     this.baseUrl = (options.baseUrl ?? '/api').replace(/\/+$/, '');
     this.fetchImpl = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
     this.wsId = options.initialWsId ?? null;
-    this.database = options.initialDatabase ?? null;
   }
 
   getWorkspaceId(): string | null {
     return this.wsId;
   }
 
-  getDatabase(): string | null {
-    return this.database;
-  }
-
-  attach(wsId: string, database: string | null = null): void {
+  attach(wsId: string): void {
     this.wsId = wsId;
-    this.database = database;
   }
 
   async fetchHealth(): Promise<HealthResponse> {
@@ -101,7 +100,6 @@ export class MariaDbAdapter implements EngineAdapter {
       body: JSON.stringify({ dataset: datasetId }),
     });
     this.wsId = res.wsId;
-    this.database = res.database;
   }
 
   async exec(req: ExecRequest): Promise<ExecResponse> {
@@ -120,25 +118,38 @@ export class MariaDbAdapter implements EngineAdapter {
     });
   }
 
-  async schema(): Promise<SchemaTree> {
+  /** The whole workspace as a .sql file. Throws rather than return half a database. */
+  async exportSql(): Promise<Blob> {
     const wsId = this.requireWorkspace();
-    const tree = await this.request<SchemaTree>(`/workspaces/${encodeURIComponent(wsId)}/schema`, {
-      method: 'GET',
-    });
-    this.database = tree.database;
-    return tree;
+    const path = `/workspaces/${encodeURIComponent(wsId)}/export`;
+    const file = await (await this.send(path, { method: 'GET' })).blob();
+    const end = (await file.slice(-200).text()).trimEnd().split('\n').at(-1);
+    if (end !== '-- Export complete') {
+      const reason = /^-- Export failed: (.*)/.exec(end ?? '')?.[1] ?? 'the connection was lost';
+      throw new Error(`${reason}. Nothing was saved.`);
+    }
+    return file;
+  }
+
+  async schema(): Promise<SchemaTree> {
+    for (let retries = 0; ; retries += 1) {
+      const path = `/workspaces/${encodeURIComponent(this.requireWorkspace())}/schema`;
+      try {
+        return await this.request<SchemaTree>(path, { method: 'GET' });
+      } catch (err) {
+        const busy = err instanceof ApiHttpError && err.code === 'SCHEMA_BUSY';
+        if (!busy || retries === MAX_SCHEMA_RETRIES) throw err;
+        await new Promise((resolve) => setTimeout(resolve, (err.retryAfterSec ?? 2) * 1000));
+      }
+    }
   }
 
   async reset(datasetId: string): Promise<void> {
     const wsId = this.requireWorkspace();
-    const res = await this.request<ResetWorkspaceResponse>(
-      `/workspaces/${encodeURIComponent(wsId)}/reset`,
-      {
-        method: 'POST',
-        body: JSON.stringify({ dataset: datasetId }),
-      },
-    );
-    this.database = res.database;
+    await this.request<ResetWorkspaceResponse>(`/workspaces/${encodeURIComponent(wsId)}/reset`, {
+      method: 'POST',
+      body: JSON.stringify({ dataset: datasetId }),
+    });
   }
 
   async kill(session: SessionId = 'A'): Promise<void> {
@@ -149,34 +160,13 @@ export class MariaDbAdapter implements EngineAdapter {
     );
   }
 
-  closeWithBeacon(): boolean {
-    if (!this.wsId) return false;
-    if (typeof navigator === 'undefined' || typeof navigator.sendBeacon !== 'function') {
-      return false;
-    }
-    const wsId = this.wsId;
-    const url = `${this.baseUrl}/workspaces/${encodeURIComponent(wsId)}/close`;
-    const sent = navigator.sendBeacon(url);
-    if (sent) {
-      this.wsId = null;
-      this.database = null;
-    }
-    return sent;
-  }
-
-  async close(): Promise<void> {
-    if (!this.wsId) return;
-    const wsId = this.wsId;
-    this.wsId = null;
-    this.database = null;
-    try {
-      await this.request<OkResponse>(`/workspaces/${encodeURIComponent(wsId)}`, {
-        method: 'DELETE',
-      });
-    } catch (err) {
-      if (err instanceof WorkspaceExpiredError) return;
-      throw err;
-    }
+  /** Tell the server that this page is going away. It may be a reload, so the id stays. */
+  leaveWithBeacon(): void {
+    if (!this.wsId || typeof navigator.sendBeacon !== 'function') return;
+    navigator.sendBeacon(
+      `${this.baseUrl}/workspaces/${encodeURIComponent(this.wsId)}/close`,
+      this.pageId,
+    );
   }
 
   private requireWorkspace(): string {
@@ -187,7 +177,12 @@ export class MariaDbAdapter implements EngineAdapter {
   }
 
   private async request<T>(path: string, init: RequestInit): Promise<T> {
+    return (await (await this.send(path, init)).json()) as T;
+  }
+
+  private async send(path: string, init: RequestInit): Promise<Response> {
     const headers = new Headers(init.headers);
+    headers.set('x-page-id', this.pageId);
     if (init.body !== undefined && !headers.has('content-type')) {
       headers.set('content-type', 'application/json');
     }
@@ -211,6 +206,6 @@ export class MariaDbAdapter implements EngineAdapter {
       }
       throw new ApiHttpError(response.status, code, message, retryAfterSec);
     }
-    return (await response.json()) as T;
+    return response;
   }
 }

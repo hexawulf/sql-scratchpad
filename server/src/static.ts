@@ -1,7 +1,7 @@
 import { existsSync, statSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { extname, resolve, sep } from 'node:path';
-import type { FastifyInstance, FastifyReply } from 'fastify';
+import type { FastifyInstance, FastifyReply, preHandlerHookHandler } from 'fastify';
 import { formatApiError } from './errors.js';
 
 export const CSP_HEADER =
@@ -23,7 +23,6 @@ const MIME_TYPES: Record<string, string> = {
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
   '.ico': 'image/x-icon',
-  '.woff': 'font/woff',
   '.woff2': 'font/woff2',
   '.txt': 'text/plain; charset=utf-8',
   '.xml': 'application/xml; charset=utf-8',
@@ -68,7 +67,11 @@ function isRegularFile(filePath: string): boolean {
   }
 }
 
-export function registerStaticSpa(app: FastifyInstance, distDir: string): boolean {
+export function registerStaticSpa(
+  app: FastifyInstance,
+  distDir: string,
+  options: { preHandler?: preHandlerHookHandler } = {},
+): boolean {
   const indexHtmlPath = resolve(distDir, 'index.html');
   if (!existsSync(indexHtmlPath)) {
     return false;
@@ -77,7 +80,7 @@ export function registerStaticSpa(app: FastifyInstance, distDir: string): boolea
   const normalizedRoot = resolve(distDir);
   const rootPrefix = normalizedRoot.endsWith(sep) ? normalizedRoot : `${normalizedRoot}${sep}`;
 
-  app.setNotFoundHandler(async (req, reply) => {
+  app.setNotFoundHandler(options, async (req, reply) => {
     const rawPath = req.url.split('?')[0] ?? '/';
 
     let decodedPath: string;

@@ -9,6 +9,7 @@ import type {
 } from '@sql-scratchpad/shared';
 import type { FastifyBaseLogger } from 'fastify';
 import type { AppConfig } from './config.js';
+import { dropFinishedColumns } from './db.js';
 import { ApiError } from './errors.js';
 import {
   checkDenylistDetail,
@@ -16,6 +17,7 @@ import {
   onRawConnectionFailure,
   splitMariaDbStatements,
   stripCommentsAndLiterals,
+  type SplitStatement,
 } from './exec-engine.js';
 import type { IpHasher } from './logger.js';
 import type { WorkspaceManager } from './workspace-manager.js';
@@ -326,17 +328,22 @@ export function classifyImportSkip(sql: string): string | null {
 const QUOTED_OR_IDENT =
   `(?:` + '`(?:[^`]|``)*`' + `|'(?:[^']|'')*'` + `|"(?:[^"]|"")*"` + `|[A-Za-z0-9_.%$-]+)`;
 
-const CONDITIONAL_DEFINER_RE = new RegExp(
-  `\\/\\*!\\d*\\s+DEFINER\\s*=\\s*(?:CURRENT_USER(?:\\s*\\(\\s*\\))?|${QUOTED_OR_IDENT}\\s*@\\s*${QUOTED_OR_IDENT})\\s*\\*\\/\\s*`,
-  'gi',
-);
+const DEFINER_CLAUSE = `DEFINER\\s*=\\s*(?:CURRENT_USER(?:\\s*\\(\\s*\\))?|${QUOTED_OR_IDENT}\\s*@\\s*${QUOTED_OR_IDENT})\\s*`;
 
-const BARE_DEFINER_RE = new RegExp(
-  `\\bDEFINER\\s*=\\s*(?:CURRENT_USER(?:\\s*\\(\\s*\\))?|${QUOTED_OR_IDENT}\\s*@\\s*${QUOTED_OR_IDENT})\\s*`,
-  'gi',
-);
+// Strings, quoted names and plain comments. An open end runs to the end of the statement, so a
+// hostile one cannot make the search start over at every quote.
+const LITERAL_OR_COMMENT = [
+  String.raw`'(?:[^'\\]|\\[^]|'')*(?:'|\\?$)`,
+  String.raw`"(?:[^"\\]|\\[^]|"")*(?:"|\\?$)`,
+  '`(?:[^`]|``)*(?:`|$)',
+  String.raw`(?:--(?=\s)|#)[^\n]*`,
+  String.raw`\/\*(?!M?!)(?:[^*]|\*(?!\/))*(?:\*\/|$)`,
+].join('|');
 
-const SQL_SECURITY_DEFINER_RE = /\bSQL\s+SECURITY\s+DEFINER\b\s*/gi;
+function removeOutsideLiterals(sql: string, clause: string): string {
+  const search = new RegExp(`(${LITERAL_OR_COMMENT})|${clause}`, 'gi');
+  return sql.replace(search, (_match, literal?: string) => literal ?? '');
+}
 
 function isDefinerBearingCreate(sql: string): boolean {
   const cleaned = stripCommentsAndLiterals(sql).trim();
@@ -363,27 +370,13 @@ export function rewriteDefinerClauses(sql: string): { sql: string; reason: strin
   }
 
   const reasons: string[] = [];
-  let rewritten = sql;
-
-  const afterCondDefiner = rewritten.replace(CONDITIONAL_DEFINER_RE, '');
-  if (afterCondDefiner !== rewritten) {
-    rewritten = afterCondDefiner;
-    reasons.push('Stripped DEFINER clause');
-  }
-
-  const afterBareDefiner = rewritten.replace(BARE_DEFINER_RE, '');
-  if (afterBareDefiner !== rewritten) {
-    rewritten = afterBareDefiner;
-    if (!reasons.includes('Stripped DEFINER clause')) {
-      reasons.push('Stripped DEFINER clause');
-    }
-  }
-
-  const afterSecurity = rewritten.replace(SQL_SECURITY_DEFINER_RE, '');
-  if (afterSecurity !== rewritten) {
-    rewritten = afterSecurity;
-    reasons.push('Stripped SQL SECURITY DEFINER');
-  }
+  const withoutDefiner = removeOutsideLiterals(
+    sql,
+    `(?:\\/\\*!\\d*\\s+${DEFINER_CLAUSE}\\*\\/\\s*|\\b${DEFINER_CLAUSE})`,
+  );
+  if (withoutDefiner !== sql) reasons.push('Stripped DEFINER clause');
+  const rewritten = removeOutsideLiterals(withoutDefiner, '\\bSQL\\s+SECURITY\\s+DEFINER\\b\\s*');
+  if (rewritten !== withoutDefiner) reasons.push('Stripped SQL SECURITY DEFINER');
 
   if (reasons.length === 0) {
     return { sql, reason: null };
@@ -443,7 +436,7 @@ function executeImportStatementStreaming(
   conn: Connection,
   sql: string,
   maxDiscardedBytes: number,
-  onOverflowKill: () => void,
+  onOverflowKill: () => Promise<void>,
 ): Promise<{ warningStatus: number }> {
   const rawConn = (conn as unknown as { connection?: RawImportConnection }).connection;
   if (!rawConn || typeof rawConn.query !== 'function') {
@@ -457,11 +450,13 @@ function executeImportStatementStreaming(
 
   return new Promise<{ warningStatus: number }>((resolve, reject) => {
     const query = rawConn.query({ sql, rowsAsArray: true });
+    dropFinishedColumns(query);
     let settled = false;
     let isRowSet = false;
     let warningStatus = 0;
     let discardedBytes = 0;
-    let killRequested = false;
+    /** The next statement must wait for this, or the KILL could hit it. */
+    let killed: Promise<void> | undefined;
     const detachConnGuard = onRawConnectionFailure(rawConn, (err) => {
       if (settled) return;
       settled = true;
@@ -473,7 +468,8 @@ function executeImportStatementStreaming(
       if (settled) return;
       settled = true;
       detachConnGuard();
-      resolve({ warningStatus });
+      const result = { warningStatus };
+      resolve(killed ? killed.then(() => result) : result);
     };
 
     query.on('fields', (fields) => {
@@ -489,16 +485,13 @@ function executeImportStatementStreaming(
       }
       // Stream and discard result rows immediately so /import never buffers result sets in heap
       discardedBytes += estimateRowBytes(rowOrHeader as unknown[]);
-      if (!killRequested && discardedBytes > maxDiscardedBytes) {
-        killRequested = true;
-        onOverflowKill();
-      }
+      if (discardedBytes > maxDiscardedBytes) killed ??= onOverflowKill();
     });
 
     query.on('error', (err) => {
       if (settled) return;
       const mysqlErr = err as { errno?: number };
-      if (killRequested && mysqlErr.errno === 1317) {
+      if (killed && mysqlErr.errno === 1317) {
         finish();
         return;
       }
@@ -538,6 +531,27 @@ async function listWorkspaceTables(conn: Connection): Promise<string[]> {
   return rows.map((r) => r.TABLE_NAME);
 }
 
+interface RefusedStatement {
+  index: number;
+  startLine: number;
+  ruleId: string;
+  message: string;
+}
+
+/** The first statement that is not allowed, found before the database is emptied for the script. */
+async function findRefused(
+  statements: SplitStatement[],
+  database: string,
+): Promise<RefusedStatement | undefined> {
+  for (const [index, { sql, startLine }] of statements.entries()) {
+    if (index % 500 === 499) await new Promise((next) => setImmediate(next)); // let others in
+    if (classifyImportSkip(sql)) continue;
+    const denied = checkDenylistDetail(rewriteDefinerClauses(sql).sql, database);
+    if (denied) return { index, startLine, ...denied };
+  }
+  return undefined;
+}
+
 export class ImportEngine {
   constructor(
     private readonly workspaceManager: WorkspaceManager,
@@ -545,6 +559,18 @@ export class ImportEngine {
     private readonly logger?: FastifyBaseLogger,
     private readonly ipHasher?: IpHasher,
   ) {}
+
+  private logDenied(wsId: string, ruleId: string): void {
+    this.logger?.warn(
+      {
+        event: 'playground.denied',
+        ruleId,
+        wsIdHash: this.ipHasher?.tokenHash(wsId),
+        source: 'import',
+      },
+      'Import statement blocked by playground denylist',
+    );
+  }
 
   async importSql(wsId: string, req: ImportRequest): Promise<ImportResponse> {
     const tStart = process.hrtime.bigint();
@@ -564,6 +590,27 @@ export class ImportEngine {
     }
 
     if (req.mode === 'fresh') {
+      const refused = await findRefused(statements, ws.database);
+      if (refused) {
+        const { index, startLine, ruleId, message } = refused;
+        this.logDenied(wsId, ruleId);
+        return {
+          ok: false,
+          mode: req.mode,
+          totalStatements: statements.length,
+          statementsRun: 0,
+          statementsOk: 0,
+          skippedCount: 0,
+          skipped: [],
+          rewrittenCount: 0,
+          rewritten: [],
+          warningsCount: 0,
+          durationMs: Math.round((Number(process.hrtime.bigint() - tStart) / 1e6) * 1000) / 1000,
+          tablesCreated: [],
+          error: { index, startLine, code: 'PLAYGROUND_DENIED', message, alreadyApplied: false },
+          note: `Statement #${index + 1} (line ${startLine}) is not allowed here. Nothing was imported, and your database is unchanged.`,
+        };
+      }
       await this.workspaceManager.resetWorkspace(wsId, 'empty');
       ws = this.workspaceManager.getWorkspace(wsId);
     }
@@ -694,15 +741,7 @@ export class ImportEngine {
 
         const denied = checkDenylistDetail(execSql, ws.database);
         if (denied) {
-          this.logger?.warn(
-            {
-              event: 'playground.denied',
-              ruleId: denied.ruleId,
-              wsIdHash: this.ipHasher?.tokenHash(ws.wsId),
-              source: 'import',
-            },
-            'Import statement blocked by playground denylist',
-          );
+          this.logDenied(ws.wsId, denied.ruleId);
           statementsRun += 1;
           importError = {
             index: i,
@@ -720,9 +759,7 @@ export class ImportEngine {
             session.conn,
             execSql,
             this.config.RESPONSE_CAP_BYTES,
-            () => {
-              void this.workspaceManager.killSessionQuery(ws.wsId, 'A').catch(() => {});
-            },
+            () => this.workspaceManager.killSessionQuery(ws.wsId, 'A').catch(() => {}),
           );
           warningsCount += res.warningStatus;
           statementsOk += 1;
@@ -817,6 +854,11 @@ export class ImportEngine {
       ) {
         try {
           await session.conn.query(`SET autocommit = ${prevAutocommit}`);
+          // A script can end inside its own START TRANSACTION
+          const [txRows] = await session.conn.query<RowDataPacket[]>(
+            'SELECT @@in_transaction AS in_tx',
+          );
+          session.txOpen = Number(txRows[0]?.in_tx ?? 0) === 1;
         } catch {
           connectionBroken = true;
         }

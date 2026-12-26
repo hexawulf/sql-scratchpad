@@ -12,7 +12,8 @@ function isValidIpOrCidr(entry: string): boolean {
   const ipVer = isIP(addr);
   if (ipVer === 0) return false;
   const prefix = Number(prefixStr);
-  return ipVer === 4 ? prefix >= 0 && prefix <= 32 : prefix >= 0 && prefix <= 128;
+  // Two halves of the address space would trust everybody, like /0.
+  return ipVer === 4 ? prefix >= 8 && prefix <= 32 : prefix >= 16 && prefix <= 128;
 }
 
 export function parseTrustProxy(raw?: string): string[] | false {
@@ -43,6 +44,12 @@ export function parseIpAllowList(raw?: string): Set<string> {
   }
   return new Set(entries);
 }
+
+const ON = ['1', 'true', 'yes', 'on'];
+const OFF = ['', '0', 'false', 'no', 'off'];
+
+/** A timer above 24.8 days would fire at once. */
+const timerMs = () => z.coerce.number().int().positive().max(2_147_483_647);
 
 const EnvSchema = z
   .object({
@@ -87,16 +94,13 @@ const EnvSchema = z
       .int()
       .positive()
       .default(12 * 60 * 60 * 1000),
+    WORKSPACE_CLOSE_GRACE_MS: timerMs().default(2 * 60 * 1000),
     SESSION_IDLE_TTL_MS: z.coerce
       .number()
       .int()
       .positive()
       .default(10 * 60 * 1000),
-    JANITOR_INTERVAL_MS: z.coerce
-      .number()
-      .int()
-      .positive()
-      .default(5 * 60 * 1000),
+    JANITOR_INTERVAL_MS: timerMs().default(5 * 60 * 1000),
     MAX_WORKSPACES: z.coerce.number().int().positive().default(50),
     MAX_WORKSPACES_PER_IP: z.coerce.number().int().positive().default(6),
     IPV6_PREFIX_BITS: z.coerce.number().int().min(1).max(128).default(64),
@@ -116,8 +120,10 @@ const EnvSchema = z
       ),
     MAINTENANCE: z
       .string()
-      .optional()
-      .transform((v) => v === '1' || v?.toLowerCase() === 'true'),
+      .default('')
+      .transform((v) => v.trim().toLowerCase())
+      .refine((v) => [...ON, ...OFF].includes(v), { message: 'MAINTENANCE must be 1 or 0' })
+      .transform((v) => ON.includes(v)),
     MAX_WORKSPACE_BYTES: z.coerce
       .number()
       .int()
@@ -134,18 +140,11 @@ const EnvSchema = z
       .int()
       .positive()
       .default(5 * 1024 * 1024),
-    EXEC_TIMEOUT_MS: z.coerce
-      .number()
-      .int()
-      .positive()
-      .default(30 * 1000),
+    EXEC_TIMEOUT_MS: timerMs().default(30 * 1000),
     EXEC_MAX_STATEMENTS: z.coerce.number().int().positive().default(500),
-    IMPORT_TIMEOUT_MS: z.coerce
-      .number()
-      .int()
-      .positive()
-      .default(75 * 1000),
+    IMPORT_TIMEOUT_MS: timerMs().default(75 * 1000),
     IMPORT_MAX_STATEMENTS: z.coerce.number().int().positive().default(60_000),
+    EXPORT_TIMEOUT_MS: timerMs().default(75_000),
     IMPORT_BYTE_BUDGET_PER_HOUR: z.coerce
       .number()
       .int()

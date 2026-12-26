@@ -89,8 +89,6 @@ describe('MariaDbAdapter', () => {
 
     await adapter.reset('empty');
     await adapter.kill('A');
-    await adapter.close();
-    expect(adapter.getWorkspaceId()).toBeNull();
   });
 
   it('throws WorkspaceExpiredError on 404 and ApiHttpError on 409', async () => {
@@ -112,6 +110,37 @@ describe('MariaDbAdapter', () => {
     await expect(
       adapter.exec({ sql: 'SELECT 1;', session: 'A', stopOnError: true }),
     ).rejects.toBeInstanceOf(ApiHttpError);
+  });
+
+  it('asks again for a table list when the server is busy, at most 3 times', async () => {
+    vi.useFakeTimers();
+    try {
+      const busy = () =>
+        jsonResponse(
+          503,
+          { error: { code: 'SCHEMA_BUSY', message: 'Busy' } },
+          { 'retry-after': '2' },
+        );
+      const fetchImpl = vi.fn(async () => busy());
+      const adapter = new MariaDbAdapter({
+        fetchImpl: fetchImpl as unknown as typeof fetch,
+        initialWsId: 'busyws12345',
+      });
+      const refused = expect(adapter.schema()).rejects.toBeInstanceOf(ApiHttpError);
+      await vi.advanceTimersByTimeAsync(1999);
+      expect(fetchImpl).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(60_000);
+      await refused;
+      expect(fetchImpl).toHaveBeenCalledTimes(4);
+
+      fetchImpl.mockImplementationOnce(async () => busy());
+      fetchImpl.mockImplementationOnce(async () => jsonResponse(200, { database: 'ws_x' }));
+      const tree = adapter.schema();
+      await vi.advanceTimersByTimeAsync(2000);
+      expect((await tree).database).toBe('ws_x');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('parses Retry-After header onto ApiHttpError for 429 and 503 responses', async () => {
@@ -157,22 +186,53 @@ describe('MariaDbAdapter', () => {
     expect(parseRetryAfterSeconds('invalid')).toBeUndefined();
   });
 
-  it('sends best-effort POST /close beacon and clears workspace state', () => {
+  it('the leave beacon carries the page id of the requests, and the workspace stays known', async () => {
     const beaconSpy = vi.fn().mockReturnValue(true);
     vi.stubGlobal('navigator', { sendBeacon: beaconSpy });
+    const fetchImpl = vi.fn(
+      async (_url: RequestInfo | URL, _init?: RequestInit) =>
+        new Response(JSON.stringify({ status: 'ok' }), { status: 200 }),
+    );
     try {
       const adapter = new MariaDbAdapter({
         initialWsId: 'wsbeacon1234',
-        initialDatabase: 'ws_123456abcdef',
+        fetchImpl,
       });
-      expect(adapter.closeWithBeacon()).toBe(true);
-      expect(beaconSpy).toHaveBeenCalledWith('/api/workspaces/wsbeacon1234/close');
-      expect(adapter.getWorkspaceId()).toBeNull();
-      expect(adapter.getDatabase()).toBeNull();
-      // Calling again is a no-op
-      expect(adapter.closeWithBeacon()).toBe(false);
+      await adapter.fetchHealth();
+      const pageId = new Headers(fetchImpl.mock.calls[0]![1]!.headers).get('x-page-id');
+      expect(pageId).toMatch(/^[0-9a-f]{32}$/);
+
+      adapter.leaveWithBeacon();
+      expect(beaconSpy).toHaveBeenCalledWith('/api/workspaces/wsbeacon1234/close', pageId);
+      // A reload is a leave too, so the page that comes back needs the id.
+      expect(adapter.getWorkspaceId()).toBe('wsbeacon1234');
+
+      // Without a workspace there is nothing to leave.
+      new MariaDbAdapter({ fetchImpl }).leaveWithBeacon();
+      expect(beaconSpy).toHaveBeenCalledTimes(1);
     } finally {
       vi.unstubAllGlobals();
+    }
+  });
+
+  it('exportSql returns only a file that is complete, and says why otherwise', async () => {
+    const answer = (text: string) =>
+      new MariaDbAdapter({
+        initialWsId: 'wsexport1234',
+        fetchImpl: vi.fn(async () => new Response(text, { status: 200 })),
+      }).exportSql();
+    const whole = 'INSERT INTO t VALUES (1);\n-- Export complete\n';
+    expect((await answer(whole)).size).toBe(whole.length);
+    await expect(
+      answer('INSERT INTO t VALUES (1);\n-- Export failed: it took longer than 75 seconds\n'),
+    ).rejects.toThrow('it took longer than 75 seconds. Nothing was saved.');
+    for (const half of [
+      '',
+      'INSERT INTO t VAL',
+      '-- Export complete\nINSERT INTO t',
+      whole + 'x',
+    ]) {
+      await expect(answer(half), half).rejects.toThrow('Nothing was saved');
     }
   });
 });

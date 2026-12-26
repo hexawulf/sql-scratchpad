@@ -8,7 +8,7 @@
 
 ## Workspace Layout
 
-- `shared/` — Shared TypeScript types (`EngineAdapter`, `ExecRequest`/`ExecResponse`, `ImportRequest`/`ImportResponse`, `SchemaTree`, `DatasetMeta`).
+- `shared/` — Shared TypeScript types (`ExecRequest`/`ExecResponse`, `ImportRequest`/`ImportResponse`, `SchemaTree`, `DatasetMeta`).
 - `server/` — Fastify 5 API, static SPA serving, MariaDB workspace provisioning, execution engine, SQL import engine, schema introspector, janitor.
 - `web/` — Vue 3 + Vite + CodeMirror 6 frontend SPA.
 - `db/` — MariaDB 11.4 Dockerfile, configuration (`db/conf.d/sql-scratchpad.cnf`), and init scripts.
@@ -18,7 +18,7 @@
 
 ## Commands
 
-Requires Node.js >= 24 and `pnpm@12.21.0` (`corepack enable`).
+Requires Node.js >= 24 and `pnpm@12.31.0` (`corepack enable`).
 
 - Install: `pnpm install --frozen-lockfile`
 - Build all packages: `pnpm build`
@@ -28,6 +28,7 @@ Requires Node.js >= 24 and `pnpm@12.21.0` (`corepack enable`).
 - Integration tests (requires dev MariaDB on `127.0.0.1:3307`): `pnpm test:int`
 - Seed check (requires dev MariaDB): `pnpm seeds:verify`
 - E2E tests (Playwright): `pnpm test:e2e`
+- Checks that CI also runs, after `pnpm build`: `node scripts/bundle-budget.ts`, `node scripts/leak-guard.ts`, `node scripts/release-workflow.test.ts` and, with local images, `scripts/compose-smoke.sh <app image> <db image>`. A new test raises the expected number in `ci.yml`.
 - Read-only smoke test against the live site (creates no workspace): `pnpm test:e2e:live`
 - Repeated local E2E or screenshot runs can hit the per-IP workspace limits (20 creates/h). For a local test server only, set `LOADTEST_ALLOW_IPS=127.0.0.1` (comma-separated IPs, exempt from rate limits and the per-IP cap). Never set it in production.
 

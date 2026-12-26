@@ -38,7 +38,12 @@ function commitRename(id: string): void {
         v-for="tab in tabs"
         :key="tab.id"
         class="file-tab"
-        :class="{ active: tab.id === activeTabId }"
+        :class="{ active: tab.id === activeTabId, preview: tab.origin === 'preview' }"
+        :title="
+          tab.origin === 'preview'
+            ? 'Preview: the next table opens in this tab, until you edit it'
+            : undefined
+        "
         role="tab"
         :aria-selected="tab.id === activeTabId"
         @click="emit('select', tab.id)"
@@ -121,6 +126,10 @@ function commitRename(id: string): void {
   border-color: var(--border);
   color: var(--text-primary);
   font-weight: 600;
+}
+
+.file-tab.preview .tab-title {
+  font-style: italic;
 }
 
 .tab-rename-input {

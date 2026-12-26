@@ -8,6 +8,7 @@ import mysql, {
 import type { FastifyBaseLogger } from 'fastify';
 import type { DatasetMeta, SessionId } from '@sql-scratchpad/shared';
 import type { AppConfig } from './config.js';
+import { VISITOR_CONNECTION } from './db.js';
 import { ApiError } from './errors.js';
 import { IpHasher } from './logger.js';
 
@@ -99,12 +100,22 @@ export function topoSortTables(
   return ordered;
 }
 
+/** The client makes a random page id per page load: 32 hex digits. */
+const PAGE_ID_RE = /^[0-9a-f]{32}$/;
+const MAX_OPEN_PAGES = 8;
+
 export interface PinnedSession {
   id: SessionId;
   conn: Connection;
   threadId: number;
   busy: boolean;
   lastUsedAt: number;
+  /** Whether a transaction was open after the last batch, so a reloaded page can show it. */
+  txOpen: boolean;
+  /** The switches of the Session panel are set once, before the first batch of a visitor. */
+  settingsApplied: boolean;
+  /** It took the place of a connection that the visitor did not end by a reset. */
+  replaced: boolean;
 }
 
 export interface WorkspaceEntry {
@@ -118,6 +129,18 @@ export interface WorkspaceEntry {
   expiresAt: number;
   absoluteExpiresAt: number;
   ownerIpHash?: string;
+  /** Page loads that use this workspace, least recently seen first. */
+  openPages: Set<string>;
+  /** There were more pages than fit into openPages, so nobody can tell when the last one leaves. */
+  pagesUncounted?: boolean;
+  /** Set while no page is open: when the last one left (performance.now()). Any request clears it. */
+  leftAt: number | null;
+  graceTimer: NodeJS.Timeout | null;
+  /** The running export, if any. cancel() resolves when its connection is closed. */
+  activeExport: { cancel: () => Promise<void> } | null;
+  /** Counts resets: what was read from the database before one is out of date. */
+  resets: number;
+  hadSession: Partial<Record<SessionId, boolean>>;
   sessions: Partial<Record<SessionId, PinnedSession>>;
   sessionLocks: Partial<Record<SessionId, boolean>>;
   sessionWaiters: Partial<Record<SessionId, Array<() => void>>>;
@@ -211,6 +234,7 @@ export class WorkspaceManager {
     return Boolean(
       ws.teardownActive ||
       ws.deleting ||
+      ws.activeExport ||
       this.isSessionBusy(ws, 'A') ||
       this.isSessionBusy(ws, 'B'),
     );
@@ -220,10 +244,71 @@ export class WorkspaceManager {
     return Boolean(ws.sessionAbort[sid] || ws.deleting);
   }
 
+  /** Extend the idle lifetime. Work that ends after the last page has left does not count. */
   touchWorkspace(ws: WorkspaceEntry): void {
+    if (ws.leftAt !== null) return;
     const now = Date.now();
     ws.lastActiveAt = now;
     ws.expiresAt = Math.min(now + this.config.WORKSPACE_TTL_MS, ws.absoluteExpiresAt);
+  }
+
+  /** A page made a request: it is open, so the workspace has its normal lifetime (again). */
+  pageSeen(wsId: string, pageId: unknown): void {
+    const ws = this.workspaces.get(wsId);
+    if (!ws || ws.deleting || Date.now() >= ws.expiresAt) return;
+    if (typeof pageId === 'string' && PAGE_ID_RE.test(pageId)) {
+      ws.openPages.delete(pageId);
+      ws.openPages.add(pageId);
+      if (ws.openPages.size > MAX_OPEN_PAGES) {
+        ws.openPages.delete(ws.openPages.values().next().value!);
+        ws.pagesUncounted = true;
+      }
+    }
+    this.clearGrace(ws);
+    this.touchWorkspace(ws);
+  }
+
+  /**
+   * A page was closed or reloaded; the server cannot tell which. Only when no page is left
+   * does the lifetime shrink to the grace time. Returns the number of pages still open.
+   */
+  pageLeft(wsId: string, pageId: unknown): number {
+    const ws = this.getWorkspace(wsId);
+    if (typeof pageId === 'string') ws.openPages.delete(pageId);
+    if (ws.openPages.size === 0 && !ws.pagesUncounted && ws.leftAt === null) {
+      const now = Date.now();
+      const graceMs = this.config.WORKSPACE_CLOSE_GRACE_MS;
+      ws.leftAt = performance.now();
+      ws.expiresAt = Math.min(ws.expiresAt, now + graceMs);
+      ws.graceTimer = setTimeout(() => {
+        if (ws.leftAt === null || this.isWorkspaceBusy(ws)) return; // busy: left to the janitor
+        this.deleteWorkspace(wsId).catch((err: unknown) => {
+          this.logger.warn(
+            { err, wsIdHash: this.logWsId(wsId) },
+            'Failed to drop a left workspace',
+          );
+        });
+      }, graceMs);
+      ws.graceTimer.unref();
+    }
+    return ws.openPages.size;
+  }
+
+  private clearGrace(ws: WorkspaceEntry): void {
+    if (ws.graceTimer) clearTimeout(ws.graceTimer);
+    ws.graceTimer = null;
+    ws.leftAt = null;
+  }
+
+  /** The workspace whose last page left first, or undefined if every one is in use. */
+  private oldestInGrace(ownerIpHash?: string): WorkspaceEntry | undefined {
+    let oldest: WorkspaceEntry | undefined;
+    for (const ws of this.workspaces.values()) {
+      if (ws.leftAt === null || ws.deleting || this.isWorkspaceBusy(ws)) continue;
+      if (ownerIpHash !== undefined && ws.ownerIpHash !== ownerIpHash) continue;
+      if (!oldest || ws.leftAt < oldest.leftAt!) oldest = ws;
+    }
+    return oldest;
   }
 
   private assertValidDataset(datasetId: string): DatasetMeta {
@@ -239,6 +324,41 @@ export class WorkspaceManager {
       );
     }
     return ds;
+  }
+
+  /** Why no further workspace fits right now, or null if one does. */
+  private capacityRefusal(
+    ownerIpHash?: string,
+  ): { scope: 'owner' | 'server'; error: ApiError } | null {
+    if (ownerIpHash) {
+      const now = Date.now();
+      let ownedCount = this.pendingByOwner.get(ownerIpHash) ?? 0;
+      let earliestExpiresAt = now + this.config.WORKSPACE_TTL_MS;
+      for (const existing of this.workspaces.values()) {
+        if (existing.ownerIpHash === ownerIpHash) {
+          ownedCount += 1;
+          earliestExpiresAt = Math.min(earliestExpiresAt, existing.expiresAt);
+        }
+      }
+      if (ownedCount >= this.config.MAX_WORKSPACES_PER_IP) {
+        const error = new ApiError(
+          429,
+          'PER_IP_WORKSPACE_LIMIT',
+          `You have reached the maximum of ${this.config.MAX_WORKSPACES_PER_IP} active workspaces per IP. Close a workspace or wait for it to expire.`,
+          Math.max(1, Math.ceil((earliestExpiresAt - now) / 1000)),
+        );
+        return { scope: 'owner', error };
+      }
+    }
+    if (this.workspaces.size + this.pendingTotal >= this.config.MAX_WORKSPACES) {
+      const error = new ApiError(
+        503,
+        'WORKSPACE_LIMIT_REACHED',
+        'SQL Scratchpad is busy, try again in a few minutes',
+      );
+      return { scope: 'server', error };
+    }
+    return null;
   }
 
   async createWorkspace(
@@ -262,41 +382,17 @@ export class WorkspaceManager {
       }
     }
 
-    const checkNow = Date.now();
-    if (ownerIpHash && !bypassPerIpLimit) {
-      let ownedCount = this.pendingByOwner.get(ownerIpHash) ?? 0;
-      let earliestExpiresAt = Infinity;
-      for (const existing of this.workspaces.values()) {
-        if (existing.ownerIpHash === ownerIpHash) {
-          ownedCount += 1;
-          if (existing.expiresAt < earliestExpiresAt) {
-            earliestExpiresAt = existing.expiresAt;
-          }
-        }
-      }
-      if (ownedCount >= this.config.MAX_WORKSPACES_PER_IP) {
-        const retryAfterSec = Math.max(
-          1,
-          Math.ceil(
-            (Math.min(earliestExpiresAt, checkNow + this.config.WORKSPACE_TTL_MS) - checkNow) /
-              1000,
-          ),
-        );
-        throw new ApiError(
-          429,
-          'PER_IP_WORKSPACE_LIMIT',
-          `You have reached the maximum of ${this.config.MAX_WORKSPACES_PER_IP} active workspaces per IP. Close a workspace or wait for it to expire.`,
-          retryAfterSec,
-        );
-      }
-    }
-
-    if (this.workspaces.size + this.pendingTotal >= this.config.MAX_WORKSPACES) {
-      throw new ApiError(
-        503,
-        'WORKSPACE_LIMIT_REACHED',
-        'SQL Scratchpad is busy, try again in a few minutes',
-      );
+    // Workspaces nobody has open any more make room before a visitor is refused.
+    const owner = bypassPerIpLimit ? undefined : ownerIpHash;
+    for (;;) {
+      const refusal = this.capacityRefusal(owner);
+      if (!refusal) break;
+      const victim = this.oldestInGrace(refusal.scope === 'owner' ? owner : undefined);
+      if (!victim) throw refusal.error;
+      await this.deleteWorkspace(victim.wsId).catch(() => {
+        // It could not be dropped now: take it out of the choice, so this loop ends.
+        this.clearGrace(victim);
+      });
     }
 
     // Reserve capacity synchronously before any async DB round-trips to prevent TOCTOU races
@@ -348,6 +444,12 @@ export class WorkspaceManager {
         expiresAt: Math.min(createdAt + this.config.WORKSPACE_TTL_MS, absoluteExpiresAt),
         absoluteExpiresAt,
         ownerIpHash,
+        openPages: new Set(),
+        leftAt: null,
+        graceTimer: null,
+        activeExport: null,
+        resets: 0,
+        hadSession: {},
         sessions: {},
         sessionLocks: {},
         sessionWaiters: {},
@@ -532,6 +634,7 @@ export class WorkspaceManager {
       // Mutate in-memory credentials/dataset only after provisioning succeeds [LOGIC-007]
       ws.password = newPassword;
       ws.dataset = datasetId;
+      ws.resets += 1;
       this.touchWorkspace(ws);
       return { database: ws.database };
     } catch (err) {
@@ -559,21 +662,10 @@ export class WorkspaceManager {
     }
   }
 
-  async deleteWorkspace(
-    wsId: string,
-    timeoutMs = DEFAULT_TEARDOWN_TIMEOUT_MS,
-    expectedOwnerIpHash?: string,
-  ): Promise<void> {
+  async deleteWorkspace(wsId: string): Promise<void> {
     const ws = this.workspaces.get(wsId);
     if (!ws || ws.deleting) {
       throw new ApiError(404, 'WORKSPACE_NOT_FOUND', 'Workspace not found or expired');
-    }
-    if (
-      expectedOwnerIpHash !== undefined &&
-      ws.ownerIpHash &&
-      ws.ownerIpHash !== expectedOwnerIpHash
-    ) {
-      throw new ApiError(403, 'FORBIDDEN', 'Workspace does not belong to this client');
     }
     if (ws.teardownActive) {
       throw new ApiError(409, 'WORKSPACE_BUSY', 'Workspace is currently resetting');
@@ -581,11 +673,12 @@ export class WorkspaceManager {
 
     ws.deleting = true;
     ws.teardownActive = true;
+    if (ws.graceTimer) clearTimeout(ws.graceTimer);
     let acquired: SessionId[] = [];
     let dropStarted = false;
     let deleted = false;
     try {
-      acquired = await this.acquireAllSessionLocksForTeardown(ws, timeoutMs);
+      acquired = await this.acquireAllSessionLocksForTeardown(ws);
       dropStarted = true;
       await this.closeAllSessions(ws);
       await this.dropDbAndUser(ws.database, ws.dbUser);
@@ -675,12 +768,19 @@ export class WorkspaceManager {
       database: ws.database,
       charset: 'utf8mb4',
       multipleStatements: false,
+      ...VISITOR_CONNECTION,
       dateStrings: true,
       decimalNumbers: false,
+      supportBigNumbers: true, // as text above 2^53, or the last digits would be wrong
     });
 
-    await conn.query('SET SESSION max_statement_time = 5');
-    await conn.query(`SET SESSION sql_select_limit = ${this.config.ROW_CAP + 1}`);
+    try {
+      await conn.query('SET SESSION max_statement_time = 5');
+      await conn.query(`SET SESSION sql_select_limit = ${this.config.ROW_CAP + 1}`);
+    } catch (err) {
+      conn.destroy(); // nobody else knows this connection
+      throw err;
+    }
     const threadId = conn.threadId;
     if (typeof threadId !== 'number') {
       await conn.end().catch(() => {});
@@ -693,7 +793,11 @@ export class WorkspaceManager {
       threadId,
       busy: false,
       lastUsedAt: Date.now(),
+      txOpen: false,
+      settingsApplied: false,
+      replaced: ws.hadSession[sessionId] ?? false,
     };
+    ws.hadSession[sessionId] = true;
     ws.sessions[sessionId] = pinned;
     return pinned;
   }
@@ -704,6 +808,8 @@ export class WorkspaceManager {
   }
 
   async closeAllSessions(ws: WorkspaceEntry): Promise<void> {
+    await ws.activeExport?.cancel();
+    ws.hadSession = {};
     for (const sid of ['A', 'B'] as const) {
       const session = ws.sessions[sid];
       if (!session) continue;
@@ -718,6 +824,7 @@ export class WorkspaceManager {
     this.stopJanitor();
     const entries = [...this.workspaces.values()];
     for (const ws of entries) {
+      if (ws.graceTimer) clearTimeout(ws.graceTimer);
       await this.closeAllSessions(ws);
       if (dropRemote) {
         this.workspaces.delete(ws.wsId);

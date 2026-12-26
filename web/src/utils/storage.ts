@@ -52,15 +52,17 @@ export function loadPersistedState(
     };
 
     const tabs = Array.isArray(parsed.tabs)
-      ? parsed.tabs.filter(
-          (t): t is PersistedStateV1['tabs'][number] =>
-            !!t &&
-            typeof t.id === 'string' &&
-            typeof t.title === 'string' &&
-            typeof t.sql === 'string' &&
-            typeof t.cursor === 'number' &&
-            (t.origin === undefined || t.origin === 'preview' || t.origin === 'history'),
-        )
+      ? parsed.tabs
+          .filter(
+            (t): t is PersistedStateV1['tabs'][number] =>
+              !!t &&
+              typeof t.id === 'string' &&
+              typeof t.title === 'string' &&
+              typeof t.sql === 'string' &&
+              typeof t.cursor === 'number' &&
+              (t.origin === undefined || t.origin === 'preview' || t.origin === 'history'),
+          )
+          .map((t) => ({ ...t, edited: Number(t.edited) || 0 }))
       : [];
 
     const history = Array.isArray(parsed.history)
@@ -87,7 +89,11 @@ export function loadPersistedState(
       dbChanged: parsed.dbChanged === true,
       tabs,
       activeTab: typeof parsed.activeTab === 'string' ? parsed.activeTab : (tabs[0]?.id ?? ''),
+      closedTabs: Array.isArray(parsed.closedTabs)
+        ? parsed.closedTabs.filter((id) => typeof id === 'string')
+        : [],
       history,
+      historyClearedAt: typeof parsed.historyClearedAt === 'string' ? parsed.historyClearedAt : '',
       settings,
     };
   } catch {

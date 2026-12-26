@@ -20,6 +20,7 @@ All notable changes to SQL Scratchpad are documented in this file.
 - **A table preview or a History entry no longer replaces your query.** Previews share one tab of their own, until you edit it. A History entry opens in a new tab, unless the current one is empty or unchanged.
 - **Each editor tab has its own undo history, selection and scroll position.** Undo could bring text from one tab into another.
 - **Many visitors at once all get their table list.** A request waits up to 2 seconds for its turn, the browser asks again up to 3 times, and a list that could not be read is no longer shown as `Tables (0)`. A list that was read before a reset is not shown after it. Tables with system versioning are in the list.
+- **Two windows keep each other's text.** The window that saved last replaced the tabs and the history of the other one. Now new, changed and closed tabs, the history and the settings follow in all windows. If you type in the same tab in two windows, each text gets a tab of its own.
 - Messages say "try again in 45 seconds" when it is less than a minute.
 
 ### Dependencies

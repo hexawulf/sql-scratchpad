@@ -7,6 +7,8 @@ export interface EditorTab {
   title: string;
   sql: string;
   cursor: number;
+  /** Time of the last change, so that the newer text wins when two windows are open. */
+  edited: number;
   /** The app wrote this text and nobody has changed it, so the app may replace it. */
   origin?: 'preview' | 'history';
 }
@@ -32,7 +34,9 @@ export interface PersistedStateV1 {
   dbChanged: boolean;
   tabs: EditorTab[];
   activeTab: string;
+  closedTabs: string[];
   history: HistoryEntry[];
+  historyClearedAt: string;
   settings: AppSettings;
 }
 

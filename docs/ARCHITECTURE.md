@@ -113,6 +113,10 @@ Template databases (`tpl_*`) are seeded once during container initialization. Cl
 - **Not included:** temporary tables, the old row versions of system-versioned tables, and events (a workspace cannot have any). A single row larger than 4 MB as SQL text cannot be imported here again (`max_allowed_packet`).
 - A cancelled download, a reset or a delete ends the export and its connection at once.
 
+## Editor State in the Browser
+
+Tabs, history and settings are only in `localStorage` (`sql-scratchpad:v1`), never on the server. All windows of a browser use the same entry, so each window merges before it saves and when a `storage` event arrives (`web/src/utils/window-sync.ts`): per tab the newer edit wins, closed tabs are on a list so that a late window cannot bring them back, and the histories are joined. Text that was typed in the shown tab is never replaced. If another window has changed the same tab, that text goes to a new tab.
+
 ## Share Links
 
 `https://<host>/#q=1.<data>`: `1` is the version, and `<data>` is JSON, packed with gzip and base64url. The fields are `v`, `dataset`, `title`, `sql` and, with own tables, `setup` (an export file). It all happens in `web/src/utils/share-link.ts`; there is no route for it.

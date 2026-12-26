@@ -280,7 +280,17 @@ describe('storage and session toggle SQL', () => {
       engine: 'mariadb' as const,
       dataset: 'sample-library',
       dbChanged: true,
-      tabs: [{ id: 't1', title: 'library_queries.sql', sql: 'SELECT * FROM Books;', cursor: 5 }],
+      tabs: [
+        {
+          id: 't1',
+          title: 'library_queries.sql',
+          sql: 'SELECT * FROM Books;',
+          cursor: 5,
+          edited: 7,
+        },
+      ],
+      closedTabs: ['t0'],
+      historyClearedAt: '2026-09-30T00:00:00.000Z',
       activeTab: 't1',
       history: [
         {

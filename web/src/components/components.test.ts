@@ -142,7 +142,7 @@ describe('Vue components', () => {
   it('TabBar renders tab title and emits add/select', async () => {
     const wrapper = mount(TabBar, {
       props: {
-        tabs: [{ id: 't1', title: 'query_1.sql', sql: 'SELECT 1;', cursor: 0 }],
+        tabs: [{ id: 't1', title: 'query_1.sql', sql: 'SELECT 1;', cursor: 0, edited: 0 }],
         activeTabId: 't1',
       },
     });

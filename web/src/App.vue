@@ -20,6 +20,7 @@ import type {
 } from './types/state';
 import {
   MAX_HISTORY_ENTRIES,
+  STORAGE_KEY,
   buildAutocommitSql,
   buildIsolationSql,
   buildOnlyFullGroupBySql,
@@ -37,6 +38,7 @@ import {
   formatStatementStatusLines,
 } from './utils/status-format';
 import { MAX_IMPORT_BYTES, formatFileSize, openSqlFile, saveSqlFile } from './utils/sql-file';
+import { mergeWindows, type Shared } from './utils/window-sync';
 import {
   ShareLinkError,
   isShareFragment,
@@ -85,10 +87,11 @@ const initialTabs: EditorTab[] =
     ? persisted.tabs
     : [
         {
-          id: makeTabId(),
+          id: 'tab-1', // the same in a second window that opens before the first one saves
           title: 'query_1.sql',
           sql: DEFAULT_STARTER_SQL,
           cursor: 0,
+          edited: 0,
         },
       ];
 
@@ -193,17 +196,88 @@ watch(
   { immediate: true },
 );
 
+/** Tabs in which the visitor has typed in this window. */
+const typedTabs = new Set<string>();
+let closedTabs = persisted?.closedTabs ?? [];
+let historyClearedAt = persisted?.historyClearedAt ?? '';
+
+function touch(tab: EditorTab): void {
+  tab.edited = Math.max(Date.now(), tab.edited + 1);
+}
+
+/** Takes over what another window has saved. Returns true if this one has something to add. */
+function mergeStored(stored: Shared): boolean {
+  const active = activeTabId.value;
+  const mine = {
+    tabs: tabs.value,
+    closedTabs,
+    history: historyEntries.value,
+    historyClearedAt,
+  };
+  const merged = mergeWindows(mine, stored, typedTabs.has(active) ? active : null, makeTabId);
+  const differs = (a: unknown, b: unknown): boolean => JSON.stringify(a) !== JSON.stringify(b);
+  if (differs(merged.tabs, tabs.value)) tabs.value = merged.tabs;
+  if (differs(merged.history, historyEntries.value)) historyEntries.value = merged.history;
+  ({ closedTabs, historyClearedAt } = merged);
+  if (merged.moved) {
+    typedTabs.add(merged.moved.to);
+    editorRef.value?.renameShownTab(merged.moved.to);
+    activeTabId.value = merged.moved.to;
+  } else if (!merged.tabs.some((t) => t.id === active)) {
+    activeTabId.value = merged.tabs[0]!.id;
+  }
+  const content = (from: Shared): unknown[] => [
+    from.tabs.map(({ id, edited }) => `${id} ${edited}`).sort(),
+    from.closedTabs,
+    from.history,
+    from.historyClearedAt,
+  ];
+  return differs(content(merged), content(stored));
+}
+
+/** Set while this window only takes over what is stored, which it must not write again. */
+let nothingToSave = false;
+
 function persistNow(): void {
+  if (nothingToSave) return;
+  const stored = loadPersistedState();
+  if (stored) mergeStored(stored);
   savePersistedState({
     wsId: wsId.value,
     engine: 'mariadb',
     dataset: currentDataset.value,
     dbChanged: dbChanged.value,
     tabs: tabs.value,
+    closedTabs,
     activeTab: activeTabId.value,
     history: historyEntries.value,
+    historyClearedAt,
     settings: { ...settings },
   });
+}
+
+/** The other windows of this browser use the same database and the same session. */
+function handleOtherWindow(event: StorageEvent): void {
+  if (event.key !== STORAGE_KEY || event.newValue === null) return;
+  const stored = loadPersistedState();
+  if (!stored) return;
+  nothingToSave = !mergeStored(stored);
+  void nextTick(() => (nothingToSave = false));
+  Object.assign(settings, stored.settings);
+  void followWorkspace();
+}
+
+async function followWorkspace(): Promise<void> {
+  await waitForBootstrap();
+  const stored = loadPersistedState();
+  if (!stored || running.value) return;
+  currentDataset.value = stored.dataset;
+  dbChanged.value = stored.dbChanged;
+  if (!stored.wsId || stored.wsId === wsId.value) return;
+  adapter.leaveWithBeacon();
+  adapter.attach(stored.wsId);
+  wsId.value = stored.wsId;
+  await refreshSchema(false);
 }
 
 watch([wsId, currentDataset, dbChanged, tabs, activeTabId, historyEntries, settings], persistNow, {
@@ -500,6 +574,7 @@ async function handleWelcomePickSample(): Promise<void> {
   currentDataset.value = 'sample-library';
   if (activeTab.value.sql.trim() === '' || activeTab.value.sql === DEFAULT_STARTER_SQL) {
     activeTab.value.sql = SAMPLE_SQL;
+    touch(activeTab.value);
   }
   await resetWorkspaceTo('sample-library');
 }
@@ -552,7 +627,7 @@ function handleCloseImportModal(): void {
 }
 
 function openTab(title: string, sql: string, origin?: EditorTab['origin']): void {
-  const tab: EditorTab = { id: makeTabId(), title, sql, cursor: 0 };
+  const tab: EditorTab = { id: makeTabId(), title, sql, cursor: 0, edited: Date.now() };
   if (origin) tab.origin = origin;
   tabs.value.push(tab);
   activeTabId.value = tab.id;
@@ -822,6 +897,8 @@ async function handleOpenShared(): Promise<void> {
 function handleUpdateSql(nextSql: string): void {
   activeTab.value.sql = nextSql;
   delete activeTab.value.origin;
+  touch(activeTab.value);
+  typedTabs.add(activeTabId.value);
   if (errorLine.value !== null) {
     errorLine.value = null;
   }
@@ -840,6 +917,7 @@ function handleCloseTab(id: string): void {
   const idx = tabs.value.findIndex((t) => t.id === id);
   if (idx === -1) return;
   tabs.value.splice(idx, 1);
+  closedTabs.push(id);
   if (activeTabId.value === id) {
     activeTabId.value = tabs.value[Math.max(0, idx - 1)]!.id;
   }
@@ -849,6 +927,7 @@ function handleRenameTab(id: string, title: string): void {
   const target = tabs.value.find((t) => t.id === id);
   if (!target) return;
   target.title = title;
+  touch(target);
   delete target.origin;
 }
 
@@ -869,6 +948,7 @@ function handleLoadHistory(entry: HistoryEntry): void {
   tab.sql = entry.sql;
   tab.cursor = 0;
   tab.origin = 'history';
+  touch(tab);
   editorTab.value = 'query';
 }
 
@@ -879,6 +959,7 @@ function handlePreviewTable(tableName: string): void {
   if (tab) {
     tab.title = `${tableName}.sql`;
     tab.sql = sqlText;
+    touch(tab);
     tab.cursor = 0;
     activeTabId.value = tab.id;
     editorTab.value = 'query';
@@ -886,6 +967,11 @@ function handlePreviewTable(tableName: string): void {
     openTab(`${tableName}.sql`, sqlText, 'preview');
   }
   void executeSql(sqlText);
+}
+
+function handleClearHistory(): void {
+  historyClearedAt = new Date().toISOString();
+  historyEntries.value = [];
 }
 
 async function handleOpenFile(): Promise<void> {
@@ -1067,6 +1153,7 @@ onMounted(() => {
   if (typeof window !== 'undefined') {
     window.addEventListener('pagehide', handlePageHide);
     window.addEventListener('hashchange', readSharedLink);
+    window.addEventListener('storage', handleOtherWindow);
     if (typeof window.matchMedia === 'function') {
       mobileMediaQuery = window.matchMedia('(max-width: 767px)');
       handleMobileMediaChange(mobileMediaQuery);
@@ -1083,6 +1170,7 @@ onBeforeUnmount(() => {
   if (typeof window !== 'undefined') {
     window.removeEventListener('pagehide', handlePageHide);
     window.removeEventListener('hashchange', readSharedLink);
+    window.removeEventListener('storage', handleOtherWindow);
   }
   if (mobileMediaQuery) {
     mobileMediaQuery.removeEventListener('change', handleMobileMediaChange);
@@ -1503,7 +1591,7 @@ onBeforeUnmount(() => {
                     v-if="editorTab === 'history'"
                     :entries="historyEntries"
                     @load="handleLoadHistory"
-                    @clear="historyEntries = []"
+                    @clear="handleClearHistory"
                   />
                 </div>
               </div>

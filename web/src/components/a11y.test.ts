@@ -85,8 +85,8 @@ describe('accessibility (WCAG 2.1 AA)', () => {
     const wrapper = mount(TabBar, {
       props: {
         tabs: [
-          { id: 't1', title: 'query_1.sql', sql: '', cursor: 0 },
-          { id: 't2', title: 'query_2.sql', sql: '', cursor: 0 },
+          { id: 't1', title: 'query_1.sql', sql: '', cursor: 0, edited: 0 },
+          { id: 't2', title: 'query_2.sql', sql: '', cursor: 0, edited: 0 },
         ],
         activeTabId: 't1',
       },

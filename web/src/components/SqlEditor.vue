@@ -60,6 +60,7 @@ let updatingFromProp = false;
 
 /** Undo history, selection and scroll position of the tabs that are not shown. */
 const hiddenTabs = new Map<string, { state: EditorState; scroll: StateEffect<unknown> }>();
+let newNameOfTab: string | null = null;
 
 const sqlCompartment = new Compartment();
 const themeCompartment = new Compartment();
@@ -259,7 +260,13 @@ function getStatementPayload(): { sql: string; startLine: number } | null {
   return stmt ? { sql: stmt.sql, startLine: stmt.startLine } : null;
 }
 
+/** The shown tab gets another id. It is the same text, so the cursor and undo history stay. */
+function renameShownTab(id: string): void {
+  newNameOfTab = id;
+}
+
 defineExpose({
+  renameShownTab,
   formatDocument,
   insertText,
   getRunPayload,
@@ -344,7 +351,7 @@ watch(
   () => [props.tabId, props.modelValue] as const,
   ([tabId, nextValue], [previousId]) => {
     if (!view) return;
-    if (tabId !== previousId) {
+    if (tabId !== previousId && tabId !== newNameOfTab) {
       hiddenTabs.set(previousId, { state: view.state, scroll: view.scrollSnapshot() });
       const hidden = hiddenTabs.get(tabId);
       hiddenTabs.delete(tabId);

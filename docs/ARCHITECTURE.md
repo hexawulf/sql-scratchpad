@@ -106,16 +106,19 @@ Template databases (`tpl_*`) are seeded once during container initialization. Cl
 
 `GET /api/workspaces/:wsId/export` streams one `.sql` file. It runs as the workspace's own user on a third connection, in a read-only consistent snapshot, so uncommitted changes of the sessions A and B are not in it.
 
-- **Order:** sequences, tables with data, functions and procedures, views (each after the views it reads), triggers. Triggers come last, so they do not fire for the exported rows. Views that no longer work are left out, and a comment gives their number.
+- **Order:** sequences, tables with data, functions and procedures, views (each after the views it reads, taken from the definition that the server stores), triggers. Triggers come last, so they do not fire for the exported rows. Views that no longer work are left out, and a comment gives their number.
 - **Short statements:** `MAX_STATEMENT_TIME` (5 s) also counts the time a `SELECT` waits for a slow reader. So each `SELECT` is read to its end first (about 512 KB) and sent after that. The next one continues at the position reached. `USE INDEX ()` reads in table order, which cannot change inside the snapshot, so tables without a primary key work too.
 - **Values:** numbers, dates and text as the server prints them, binary values as `0x…`, `FLOAT` through `DOUBLE` so that no digit is lost.
-- **End mark:** the last line is `-- Export complete`. After an error or the time limit it is `-- Export failed: …`, and the browser saves nothing.
+- **End mark:** the last line is `-- Export complete`. After an error or the time limit it is `-- Export failed: …` with the reason, for example a locked table, and the browser saves nothing.
 - **Not included:** temporary tables, the old row versions of system-versioned tables, and events (a workspace cannot have any). A single row larger than 4 MB as SQL text cannot be imported here again (`max_allowed_packet`).
+- **Sequences** continue after the values that the server had reserved (`CACHE`, 1,000 by default), so numbers can be skipped. A short sequence without `CYCLE` can be used up in the copy.
 - A cancelled download, a reset or a delete ends the export and its connection at once.
 
 ## Editor State in the Browser
 
-Tabs, history and settings are only in `localStorage` (`sql-scratchpad:v1`), never on the server. All windows of a browser use the same entry, so each window merges before it saves and when a `storage` event arrives (`web/src/utils/window-sync.ts`): per tab the newer edit wins, closed tabs are on a list so that a late window cannot bring them back, and the histories are joined. Text that was typed in the shown tab is never replaced. If another window has changed the same tab, that text goes to a new tab.
+Tabs, history and settings are only in `localStorage` (`sql-scratchpad:v1`), never on the server. All windows of a browser use the same entry, so each window merges before it saves and when a `storage` event arrives (`web/src/utils/window-sync.ts`): per tab the newer edit wins, closed tabs are on a list so that a late window cannot bring them back, and the histories are joined. If you type in a tab that another window has changed in the meantime, your text goes to a new tab, so both texts stay.
+
+The workspace id, the dataset and the open-transaction mark belong together and have one time of change (`dbEdited`). The newest wins in all windows. A second time (`schemaEdited`) tells the other windows when to read the table list again. A window with a running query follows when the query ends.
 
 ## Share Links
 
@@ -123,7 +126,7 @@ Tabs, history and settings are only in `localStorage` (`sql-scratchpad:v1`), nev
 
 - **Private:** browsers do not send the part after `#`, so no request and no log has it. The app removes it from the address bar after reading.
 - **Strict reading:** at most 1 MB unpacked, exactly these fields, a known version and a known dataset. Anything else gives one message and the app goes on.
-- **No surprise:** a dialog shows the title, the dataset and all SQL as plain text. Characters that are invisible or turn the reading direction are shown as `⟨U+202E⟩`. **Open** adds an editor tab and runs nothing.
+- **No surprise:** a dialog shows the title, the dataset and all SQL as plain text. Characters that are invisible or turn the reading direction are shown as `⟨U+202E⟩`. The text is split into blocks of at most 2,000 characters, and only those in view are laid out, because a long one can freeze a browser. **Open** adds an editor tab and runs nothing.
 - **Own tables** are loaded by the normal `POST …/import` with all its limits, as the visitor's own database user. This, or another dataset, replaces the database, so the dialog says so and offers the export first.
 
 ## Janitor

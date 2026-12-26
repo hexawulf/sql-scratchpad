@@ -23,6 +23,7 @@ All notable changes to SQL Scratchpad are documented in this file.
 - **Two windows keep each other's text.** The window that saved last replaced the tabs and the history of the other one. Now new, changed and closed tabs, the history, the settings, the dataset and the table list follow in all windows. If you type in the same tab in two windows, each text gets a tab of its own.
 - **`CALL` shows the rows of a procedure.** It failed with an internal error message before. If a procedure returns more than one result, the first one is shown, with a note.
 - The red error mark goes away when the statement works the next time.
+- Labels for foreign keys, datasets and file sizes have enough contrast in both themes (WCAG 2.1 AA).
 - Messages say "try again in 45 seconds" when it is less than a minute.
 
 ### Dependencies

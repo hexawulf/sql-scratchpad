@@ -191,4 +191,22 @@ describe('what the visitor sees is what the server has (real MariaDB 11.4)', () 
     const [left] = await ctx.adminPool.query<RowDataPacket[]>('SELECT 1 AS ok');
     expect(left[0]!.ok).toBe(1);
   });
+
+  it('shows the rows that a procedure returns, and says when there are more results', async () => {
+    const ws = await create();
+    await exec(
+      ws,
+      `CREATE PROCEDURE one() SELECT 1 AS a, 'x' AS b;
+       DELIMITER //
+       CREATE PROCEDURE two() BEGIN SELECT 1 AS a UNION SELECT 2; SELECT 'second' AS other, 5 AS n; END//
+       DELIMITER ;`,
+    );
+    const { results } = await exec(ws, 'CALL one(); CALL two(); SELECT 3;');
+    expect(results.map((r) => r.rows)).toEqual([[[1, 'x']], [[1], [2]], [[3]]]);
+    expect(results.map((r) => r.columns!.map((c) => c.name))).toEqual([['a', 'b'], ['a'], ['3']]);
+    expect(results[0]!.warnings).toBeUndefined();
+    expect(results[1]!.warnings).toMatchObject([
+      { message: 'This statement returned 2 results. Only the first one is shown.' },
+    ]);
+  });
 });

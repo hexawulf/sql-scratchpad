@@ -1,8 +1,8 @@
 # SQL Scratchpad
 
-> SQL Scratchpad is a SQL playground in the browser backed by real MariaDB 11.4 workspaces: a schema tree, a multi-tab SQL editor with autocomplete, and a result grid. Use the sample library dataset, start empty, or import your own .sql file.
+> SQL Scratchpad is a SQL playground in the browser backed by real MariaDB 11.4 workspaces: a schema tree, a multi-tab SQL editor with autocomplete, and a result grid. Use the sample library dataset, start empty, or import your own .sql file. Export the whole workspace as a .sql file, or share a query as a link.
 
-There are no accounts and no analytics, and nothing is kept: each workspace is its own database with its own least-privilege user and is deleted after 2 hours idle.
+There are no accounts and no analytics, and nothing is kept: each workspace is its own database with its own least-privilege user. It survives a reload and is deleted 2 minutes after its last page was closed, or after 2 hours idle. A shared query is only in its link, not on the server.
 
 ## Docs
 - [Home](https://sql-scratchpad.com/): open a workspace, no sign-in

@@ -7,8 +7,8 @@ SQL Scratchpad is a TypeScript monorepo (`pnpm` workspaces) with three packages 
 | Directory | Role |
 |---|---|
 | `shared/` | Engine-agnostic TypeScript contracts (`EngineAdapter`, `ExecRequest`, `ExecResponse`, `ImportRequest`, `ImportResponse`, `SchemaTree`, `DatasetMeta`). |
-| `server/` | Fastify 5 HTTP API, static SPA server, workspace manager, execution engine, SQL import engine, schema introspector, and janitor. |
-| `web/` | Vue 3 + Vite + CodeMirror 6 frontend SPA with virtualized result grid, schema tree, import modal, and `localStorage` state persistence. |
+| `server/` | Fastify 5 HTTP API, static SPA server, workspace manager, execution engine, SQL import and export engines, schema introspector, and janitor. |
+| `web/` | Vue 3 + Vite + CodeMirror 6 frontend SPA with virtualized result grid, schema tree, import and share dialogs, and `localStorage` state persistence. |
 | `db/` | MariaDB 11.4 LTS Dockerfile, conservative memory/safety configuration (`db/conf.d/sql-scratchpad.cnf`), and init scripts (`00-admin-user.sh`, `10-sample-library.sh`). |
 | `seeds/` | Sample dataset (`sample-library.sql`) in plain standard SQL, checked on MariaDB 11.4 by `pnpm seeds:verify`. |
 

@@ -217,6 +217,18 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
     );
   }
 
+  // Without this, a wrong TRUST_PROXY only shows when all visitors share one limit.
+  let warnedAboutProxy = false;
+  app.addHook('onRequest', async (req) => {
+    if (warnedAboutProxy || !req.headers['x-forwarded-for']) return;
+    if (req.ip !== req.raw.socket.remoteAddress) return;
+    warnedAboutProxy = true;
+    req.log.warn(
+      { event: 'config.proxy_not_trusted' },
+      'X-Forwarded-For from an address that is not in TRUST_PROXY: visitors behind that proxy share one limit',
+    );
+  });
+
   if (config.MAINTENANCE) {
     app.addHook('onRequest', async (req, reply) => {
       const rawPath = req.url.split('?')[0] ?? '/';

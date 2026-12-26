@@ -950,4 +950,34 @@ describe('M8-lite hardening unit checks', () => {
     }
     expect(parseTrustProxy('10.0.0.0/8, fd00::/16')).toHaveLength(2);
   });
+
+  it('says once when a proxy is not in TRUST_PROXY [INFRA-104]', async () => {
+    const logs = async (trustProxy: string): Promise<number> => {
+      const chunks: string[] = [];
+      const logStream = new PassThrough();
+      logStream.on('data', (chunk: Buffer) => chunks.push(chunk.toString('utf8')));
+      const ctx = await buildApp({
+        config: loadConfig({ ...BASE_ENV, LOG_LEVEL: 'info', TRUST_PROXY: trustProxy }),
+        adminPool: makeMockPool(true),
+        staticDir,
+        logStream,
+      });
+      try {
+        for (let i = 0; i < 3; i += 1) {
+          await ctx.app.inject({
+            method: 'GET',
+            url: '/api/datasets',
+            remoteAddress: '198.51.100.7',
+            headers: { 'x-forwarded-for': '203.0.113.5' },
+          });
+        }
+      } finally {
+        await ctx.app.close();
+      }
+      return chunks.join('').split('config.proxy_not_trusted').length - 1;
+    };
+    expect(await logs('')).toBe(1);
+    expect(await logs('198.51.100.9')).toBe(1);
+    expect(await logs('198.51.100.7')).toBe(0);
+  });
 });

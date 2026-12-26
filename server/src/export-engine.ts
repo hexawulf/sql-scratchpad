@@ -4,6 +4,7 @@ import type { FastifyBaseLogger } from 'fastify';
 import type mysqlCore from 'mysql2';
 import mysql, { type Connection, type Pool, type RowDataPacket } from 'mysql2/promise';
 import type { AppConfig } from './config.js';
+import { VISITOR_CONNECTION } from './db.js';
 import { ApiError } from './errors.js';
 import type { IpHasher } from './logger.js';
 import { escapeIdent, type WorkspaceEntry, type WorkspaceManager } from './workspace-manager.js';
@@ -196,6 +197,7 @@ export class ExportEngine {
         database: ws.database,
         charset: 'utf8mb4',
         multipleStatements: false,
+        ...VISITOR_CONNECTION,
       });
       // Without a listener, a lost connection between two statements would end the process.
       conn.on('error', () => {});

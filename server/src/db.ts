@@ -1,9 +1,22 @@
+import type { EventEmitter } from 'node:events';
 import mysql, { type Pool } from 'mysql2/promise';
 import type { AppConfig } from './config.js';
 
-// mysql2 keeps a compiled reader for every shape of a result, 15,000 by default. One for 4,000
-// columns has 250 KB, and a visitor can make as many shapes as they like.
-mysql.setMaxParserCache(50);
+/**
+ * For connections that run the SQL of a visitor. mysql2 compiles a reader for every shape of a result
+ * and keeps it. One for 4,000 columns has 250 KB, and a visitor can make as many shapes as they like.
+ * A limit on its cache does not help, because shapes with the same hash share one place.
+ */
+export const VISITOR_CONNECTION = { disableEval: true } as const;
+
+/** One CALL can return hundreds of results. mysql2 keeps the columns of all of them until the end. */
+export function dropFinishedColumns(query: EventEmitter): void {
+  let last: unknown[] | undefined;
+  query.on('fields', (fields: unknown[] | undefined) => {
+    if (last) last.length = 0;
+    last = fields;
+  });
+}
 
 export function createAdminPool(config: AppConfig): Pool {
   return mysql.createPool({

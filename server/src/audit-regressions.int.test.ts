@@ -3,7 +3,7 @@ import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 import type { RowDataPacket } from 'mysql2/promise';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { ExecResponse, ImportResponse } from '@sql-scratchpad/shared';
 import { buildApp, loadConfig, type AppContext } from './index.js';
 
@@ -237,6 +237,54 @@ describe('audit regressions against real MariaDB 11.4', () => {
       expect(body.results[41]).toMatchObject({ columns: [], rows: [], truncated: true });
       const tables = await exec(ws.wsId, 'SHOW TABLES');
       expect(tables.results[0]!.rows).toEqual([['later'], ['w']]);
+    });
+
+    it('GAP-003: the driver keeps no reader for the results of a visitor', async () => {
+      const ws = await createWs();
+      const columns = Array.from({ length: 37 }, (_, i) => `c${i} INT`);
+      const make = vi.spyOn(globalThis, 'Function'); // makes the readers
+      try {
+        await exec(
+          ws.wsId,
+          `CREATE TABLE t (${columns.join(',')}); INSERT INTO t () VALUES (); SELECT * FROM t;`,
+        );
+        const file = await ctx.app.inject({
+          url: `/api/workspaces/${ws.wsId}/export`,
+          headers: cookieHeader(ws.wsId),
+        });
+        expect(file.body).toContain('Export complete');
+        const made = make.mock.calls.map((args) => args.join('\n'));
+        expect(made.filter((code) => code.includes('new Array(37)'))).toEqual([]);
+      } finally {
+        make.mockRestore();
+      }
+    });
+
+    it('GAP-003: the columns of a finished result of CALL are not kept', async () => {
+      const ws = await createWs();
+      const loop = 'WHILE n > 0 DO SELECT 1 AS a, 2 AS b; SET n = n - 1; END WHILE';
+      await exec(ws.wsId, `DELIMITER //\nCREATE PROCEDURE many(n INT) BEGIN ${loop}; END//`);
+      const { conn } = ctx.workspaceManager.getWorkspace(ws.wsId)!.sessions.A!;
+      const raw = (conn as unknown as { connection: { query: (o: unknown) => unknown } })
+        .connection;
+      const query = vi.spyOn(raw, 'query');
+      const kept = () => {
+        const call = query.mock.calls.findIndex(([o]) => /CALL/.test((o as { sql: string }).sql));
+        const sent = query.mock.results[call]!.value as { _fields: (unknown[] | undefined)[] };
+        query.mockClear();
+        return [sent._fields.length, sent._fields.filter((f) => f?.length).length];
+      };
+      const body = await exec(ws.wsId, 'CALL many(30);');
+      expect(body.results[0]).toMatchObject({ rows: [[1, 2]], rowCount: 1 });
+      expect(kept()).toEqual([31, 0]);
+      const res = await ctx.app.inject({
+        method: 'POST',
+        url: `/api/workspaces/${ws.wsId}/import`,
+        headers: cookieHeader(ws.wsId),
+        payload: { sql: 'CALL many(30);', mode: 'append' },
+      });
+      expect(res.statusCode, res.body).toBe(200);
+      expect(kept()).toEqual([31, 0]);
     });
 
     it('LOGIC-101: an import whose visitor leaves gives its place back when it ends', async () => {

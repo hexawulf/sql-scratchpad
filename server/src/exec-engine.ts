@@ -16,6 +16,7 @@ import type {
 } from '@sql-scratchpad/shared';
 import type { FastifyBaseLogger } from 'fastify';
 import type { AppConfig } from './config.js';
+import { dropFinishedColumns } from './db.js';
 import { ApiError } from './errors.js';
 import type { IpHasher } from './logger.js';
 import type { WorkspaceManager } from './workspace-manager.js';
@@ -662,6 +663,7 @@ function executeStreamingQuery(
   return new Promise<StreamedQueryResult>((resolve, reject) => {
     const rawConn = (conn as unknown as { connection: RawCallbackConnection }).connection;
     const query = rawConn.query({ sql, rowsAsArray: true });
+    dropFinishedColumns(query);
     let settled = false;
     /** CALL can return more than one. The first is shown. */
     let rowSets = 0;

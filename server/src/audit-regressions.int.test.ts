@@ -346,6 +346,43 @@ describe('audit regressions against real MariaDB 11.4', () => {
       }
     });
 
+    it('GAP-002: the answers of a visitor count together, also while they are made', async () => {
+      const config = loadConfig({ ...process.env, LOG_LEVEL: 'silent', TRUST_PROXY: '127.0.0.1' });
+      const limited = await buildApp({ config, adminPool: ctx.adminPool });
+      try {
+        const url = await limited.app.listen({ port: 0, host: '127.0.0.1' });
+        const answers = async (ip: string) => {
+          const headers = { 'x-forwarded-for': ip, 'content-type': 'application/json' };
+          const spaces = await Promise.all(
+            [1, 2].map(async () => {
+              const body = '{"dataset":"empty"}';
+              const res = await fetch(`${url}/api/workspaces`, { method: 'POST', headers, body });
+              const cookie = res.headers.get('set-cookie')!.split(';')[0]!;
+              return { cookie, id: ((await res.json()) as { wsId: string }).wsId };
+            }),
+          );
+          const sql = "SELECT REPEAT('x',5000) FROM seq_1_to_900;";
+          const sent = spaces.flatMap(({ id, cookie }) =>
+            ['A', 'B'].map(async (session) => {
+              const res = await fetch(`${url}/api/workspaces/${id}/exec`, {
+                method: 'POST',
+                headers: { ...headers, cookie },
+                body: JSON.stringify({ sql, session }),
+              });
+              return { status: res.status, bytes: (await res.text()).length };
+            }),
+          );
+          return Promise.all(sent);
+        };
+        const four = await answers('203.0.113.95');
+        expect(four.map((a) => a.status)).toEqual([200, 200, 200, 200]);
+        expect(four.reduce((sum, a) => sum + a.bytes, 0)).toBeLessThan(10.1 * MB);
+      } finally {
+        await limited.workspaceManager.closeAllWorkspaces(true);
+        await limited.app.close();
+      }
+    });
+
     it('CONTAINERS-101: large answers that nobody reads are limited for each visitor', async () => {
       const config = loadConfig({ ...process.env, LOG_LEVEL: 'silent', TRUST_PROXY: '127.0.0.1' });
       const limited = await buildApp({ config, adminPool: ctx.adminPool });

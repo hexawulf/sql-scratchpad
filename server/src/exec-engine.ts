@@ -15,6 +15,7 @@ import type {
   StatementWarning,
 } from '@sql-scratchpad/shared';
 import type { FastifyBaseLogger } from 'fastify';
+import { AnswerMemory, type Answer } from './answer-memory.js';
 import type { AppConfig } from './config.js';
 import { dropFinishedColumns } from './db.js';
 import { ApiError } from './errors.js';
@@ -648,7 +649,6 @@ interface StreamedQueryResult {
   columns: ColumnMeta[];
   rows: unknown[][];
   truncated: boolean;
-  bytesAdded: number;
   killedOnTruncate: boolean;
 }
 
@@ -656,8 +656,7 @@ function executeStreamingQuery(
   conn: Connection,
   sql: string,
   rowCap: number,
-  currentResponseBytes: number,
-  responseCapBytes: number,
+  answer: Answer,
   onKillQuery: () => Promise<void>,
 ): Promise<StreamedQueryResult> {
   return new Promise<StreamedQueryResult>((resolve, reject) => {
@@ -671,7 +670,6 @@ function executeStreamingQuery(
     const rows: unknown[][] = [];
     let truncated = false;
     let droppedRows = 0;
-    let bytesAdded = 0;
     let header: ResultSetHeader | undefined;
     /** The next statement must wait for this, or the KILL could hit it. */
     let killed: Promise<void> | undefined;
@@ -697,7 +695,6 @@ function executeStreamingQuery(
         columns,
         rows,
         truncated,
-        bytesAdded,
         killedOnTruncate: killed !== undefined,
       };
       resolve(killed ? killed.then(() => result) : result);
@@ -708,13 +705,11 @@ function executeStreamingQuery(
         rowSets += 1;
         if (rowSets > 1) return;
         const all = fields.map((f) => ({ name: f.name, type: formatColumnType(f) }));
-        const columnBytes = jsonBytes(all);
-        if (currentResponseBytes + columnBytes > responseCapBytes) {
+        if (!answer.take(jsonBytes(all))) {
           truncated = true;
           triggerKillOnce();
           return;
         }
-        bytesAdded += columnBytes;
         columns = all;
       }
     });
@@ -740,13 +735,11 @@ function executeStreamingQuery(
       const normalized = (rowOrHeader as unknown[]).map((val, c) =>
         normalizeCellValue(val, columns[c]?.type),
       );
-      const rowBytes = jsonBytes(normalized);
-      if (currentResponseBytes + bytesAdded + rowBytes > responseCapBytes) {
+      if (!answer.take(jsonBytes(normalized))) {
         truncated = true;
         triggerKillOnce();
         return;
       }
-      bytesAdded += rowBytes;
       rows.push(normalized);
     });
 
@@ -813,7 +806,11 @@ export class ExecEngine {
     private readonly ipHasher?: IpHasher,
   ) {}
 
-  async execute(wsId: string, req: ExecRequest): Promise<ExecResponse> {
+  async execute(
+    wsId: string,
+    req: ExecRequest,
+    answer = new AnswerMemory(this.config.RESPONSE_CAP_BYTES).open(),
+  ): Promise<ExecResponse> {
     const ws = this.workspaceManager.getWorkspace(wsId);
     this.workspaceManager.touchWorkspace(ws);
 
@@ -821,7 +818,6 @@ export class ExecEngine {
     let connectionBroken = false;
     let maxStmtTimeLowered = false;
     const results: StatementResult[] = [];
-    let responseBytes = 0;
 
     try {
       const statements = splitMariaDbStatements(req.sql, this.config.EXEC_MAX_STATEMENTS);
@@ -921,19 +917,15 @@ export class ExecEngine {
             session.conn,
             stmt.sql,
             this.config.ROW_CAP,
-            responseBytes,
-            this.config.RESPONSE_CAP_BYTES,
+            answer,
             () => this.workspaceManager.killSessionQuery(ws.wsId, req.session).catch(() => {}),
           );
           const durationMs = elapsedMs();
-          responseBytes += streamed.bytesAdded;
           const warnings =
             streamed.killedOnTruncate || (header && !header.warningStatus)
               ? []
               : await this.fetchWarnings(session.conn);
-          const warningBytes = jsonBytes(warnings);
-          if (responseBytes + warningBytes > this.config.RESPONSE_CAP_BYTES) warnings.length = 0;
-          else responseBytes += warningBytes;
+          if (!answer.take(jsonBytes(warnings))) warnings.length = 0;
           if (streamed.rowSets > 1) {
             warnings.push({
               level: 'Note',

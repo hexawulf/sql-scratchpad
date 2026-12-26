@@ -90,10 +90,17 @@ Template databases (`tpl_*`) are seeded once during container initialization. Cl
 | `POST /api/workspaces/:wsId/exec` | 256 KB, 60/min per key | Execute SQL on pinned session A or B |
 | `POST /api/workspaces/:wsId/import` | 6 MB, 20/h & 30 MB/h per key | Bulk-import a `.sql` script into the workspace |
 | `GET /api/workspaces/:wsId/export` | 20/h per key, 1 per workspace, 2 on the server, 75 s | Stream the workspace as a `.sql` file |
-| `GET /api/workspaces/:wsId/schema` | 120/min per key | Introspect tables, columns, indexes, FKs, triggers, views |
+| `GET /api/workspaces/:wsId/schema` | 120/min per key, 3 reads at a time (others wait up to 2 s) | Introspect tables, columns, indexes, FKs, triggers, views |
 | `POST /api/workspaces/:wsId/sessions/:session/kill` | 60/min per key | `KILL QUERY` on a running statement |
 | `POST /api/workspaces/:wsId/close` | 60/min per key, cookie-checked | `sendBeacon` on `pagehide`: this page has left. Starts the grace time when it was the last one |
 | `DELETE /api/workspaces/:wsId` | 60/min per key | Drop workspace database and user (kills/waits for busy sessions first) |
+
+## Sessions and Values
+
+- **Settings:** each `exec` carries the five switches of the Session panel (safe updates, `ONLY_FULL_GROUP_BY`, strict mode, isolation, autocommit), checked by the JSON schema. The server applies them once per connection, before the first statement of the visitor, so a manual `SET SESSION` stays in force. The 5 s statement limit is not one of them.
+- **Lost connections:** when a connection was closed after 10 idle minutes or was lost, the next answer has `sessionReplaced: true` and the app shows a notice.
+- **Values:** integers above 2^53 are sent as text. Values that MariaDB marks as binary are sent as text if they are valid UTF-8 without control characters, otherwise as `0x…`.
+- **Table lists** are read through the admin pool, 3 at a time. Requests for the same workspace share one read, but never across a reset.
 
 ## Export
 

@@ -63,7 +63,7 @@ const ISOLATION_LEVELS: IsolationLevel[] = [
           <h3>MariaDB Session Toggles</h3>
           <p class="group-note">
             Each change runs a <code>SET SESSION</code> statement on the active connection and logs
-            it in the Status pane.
+            it in the Status pane. New connections start with these settings.
           </p>
 
           <label class="setting-row">

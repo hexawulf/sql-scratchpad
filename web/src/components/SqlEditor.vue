@@ -37,6 +37,7 @@ import type { SchemaTree } from '@sql-scratchpad/shared';
 import { extractStatementAtCursor } from '../utils/sql-statement';
 
 const props = defineProps<{
+  tabId: string;
   modelValue: string;
   cursor?: number;
   schema: SchemaTree | null;
@@ -57,6 +58,9 @@ const hostEl = ref<HTMLDivElement | null>(null);
 let view: EditorView | null = null;
 let updatingFromProp = false;
 
+/** Undo history, selection and scroll position of the tabs that are not shown. */
+const hiddenTabs = new Map<string, { state: EditorState; scroll: StateEffect<unknown> }>();
+
 const sqlCompartment = new Compartment();
 const themeCompartment = new Compartment();
 
@@ -71,7 +75,7 @@ const errorLineField = StateField.define<DecorationSet>({
     return Decoration.none;
   },
   update(decorations, tr) {
-    let next = decorations.map(tr.changes);
+    let next = tr.docChanged ? Decoration.none : decorations;
     for (const effect of tr.effects) {
       if (effect.is(setErrorLineEffect)) {
         const lineNum = effect.value;
@@ -263,9 +267,7 @@ defineExpose({
   focus: () => view?.focus(),
 });
 
-onMounted(() => {
-  if (!hostEl.value) return;
-
+function createState(): EditorState {
   const customKeymap = keymap.of([
     { key: 'F9', run: () => runSelectionOrScript() },
     { key: 'Mod-Shift-Enter', run: () => runSelectionOrScript() },
@@ -286,7 +288,7 @@ onMounted(() => {
 
   const initialCursor = Math.min(props.cursor ?? 0, props.modelValue.length);
 
-  const state = EditorState.create({
+  return EditorState.create({
     doc: props.modelValue,
     selection: { anchor: initialCursor },
     extensions: [
@@ -323,9 +325,13 @@ onMounted(() => {
       }),
     ],
   });
+}
+
+onMounted(() => {
+  if (!hostEl.value) return;
 
   view = new EditorView({
-    state,
+    state: createState(),
     parent: hostEl.value,
   });
 
@@ -335,9 +341,24 @@ onMounted(() => {
 });
 
 watch(
-  () => props.modelValue,
-  (nextValue) => {
+  () => [props.tabId, props.modelValue] as const,
+  ([tabId, nextValue], [previousId]) => {
     if (!view) return;
+    if (tabId !== previousId) {
+      hiddenTabs.set(previousId, { state: view.state, scroll: view.scrollSnapshot() });
+      const hidden = hiddenTabs.get(tabId);
+      hiddenTabs.delete(tabId);
+      view.setState(hidden?.state ?? createState());
+      if (hidden) {
+        view.dispatch({
+          effects: [
+            sqlCompartment.reconfigure(buildSqlExtension(props.schema)),
+            themeCompartment.reconfigure(buildThemeExtension(props.theme)),
+            hidden.scroll,
+          ],
+        });
+      }
+    }
     const current = view.state.doc.toString();
     if (current === nextValue) return;
     updatingFromProp = true;

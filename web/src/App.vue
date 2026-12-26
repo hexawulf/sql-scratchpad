@@ -7,6 +7,7 @@ import type {
   ImportMode,
   ImportResponse,
   SchemaTree as SchemaTreeData,
+  SessionSettings,
   StatementResult,
 } from '@sql-scratchpad/shared';
 import { MariaDbAdapter, WorkspaceExpiredError } from './engines/mariadb';
@@ -59,6 +60,7 @@ const adapter = new MariaDbAdapter({
 });
 
 const DEFAULT_STARTER_SQL = '-- Pick a dataset or import your own .sql file to get started\n';
+const SAMPLE_SQL = '-- Explore the Sample: Library dataset\nSELECT * FROM Books;\n';
 
 const datasets = ref<DatasetMeta[]>([]);
 const currentDataset = ref<string>(persisted?.dataset ?? 'empty');
@@ -243,7 +245,8 @@ async function refreshSchema(allowAutoRecreate = true, waitBootstrap = false): P
       }
       return;
     }
-    surfaceApiError('Failed to load schema', err, { workspaceFailed: !schema.value });
+    schema.value = null; // The tree on the screen may be from before a reset.
+    surfaceApiError('Failed to load schema', err, { workspaceFailed: true });
   } finally {
     schemaLoading.value = false;
   }
@@ -317,6 +320,11 @@ async function bootstrap(): Promise<void> {
   }
 }
 
+function currentSessionSettings(): SessionSettings {
+  const { safeUpdates, onlyFullGroupBy, strict, isolation, autocommit } = settings;
+  return { safeUpdates, onlyFullGroupBy, strict, isolation, autocommit };
+}
+
 async function executeSql(
   sqlText: string,
   options: { lineOffset?: number; recordHistory?: boolean; echoSqlInStatus?: boolean } = {},
@@ -327,6 +335,7 @@ async function executeSql(
   if (running.value) return null;
 
   const lineOffset = options.lineOffset ?? 0;
+  const tabId = activeTabId.value;
   running.value = true;
   errorLine.value = null;
 
@@ -339,6 +348,7 @@ async function executeSql(
       sql: trimmed,
       session: 'A',
       stopOnError: settings.stopOnError,
+      settings: currentSessionSettings(),
     });
   };
 
@@ -369,6 +379,13 @@ async function executeSql(
     lastImportSummary.value = null;
     showWelcome.value = false;
 
+    if (response.sessionReplaced) {
+      const msg =
+        'New database session. Open transactions, temporary tables and @variables are gone.';
+      bannerNotice.value = msg;
+      pushStatus(formatNoticeLine(msg, 'warning'));
+    }
+
     for (const res of response.results) {
       for (const line of formatStatementStatusLines(res)) {
         pushStatus(line);
@@ -376,7 +393,7 @@ async function executeSql(
     }
 
     const firstErr = response.results.find((r) => r.kind === 'error');
-    if (firstErr) {
+    if (firstErr && activeTabId.value === tabId) {
       errorLine.value = Math.max(1, firstErr.startLine + lineOffset);
     }
 
@@ -465,7 +482,7 @@ async function handleWelcomePickSample(): Promise<void> {
   showWelcome.value = false;
   currentDataset.value = 'sample-library';
   if (activeTab.value.sql.trim() === '' || activeTab.value.sql === DEFAULT_STARTER_SQL) {
-    activeTab.value.sql = '-- Explore the Sample: Library dataset\nSELECT * FROM Books;\n';
+    activeTab.value.sql = SAMPLE_SQL;
   }
   await resetWorkspaceTo('sample-library');
 }
@@ -517,16 +534,16 @@ function handleCloseImportModal(): void {
   importModalError.value = null;
 }
 
-function openSqlInEditorTab(fileName: string, content: string): void {
-  const tab: EditorTab = {
-    id: makeTabId(),
-    title: fileName,
-    sql: content,
-    cursor: 0,
-  };
+function openTab(title: string, sql: string, origin?: EditorTab['origin']): void {
+  const tab: EditorTab = { id: makeTabId(), title, sql, cursor: 0 };
+  if (origin) tab.origin = origin;
   tabs.value.push(tab);
   activeTabId.value = tab.id;
   editorTab.value = 'query';
+}
+
+function openSqlInEditorTab(fileName: string, content: string): void {
+  openTab(fileName, content);
   showWelcome.value = false;
   pushStatus(formatNoticeLine(`Opened ${fileName}.`, 'notice'));
 }
@@ -712,6 +729,7 @@ async function resetWorkspaceTo(datasetId: string): Promise<void> {
 
 function handleUpdateSql(nextSql: string): void {
   activeTab.value.sql = nextSql;
+  delete activeTab.value.origin;
   if (errorLine.value !== null) {
     errorLine.value = null;
   }
@@ -722,16 +740,7 @@ function handleUpdateCursor(offset: number): void {
 }
 
 function handleAddTab(): void {
-  const nextNum = tabs.value.length + 1;
-  const tab: EditorTab = {
-    id: makeTabId(),
-    title: `query_${nextNum}.sql`,
-    sql: '',
-    cursor: 0,
-  };
-  tabs.value.push(tab);
-  activeTabId.value = tab.id;
-  editorTab.value = 'query';
+  openTab(`query_${tabs.value.length + 1}.sql`, '');
 }
 
 function handleCloseTab(id: string): void {
@@ -746,19 +755,44 @@ function handleCloseTab(id: string): void {
 
 function handleRenameTab(id: string, title: string): void {
   const target = tabs.value.find((t) => t.id === id);
-  if (target) target.title = title;
+  if (!target) return;
+  target.title = title;
+  delete target.origin;
+}
+
+/** The visitor has written nothing in this tab, so the app may put another text in it. */
+function isUnchanged(tab: EditorTab): boolean {
+  return (
+    tab.origin !== undefined ||
+    ['', DEFAULT_STARTER_SQL.trim(), SAMPLE_SQL.trim()].includes(tab.sql.trim())
+  );
 }
 
 function handleLoadHistory(entry: HistoryEntry): void {
-  activeTab.value.sql = entry.sql;
-  activeTab.value.cursor = 0;
+  const tab = activeTab.value;
+  if (!isUnchanged(tab)) {
+    openTab(`query_${tabs.value.length + 1}.sql`, entry.sql, 'history');
+    return;
+  }
+  tab.sql = entry.sql;
+  tab.cursor = 0;
+  tab.origin = 'history';
   editorTab.value = 'query';
 }
 
 function handlePreviewTable(tableName: string): void {
+  if (running.value) return;
   const sqlText = `SELECT * FROM \`${tableName.replace(/`/g, '``')}\`;`;
-  activeTab.value.sql = sqlText;
-  editorTab.value = 'query';
+  const tab = tabs.value.find((t) => t.origin === 'preview');
+  if (tab) {
+    tab.title = `${tableName}.sql`;
+    tab.sql = sqlText;
+    tab.cursor = 0;
+    activeTabId.value = tab.id;
+    editorTab.value = 'query';
+  } else {
+    openTab(`${tableName}.sql`, sqlText, 'preview');
+  }
   void executeSql(sqlText);
 }
 
@@ -1337,6 +1371,7 @@ onBeforeUnmount(() => {
                   <SqlEditor
                     v-show="editorTab === 'query'"
                     ref="editorRef"
+                    :tab-id="activeTabId"
                     :model-value="activeTab.sql"
                     :cursor="activeTab.cursor"
                     :schema="schema"

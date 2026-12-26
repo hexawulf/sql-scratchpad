@@ -165,7 +165,7 @@ describe('status-format (status log wording)', () => {
     expect(lines[1]?.message).toBe('[09:05:01] Warning 1265: Data truncated');
   });
 
-  it('formats 429 and 503 ApiHttpError messages with Retry-After in minutes', () => {
+  it('formats 429 and 503 ApiHttpError messages with Retry-After in seconds or minutes', () => {
     const capErr = new ApiHttpError(
       429,
       'PER_IP_WORKSPACE_LIMIT',
@@ -180,7 +180,7 @@ describe('status-format (status log wording)', () => {
 
     const shortErr = new ApiHttpError(429, 'RATE_LIMITED', 'Rate limit exceeded', 45);
     expect(formatApiErrorForUser(shortErr)).toEqual({
-      message: 'Rate limit exceeded. Please try again in 1 minute.',
+      message: 'Rate limit exceeded. Please try again in 45 seconds.',
       isRateLimitOrCapacity: true,
     });
 

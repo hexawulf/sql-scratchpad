@@ -5,11 +5,12 @@ interface RichSplitItem {
   text: string;
   trimStart: { position: number; line: number; column: number };
 }
-import type { FieldPacket, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
+import type { Connection, FieldPacket, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import type {
   ColumnMeta,
   ExecRequest,
   ExecResponse,
+  SessionSettings,
   StatementResult,
   StatementWarning,
 } from '@sql-scratchpad/shared';
@@ -574,14 +575,33 @@ export function formatColumnType(field: FieldPacket): string {
   return MYSQL_TYPE_NAMES[code] ?? `TYPE_${code}`;
 }
 
-function normalizeCellValue(val: unknown): unknown {
+const utf8Decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+const CONTROL_CHARS_RE = /[\0-\x08\x0b\x0c\x0e-\x1f\x7f]/; // eslint-disable-line no-control-regex
+
+function toHex(val: Buffer): string {
+  return `0x${val.toString('hex').toUpperCase()}`;
+}
+
+/** MariaDB also marks ordinary text as binary, so only what is not readable becomes 0x… */
+function binaryToText(val: Buffer): string {
+  try {
+    const text = utf8Decoder.decode(val);
+    if (!CONTROL_CHARS_RE.test(text)) return text;
+  } catch {
+    // Not UTF-8
+  }
+  return toHex(val);
+}
+
+function normalizeCellValue(val: unknown, type?: string): unknown {
   if (val === null || val === undefined) return null;
   if (typeof val === 'bigint') {
     const asNum = Number(val);
     return Number.isSafeInteger(asNum) ? asNum : val.toString();
   }
   if (Buffer.isBuffer(val)) {
-    return val.toString('utf8');
+    // b'01000001' is the number 65, not the letter A.
+    return type === 'BIT' ? toHex(val) : binaryToText(val);
   }
   return val;
 }
@@ -746,7 +766,9 @@ function executeStreamingQuery(
         droppedRows += 1;
         return;
       }
-      const normalized = (rowOrHeader as unknown[]).map(normalizeCellValue);
+      const normalized = (rowOrHeader as unknown[]).map((val, c) =>
+        normalizeCellValue(val, columns[c]?.type),
+      );
       const rowBytes = Buffer.byteLength(JSON.stringify(normalized), 'utf8');
       if (currentResponseBytes + bytesAdded + rowBytes > responseCapBytes) {
         truncated = true;
@@ -792,6 +814,28 @@ async function queryWorkspaceSizeBytes(conn: import('mysql2/promise').Connection
   }
 }
 
+/** A new connection starts with the defaults of the server, not with what the panel shows. */
+async function applySessionSettings(conn: Connection, settings: SessionSettings): Promise<void> {
+  const [[row]] = await conn.query<RowDataPacket[]>('SELECT @@sql_mode AS sql_mode');
+  const modes = new Set(String(row!.sql_mode).split(',').filter(Boolean));
+  for (const [mode, on] of [
+    ['STRICT_TRANS_TABLES', settings.strict],
+    ['ONLY_FULL_GROUP_BY', settings.onlyFullGroupBy],
+  ] as const) {
+    if (on) modes.add(mode);
+    else modes.delete(mode);
+  }
+  await conn.query(
+    'SET SESSION sql_mode = ?, sql_safe_updates = ?, autocommit = ?, transaction_isolation = ?',
+    [
+      [...modes].join(','),
+      Number(settings.safeUpdates),
+      Number(settings.autocommit),
+      settings.isolation.replace(' ', '-'),
+    ],
+  );
+}
+
 export class ExecEngine {
   constructor(
     private readonly workspaceManager: WorkspaceManager,
@@ -827,6 +871,11 @@ export class ExecEngine {
           'WORKSPACE_STORAGE_LIMIT',
           'Workspace storage limit exceeded. Reset the workspace to continue.',
         );
+      }
+
+      if (req.settings && !session.settingsApplied) {
+        await applySessionSettings(session.conn, req.settings);
+        session.settingsApplied = true;
       }
 
       const deadlineMs = Date.now() + this.config.EXEC_TIMEOUT_MS;
@@ -995,7 +1044,9 @@ export class ExecEngine {
               const rows: unknown[][] = [];
 
               for (let r = 0; r < limit; r += 1) {
-                const row = (raw[r] as unknown[]).map(normalizeCellValue);
+                const row = (raw[r] as unknown[]).map((val, c) =>
+                  normalizeCellValue(val, columns[c]?.type),
+                );
                 const rowBytes = Buffer.byteLength(JSON.stringify(row), 'utf8');
                 if (responseBytes + rowBytes > this.config.RESPONSE_CAP_BYTES) {
                   truncated = true;
@@ -1091,7 +1142,10 @@ export class ExecEngine {
         }
       }
 
-      return { results, txOpen };
+      const response: ExecResponse = { results, txOpen };
+      if (session.replaced) response.sessionReplaced = true;
+      session.replaced = false;
+      return response;
     } finally {
       if (
         maxStmtTimeLowered &&

@@ -1,13 +1,14 @@
-import type { EngineId } from '@sql-scratchpad/shared';
+import type { EngineId, IsolationLevel, SessionSettings } from '@sql-scratchpad/shared';
 
-export type IsolationLevel =
-  'READ UNCOMMITTED' | 'READ COMMITTED' | 'REPEATABLE READ' | 'SERIALIZABLE';
+export type { IsolationLevel };
 
 export interface EditorTab {
   id: string;
   title: string;
   sql: string;
   cursor: number;
+  /** The app wrote this text and nobody has changed it, so the app may replace it. */
+  origin?: 'preview' | 'history';
 }
 
 export interface HistoryEntry {
@@ -18,13 +19,8 @@ export interface HistoryEntry {
   summary: string;
 }
 
-export interface AppSettings {
+export interface AppSettings extends SessionSettings {
   stopOnError: boolean;
-  safeUpdates: boolean;
-  onlyFullGroupBy: boolean;
-  strict: boolean;
-  isolation: IsolationLevel;
-  autocommit: boolean;
   theme: 'light' | 'dark';
 }
 

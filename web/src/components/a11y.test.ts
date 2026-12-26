@@ -146,6 +146,7 @@ describe('accessibility (WCAG 2.1 AA)', () => {
     const wrapper = mount(SqlEditor, {
       attachTo: document.body,
       props: {
+        tabId: 'a',
         modelValue: 'SELECT 1;',
         schema: null,
         errorLine: null,

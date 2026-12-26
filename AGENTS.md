@@ -18,7 +18,7 @@
 
 ## Commands
 
-Requires Node.js >= 24 and `pnpm@12.21.0` (`corepack enable`).
+Requires Node.js >= 24 and `pnpm@12.31.0` (`corepack enable`).
 
 - Install: `pnpm install --frozen-lockfile`
 - Build all packages: `pnpm build`

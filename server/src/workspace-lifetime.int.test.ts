@@ -204,6 +204,14 @@ describe('workspace lifetime across reloads and tabs (real MariaDB 11.4)', () =>
     expect(pages).toEqual([5, 6, 7, 8, 9, 10, 11, 12].map(page));
   });
 
+  it('with more pages than it can count, the workspace keeps its normal lifetime', async () => {
+    const { ws } = await create(page(1));
+    for (let i = 2; i <= 9; i += 1) await schema(ws, page(i));
+    for (let i = 2; i <= 9; i += 1) await leave(ws, page(i));
+    await sleep(GRACE_MS + 200);
+    expect((await schema(ws, page(1))).status, 'page 1 was open all the time').toBe(200);
+  });
+
   it('visitor number 7 gets the slot of the workspace that was left first, never one in use', async () => {
     const mine: Ws[] = [];
     for (let i = 0; i < 6; i += 1) mine.push((await create(page(i + 1))).ws);

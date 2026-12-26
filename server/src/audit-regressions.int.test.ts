@@ -470,6 +470,82 @@ describe('audit regressions against real MariaDB 11.4', () => {
       }
     });
 
+    describe('several visitors on one server', () => {
+      let limited: AppContext;
+      const visit = async (ip: string) => {
+        const res = await limited.app.inject({
+          method: 'POST',
+          url: '/api/workspaces',
+          remoteAddress: ip,
+          payload: { dataset: 'empty' },
+        });
+        const { wsId } = JSON.parse(res.body) as { wsId: string };
+        const cookie = `sqlsp_ws=${res.cookies[0]!.value}`;
+        return async (sql: string, session = 'A', stopOnError = true) => {
+          const answer = await limited.app.inject({
+            method: 'POST',
+            url: `/api/workspaces/${wsId}/exec`,
+            remoteAddress: ip,
+            headers: { cookie },
+            payload: { sql, session, stopOnError },
+          });
+          expect(answer.statusCode, answer.body).toBe(200);
+          return (JSON.parse(answer.body) as ExecResponse).results;
+        };
+      };
+
+      beforeAll(async () => {
+        const env = { ...process.env, LOG_LEVEL: 'silent', RESPONSE_CAP_BYTES: '200000' };
+        limited = await buildApp({ config: loadConfig(env), adminPool: ctx.adminPool });
+      });
+      afterAll(async () => {
+        await limited.workspaceManager.closeAllWorkspaces(true);
+        await limited.app.close();
+      });
+
+      it('OPAUDIT-A1: when large answers of others fill the memory, nobody gets a silent empty result', async () => {
+        const normal = await visit('203.0.113.120');
+        const crowd = await Promise.all([1, 2, 3].map((n) => visit(`203.0.113.${120 + n}`)));
+        const large = `SELECT REPEAT('x', 1000) FROM seq_1_to_170; SELECT REPEAT('x', 50) FROM seq_1_to_500;
+          SELECT 1 FROM seq_1_to_900; SELECT SLEEP(3);`;
+        const held = crowd.flatMap((run) => [run(large, 'A', false), run(large, 'B', false)]);
+        await new Promise((r) => setTimeout(r, 1000));
+        try {
+          const [count, rows] = await normal(
+            `SELECT COUNT(*) FROM seq_1_to_7; SELECT REPEAT('y', 1000) FROM seq_1_to_180;`,
+          );
+          expect(count).toMatchObject({ rows: [[7]], truncated: false });
+          expect(rows).toMatchObject({ kind: 'rows', truncated: true });
+          expect(rows!.rowCount).toBeGreaterThan(10);
+          expect(rows!.warnings?.[0]?.message).toContain('other large results');
+          const [one] = await normal("SELECT REPEAT('z', 150000)");
+          expect(one).toMatchObject({ kind: 'error', error: { code: 'SERVER_BUSY' } });
+        } finally {
+          await Promise.all(held);
+        }
+        expect((await normal("SELECT REPEAT('z', 150000)"))[0]).toMatchObject({ rowCount: 1 });
+      });
+
+      it('GAP-005: at most 4 batches of one visitor run at the same time, the others wait', async () => {
+        const runs = await Promise.all([1, 2, 3].map(() => visit('203.0.113.130')));
+        const other = await visit('203.0.113.131');
+        const started = performance.now();
+        const ends = runs.flatMap((run) =>
+          ['A', 'B'].map(async (session) => {
+            const [slept] = await run('SELECT SLEEP(1)', session);
+            expect(slept).toMatchObject({ rows: [[0]] });
+            return performance.now() - started;
+          }),
+        );
+        await new Promise((r) => setTimeout(r, 200));
+        const before = performance.now();
+        await other('SELECT 1');
+        expect(performance.now() - before, 'another visitor does not wait').toBeLessThan(500);
+        const times = await Promise.all(ends);
+        expect(times.filter((ms) => ms < 1900)).toHaveLength(4);
+      });
+    });
+
     it('INJECTION-002: no quoting and no version comment gets a server-wide lock', async () => {
       const ws = await createWs();
       const call = `GET_LOCK('${LOCK_NAME}', 0)`;

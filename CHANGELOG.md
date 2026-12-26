@@ -26,6 +26,7 @@ All notable changes to SQL Scratchpad are documented in this file.
 - Labels for foreign keys, datasets and file sizes have enough contrast in both themes (WCAG 2.1 AA).
 - Messages say "try again in 45 seconds" when it is less than a minute.
 - **An import into a fresh workspace checks the script first.** A refused script emptied the database before.
+- **More than eight open tabs keep their database.** Closing the newer ones could take it away from the oldest.
 - **Leaving the page works in Firefox.** Its leave request was refused, so the database stayed for up to 2 hours.
 
 ### Security
@@ -33,7 +34,8 @@ All notable changes to SQL Scratchpad are documented in this file.
 These come from a second full audit of the code, the images and the release process.
 
 - **Prepared scripts and large answers need much less time and memory.** Splitting a prepared script took minutes, a script that starts with `DELIMITER` was not counted before it was read, and warnings and column names did not count towards the 5 MB of an answer.
-- **All answers of a visitor count together.** Many at the same time needed more memory than the app has. There is room for two large ones for each visitor and three on the server; a result that does not fit is cut off, as before with one over 5 MB.
+- **All answers of a visitor count together.** Many at the same time needed more memory than the app has. There is room for two large ones for each visitor and three on the server; a result that does not fit is cut off, as before with one over 5 MB. When large answers of others fill the server, small results still arrive, and a result without room gives a message instead of an empty table.
+- **One visitor runs at most 4 queries at the same time.** More of them wait for up to 5 seconds. Twelve at once, each with rows of almost 5 MB, could stop the app.
 - **A row above 5 MB is refused.** Before, one such query or export could stop the app. The session starts anew after it.
 - **A database with about 10,000 columns or more has no table list.** The app says so instead of running out of memory. Queries, import and export still work.
 - **One visitor can no longer block imports or exports for everybody.** An interrupted import gives its place back, a visitor has one export at a time, and whoever does not read large answers has to wait.

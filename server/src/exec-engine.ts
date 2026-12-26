@@ -647,6 +647,8 @@ interface StreamedQueryResult {
   columns: ColumnMeta[];
   rows: unknown[][];
   truncated: boolean;
+  /** Cut off because of the other answers that are held at the moment, not because of its own size. */
+  crowded: boolean;
   killedOnTruncate: boolean;
 }
 
@@ -667,6 +669,7 @@ function executeStreamingQuery(
     let columns: ColumnMeta[] = [];
     const rows: unknown[][] = [];
     let truncated = false;
+    let crowded = false;
     let droppedRows = 0;
     let header: ResultSetHeader | undefined;
     /** The next statement must wait for this, or the KILL could hit it. */
@@ -699,6 +702,7 @@ function executeStreamingQuery(
         columns,
         rows,
         truncated,
+        crowded,
         killedOnTruncate: killed !== undefined,
       };
       resolve(killed ? killed.then(() => result) : result);
@@ -711,6 +715,7 @@ function executeStreamingQuery(
         const all = fields.map((f) => ({ name: f.name, type: formatColumnType(f) }));
         if (!answer.take(jsonBytes(all), all.length)) {
           truncated = true;
+          crowded = answer.crowded;
           triggerKillOnce();
           return;
         }
@@ -741,6 +746,7 @@ function executeStreamingQuery(
       );
       if (!answer.take(jsonBytes(normalized), normalized.length)) {
         truncated = true;
+        crowded = answer.crowded;
         triggerKillOnce();
         return;
       }
@@ -925,11 +931,27 @@ export class ExecEngine {
             () => this.workspaceManager.killSessionQuery(ws.wsId, req.session).catch(() => {}),
           );
           const durationMs = elapsedMs();
+          if (streamed.crowded && streamed.rows.length === 0) {
+            // Without this, the visitor would see an empty result, which is a wrong one.
+            const message =
+              'There is no room for this result at the moment, because other large results are still on their way. Please try again in a few seconds.';
+            fail({ code: 'SERVER_BUSY', message }, durationMs);
+            if (req.stopOnError) break;
+            continue;
+          }
           const warnings =
             streamed.killedOnTruncate || (header && !header.warningStatus)
               ? []
               : await this.fetchWarnings(session.conn);
           if (!answer.take(jsonBytes(warnings))) warnings.length = 0;
+          if (streamed.crowded) {
+            warnings.push({
+              level: 'Note',
+              code: 0,
+              message:
+                'This result was cut off early, because other large results are still on their way. Try again in a few seconds.',
+            });
+          }
           if (streamed.rowSets > 1) {
             warnings.push({
               level: 'Note',

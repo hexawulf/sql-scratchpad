@@ -94,6 +94,8 @@ The findings of 2026-12-27:
 | `LOGIC-101` | Client leaves during an import | The place is free when the import has ended | PASS |
 | `API-002` | Two exports of one visitor that are not read | The second gets `429`, another visitor gets the file | PASS |
 | `CONTAINERS-101` | Three answers of 4.5 MB that are not read | `429 ANSWERS_UNREAD` until the connections close | PASS |
+| `OPAUDIT-A1` | Large answers of three visitors fill the memory for answers | A small result of another visitor is complete; a large one is cut off with a note or gives `SERVER_BUSY`, never an empty result | PASS |
+| `GAP-005` | Six batches of one address at the same time | Four run, two wait; another address does not wait | PASS |
 | `INJECTION-002` | `GET_LOCK` with quoted name, in `ANSI_QUOTES`, and behind comments for other versions, in four SQL modes | No lock is taken | PASS |
 | `INJECTION-003` | Export of a routine with 200,000 `$` | Below one second; the file loads again | PASS |
 | `LOGIC-102` | Import that replaces the database, with a statement that is not allowed | Refused; the tables are still there | PASS |

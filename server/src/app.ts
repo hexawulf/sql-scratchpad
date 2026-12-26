@@ -23,6 +23,7 @@ import type {
 import { parseIpAllowList, parseTrustProxy, type AppConfig } from './config.js';
 import { IpHasher, buildLoggerOptions, sqlLogMeta, unwrapMappedIpv4 } from './logger.js';
 import { AnswerMemory, jsonBytes } from './answer-memory.js';
+import { ClientSlots } from './client-slots.js';
 import { checkDbHealth, createAdminPool } from './db.js';
 import { loadDatasets } from './datasets.js';
 import { ApiError, fastifyErrorHandler, formatApiError } from './errors.js';
@@ -57,6 +58,9 @@ export const BODY_LIMIT_BYTES = 256 * 1024;
 const IMPORT_SQL_MAX_BYTES = 6 * 1024 * 1024;
 const IMPORT_BODY_LIMIT_BYTES = 7 * 1024 * 1024;
 const MAX_CONCURRENT_IMPORTS_GLOBAL = 2;
+const MAX_CONCURRENT_EXECS_PER_IP = 4;
+/** A query that has to wait for others of the same address gives up after this time. */
+const EXEC_SLOT_WAIT_MS = 5000;
 const MAX_CONCURRENT_IMPORTS_PER_IP = 1;
 const HEALTH_CACHE_TTL_MS = 2_000;
 
@@ -370,6 +374,12 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
       : undefined;
 
   const answers = new AnswerMemory(config.RESPONSE_CAP_BYTES);
+  // The driver reads a row, up to 5 MB, before its size can be checked. With twelve at the same time
+  // (six workspaces with two sessions), one visitor could use up the memory of the server.
+  const execSlots = new ClientSlots(MAX_CONCURRENT_EXECS_PER_IP, EXEC_SLOT_WAIT_MS, () => {
+    const message = `${MAX_CONCURRENT_EXECS_PER_IP} queries from your network address are still running. Please retry when one of them has ended.`;
+    return new ApiError(429, 'EXEC_CONCURRENCY_LIMIT', message, 5);
+  });
 
   let activeImportsGlobal = 0;
   const activeImportsByKey = new Map<string, number>();
@@ -556,9 +566,24 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
       );
       const answer = answers.open(limitedClient(req));
       finished(reply.raw, () => answer.close());
-      return whileSilent(req, config.EXEC_TIMEOUT_MS, () =>
-        execEngine.execute(req.params.wsId, execReq, answer),
-      );
+      const ws = workspaceManager.getWorkspace(req.params.wsId);
+      const { resets } = ws;
+      return whileSilent(req, EXEC_SLOT_WAIT_MS + config.EXEC_TIMEOUT_MS, async () => {
+        const release = await execSlots.take(limitedClient(req));
+        try {
+          // The query was meant for the database before the reset, or nobody waits for it any more.
+          if (ws.resets !== resets || req.raw.socket.destroyed) {
+            throw new ApiError(
+              409,
+              'WORKSPACE_BUSY',
+              'The workspace was reset before the query ran',
+            );
+          }
+          return await execEngine.execute(req.params.wsId, execReq, answer);
+        } finally {
+          release();
+        }
+      });
     },
   );
 

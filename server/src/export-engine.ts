@@ -316,6 +316,11 @@ class WorkspaceDump {
       c.type === 'float' ? `CAST(${escapeIdent(c.name)} AS DOUBLE)` : escapeIdent(c.name),
     );
     const names = columns.map((c) => escapeIdent(c.name)).join(', ');
+    if (columns.length === 0) {
+      // Every column is generated. Each row is still there: INSERT INTO t () VALUES (), ()
+      selected.push('1');
+      literals.push(() => '');
+    }
     const insert = `INSERT INTO ${escapeIdent(name)} (${names}) VALUES\n`;
     const select = `SELECT ${selected.join(', ')} FROM ${escapeIdent(name)} USE INDEX ()`;
 

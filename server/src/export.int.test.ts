@@ -146,6 +146,27 @@ describe('export of a workspace (real MariaDB 11.4)', () => {
     await ctx.app.close();
   });
 
+  it('a table with only generated columns keeps its rows', async () => {
+    const source = await create();
+    await exec(
+      source,
+      'CREATE TABLE g (a INT AS (1) STORED, b INT AS (2) VIRTUAL); INSERT INTO g () VALUES (), (), (); CREATE TABLE t (id INT); INSERT INTO t VALUES (5);',
+    );
+    const file = (await call(source, 'GET', '/export')).body;
+    const copy = await create();
+    await load(copy, file);
+    const rows = await exec(copy, 'SELECT a, b FROM g; SELECT id FROM t;');
+    expect(rows.results.map((r) => r.rows)).toEqual([
+      [
+        [1, 2],
+        [1, 2],
+        [1, 2],
+      ],
+      [[5]],
+    ]);
+    expect((await call(copy, 'GET', '/export')).body).toBe(file);
+  });
+
   it('round trip: export, import, export again gives the same file and the same data', async () => {
     const source = await create('sample-library');
     await exec(source, FIXTURE);

@@ -131,6 +131,8 @@ export interface WorkspaceEntry {
   ownerIpHash?: string;
   /** Page loads that use this workspace, least recently seen first. */
   openPages: Set<string>;
+  /** There were more pages than fit into openPages, so nobody can tell when the last one leaves. */
+  pagesUncounted?: boolean;
   /** Set while no page is open: when the last one left (performance.now()). Any request clears it. */
   leftAt: number | null;
   graceTimer: NodeJS.Timeout | null;
@@ -259,6 +261,7 @@ export class WorkspaceManager {
       ws.openPages.add(pageId);
       if (ws.openPages.size > MAX_OPEN_PAGES) {
         ws.openPages.delete(ws.openPages.values().next().value!);
+        ws.pagesUncounted = true;
       }
     }
     this.clearGrace(ws);
@@ -272,7 +275,7 @@ export class WorkspaceManager {
   pageLeft(wsId: string, pageId: unknown): number {
     const ws = this.getWorkspace(wsId);
     if (typeof pageId === 'string') ws.openPages.delete(pageId);
-    if (ws.openPages.size === 0 && ws.leftAt === null) {
+    if (ws.openPages.size === 0 && !ws.pagesUncounted && ws.leftAt === null) {
       const now = Date.now();
       const graceMs = this.config.WORKSPACE_CLOSE_GRACE_MS;
       ws.leftAt = performance.now();

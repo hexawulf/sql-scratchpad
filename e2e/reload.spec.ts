@@ -80,7 +80,10 @@ test.describe('reload keeps the database', () => {
     await openEmpty(page);
     await run(page, 'CREATE TABLE my_work (id INT PRIMARY KEY);');
     await expect(page.getByTestId('schema-tree')).toContainText('my_work');
-    for (let i = 0; i < 10; i += 1) await page.reload({ waitUntil: 'commit' });
+    for (let i = 0; i < 10; i += 1) {
+      // Chromium refuses the command while it still swaps the last page for the new one.
+      await expect(() => page.reload({ waitUntil: 'commit' })).toPass({ timeout: 5000 });
+    }
     await expect(page.getByTestId('schema-tree')).toContainText('my_work');
     expect(created()).toBe(1);
   });

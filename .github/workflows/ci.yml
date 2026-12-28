@@ -80,7 +80,7 @@ jobs:
       - name: Unit and component tests
         run: |
           pnpm exec vitest run --project unit --project web --reporter=default --reporter=json --outputFile.json=test-results/unit.json
-          node scripts/assert-results.ts test-results/unit.json 263
+          node scripts/assert-results.ts test-results/unit.json 301
 
       - name: Provision admin user and seed MariaDB template
         env:

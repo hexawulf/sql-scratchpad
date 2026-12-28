@@ -250,6 +250,11 @@ const { activePlan, planComponent, runExplain } = useExplain({
   getPayload: () => editorRef.value?.getExplainPayload() ?? null,
   executeSql,
   reportError: reportLoadError,
+  onDescribed: (title) => {
+    errorBanner.value = null;
+    errorLine.value = null;
+    pushStatus(formatNoticeLine(`Explain: ${title} (not run)`, 'notice'));
+  },
 });
 
 function openSqlInEditorTab(fileName: string, content: string, exercise?: string): void {

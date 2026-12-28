@@ -1,6 +1,7 @@
 import { ref, shallowRef, watch, type Component, type Ref } from 'vue';
 import type { ExecResponse } from '@sql-scratchpad/shared';
 import type { ActivePlanState } from '../components/ResultPane.vue';
+import type { StatementDescription } from '../utils/explain-describe';
 import { createLazyLoader, loadChunk } from '../utils/lazy-load';
 
 const loadExplainModule = createLazyLoader(() => import('../components/explain'));
@@ -21,9 +22,14 @@ interface ExplainDeps {
     },
   ) => Promise<ExecResponse | null>;
   reportError: (message: string) => void;
+  /** A statement was described without the server: an earlier error is no longer true here. */
+  onDescribed: (title: string) => void;
 }
 
-/** Runs ANALYZE/EXPLAIN FORMAT=JSON through /exec and keeps plans scoped to tab & reset state. */
+/**
+ * Runs ANALYZE/EXPLAIN FORMAT=JSON through /exec, or says what the statement does if MariaDB has
+ * no plan for it. Keeps plans scoped to tab & reset state.
+ */
 export function useExplain(deps: ExplainDeps) {
   const activePlan = ref<ActivePlanState | null>(null);
   const planComponent = shallowRef<Component | null>(null);
@@ -69,8 +75,33 @@ export function useExplain(deps: ExplainDeps) {
       return;
     }
 
-    const response = await deps.executeSql(decision.sql, {
-      lineOffset: payload.startLine - 1,
+    let sql = decision.sql;
+    let queryLine = 0;
+    let description: StatementDescription | undefined;
+    if (decision.kind === 'describe') {
+      const described = mod.describeStatement(sql);
+      if (!described) {
+        deps.reportError(
+          'Explain does not know this statement. Check its first words and its brackets.',
+        );
+        return;
+      }
+      const query = described.query && mod.classifyForExplain(described.query.sql);
+      if (query?.kind !== 'analyze') {
+        deps.onDescribed(described.title);
+        const plan = mod.describedPlan(described);
+        activePlan.value = { tabId: startTabId, plan, previousRowsRead: null };
+        deps.resultTab.value = 'plan';
+        return;
+      }
+      // EXPLAIN, not ANALYZE: it does not run the query.
+      sql = query.sql.replace('ANALYZE', 'EXPLAIN');
+      queryLine = described.query!.line;
+      description = described;
+    }
+
+    const response = await deps.executeSql(sql, {
+      lineOffset: payload.startLine - 1 + queryLine,
       recordHistory: false,
       markDbChanged: false,
       keepResultTab: true,
@@ -92,6 +123,12 @@ export function useExplain(deps: ExplainDeps) {
 
     try {
       const plan = mod.parseMariaDbPlan(rawJson, payload.sql);
+      if (decision.kind === 'describe') {
+        plan.description = description!;
+        activePlan.value = { tabId: startTabId, plan, previousRowsRead: null };
+        deps.resultTab.value = 'plan';
+        return;
+      }
       const key = `${startTabId}\0${decision.normalized}`;
       const previousRowsRead = lastRowsByKey.has(key) ? lastRowsByKey.get(key)! : null;
       lastRowsByKey.set(key, plan.totalRowsRead);

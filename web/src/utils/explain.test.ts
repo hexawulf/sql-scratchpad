@@ -77,20 +77,21 @@ describe('WP4 explain prefix classification', () => {
     expect(classifyForExplain('/*!50000 SELECT */ 1')).toMatchObject({ kind: 'refused' });
     expect(classifyForExplain('SELECT /*M!100000 1 */ 2')).toMatchObject({ kind: 'refused' });
 
-    // DDL and non-explainable statements -> refused
+    // MariaDB has no plan for these: the app says what they do
     for (const ddl of [
       'CREATE TABLE t (id INT)',
       'DROP TABLE Students',
       'ALTER TABLE Students ADD COLUMN x INT',
       'SHOW TABLES',
       'SET @x = 1',
-      '   -- only comment',
     ]) {
-      expect(classifyForExplain(ddl), ddl).toEqual({
-        kind: 'refused',
-        reason: 'Explain works with SELECT, INSERT, UPDATE and DELETE.',
-      });
+      expect(classifyForExplain(ddl), ddl).toEqual({ kind: 'describe', sql: ddl });
+      expect(isSingleReadOnlyQuery(ddl), ddl).toBe(false);
     }
+    expect(classifyForExplain('   -- only comment')).toEqual({
+      kind: 'refused',
+      reason: 'There is no statement to explain.',
+    });
   });
 });
 

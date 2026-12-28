@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { nextTick, ref, watch } from 'vue';
+import AppIcon from './AppIcon.vue';
 
 /** The schema tree of a phone: an overlay that keeps the focus inside. */
 const props = defineProps<{ open: boolean }>();
@@ -65,7 +66,7 @@ function onKeydown(e: KeyboardEvent): void {
         data-testid="mobile-schema-close"
         @click="emit('close')"
       >
-        ✕
+        <AppIcon name="close" :size="14" />
       </button>
     </div>
     <div class="drawer-body"><slot /></div>

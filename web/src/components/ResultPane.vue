@@ -55,7 +55,7 @@ function formatResultLabel(res: StatementResult, pos: number, total: number): st
           :aria-selected="resultTab === 'grid'"
           @click="emit('update:resultTab', 'grid')"
         >
-          Grid view
+          Results
         </button>
         <button
           type="button"

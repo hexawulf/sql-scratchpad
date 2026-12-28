@@ -14,6 +14,7 @@ async function exportFile(
   page: Page,
   button = 'export-btn',
 ): Promise<{ name: string; sql: string }> {
+  if (button === 'export-btn') await page.getByTestId('file-menu-btn').click();
   const download = page.waitForEvent('download');
   await page.getByTestId(button).click();
   const file = await download;
@@ -49,6 +50,7 @@ test.describe('Export .sql', () => {
     await expect(page.getByTestId('status-log')).toContainText(`Exported ${name}`);
     await expect(page.getByTestId('expired-banner')).toHaveCount(0);
 
+    await page.getByTestId('file-menu-btn').click();
     await page.getByTestId('reset-btn').click();
     await page.getByTestId('confirm-delete-btn').click();
     await expect(page.getByTestId('schema-tree')).not.toContainText('my_work');
@@ -83,11 +85,14 @@ test.describe('Export .sql', () => {
     await page.route('**/export', (route) =>
       route.fulfill({ body: 'CREATE TABLE a (id INT);\n-- Export failed: it took too long\n' }),
     );
+    await page.getByTestId('file-menu-btn').click();
     await page.getByTestId('export-btn').click();
     await expect(page.getByTestId('error-banner')).toContainText(
       'Export failed: it took too long. Nothing was saved.',
     );
+    await page.getByTestId('file-menu-btn').click();
     await expect(page.getByTestId('export-btn')).toBeEnabled();
+    await page.keyboard.press('Escape');
     expect(downloads).toBe(0);
   });
 

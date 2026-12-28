@@ -10,6 +10,7 @@ import {
   toMarkdownTable,
   toTsv,
 } from '../utils/export-grid';
+import { formatRowCount } from '../utils/status-format';
 
 const props = defineProps<{
   columns: ColumnMeta[];
@@ -116,10 +117,10 @@ function isCellNumeric(colIdx: number, val: unknown): boolean {
   <div class="grid-wrapper">
     <div class="grid-toolbar">
       <div class="grid-counts" data-testid="row-count-summary">
-        <span>Total rows loaded: {{ rows.length }}</span>
         <span v-if="truncated" class="truncated-badge" data-testid="truncated-notice">
-          (truncated at {{ rows.length }})
+          first {{ rows.length.toLocaleString('en-US') }} rows
         </span>
+        <span v-else>{{ formatRowCount(rows.length) }}</span>
       </div>
       <div class="grid-actions">
         <span v-if="copyFeedback" class="copy-feedback">{{ copyFeedback }}</span>

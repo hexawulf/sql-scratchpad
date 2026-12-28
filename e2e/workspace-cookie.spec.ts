@@ -55,9 +55,9 @@ test.describe('workspace ownership cookie (AUTHZ-001)', () => {
 
     // Tab A still owns its workspace: the run works and no new workspace is created.
     await page.getByTestId('run-btn').click();
-    await expect(page.getByTestId('row-count-summary')).toContainText('Total rows loaded: 12');
+    await expect(page.getByTestId('row-count-summary')).toContainText('12 rows');
     await tabB.getByTestId('run-btn').click();
-    await expect(tabB.getByTestId('row-count-summary')).toContainText('Total rows loaded: 12');
+    await expect(tabB.getByTestId('row-count-summary')).toContainText('12 rows');
     expect(new Set(createdIds).size).toBe(2);
 
     for (const w of createdIds) tracked.add(w);
@@ -69,7 +69,7 @@ test.describe('workspace ownership cookie (AUTHZ-001)', () => {
     await page.getByTestId('welcome-sample-btn').click();
     await expect(page.getByTestId('schema-tree')).toContainText('Books', { timeout: 15000 });
     await page.getByTestId('run-btn').click();
-    await expect(page.getByTestId('row-count-summary')).toContainText('Total rows loaded: 12');
+    await expect(page.getByTestId('row-count-summary')).toContainText('12 rows');
     const id = await storedWsId(page);
     expect(id).toBeTruthy();
     tracked.add(id!);
@@ -101,7 +101,7 @@ test.describe('workspace ownership cookie (AUTHZ-001)', () => {
 
     // The owner page still works.
     await page.getByTestId('run-btn').click();
-    await expect(page.getByTestId('row-count-summary')).toContainText('Total rows loaded: 12');
+    await expect(page.getByTestId('row-count-summary')).toContainText('12 rows');
   });
 
   test('a page reload reconnects to the same workspace without an error banner', async ({

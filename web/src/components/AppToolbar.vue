@@ -2,17 +2,22 @@
 import { ref } from 'vue';
 import type { DatasetMeta } from '@sql-scratchpad/shared';
 import { adaptShortcuts } from '../utils/platform';
+import AppIcon from './AppIcon.vue';
 import MobileMenu, { type ActionGroup, type AppAction } from './MobileMenu.vue';
 
 defineProps<{
   datasets: DatasetMeta[];
   currentDataset: string;
   running: boolean;
+  exporting: boolean;
+  theme: 'light' | 'dark';
   isMobile: boolean;
   schemaDrawerOpen: boolean;
-  topMobileActions: AppAction[];
+  shareDisabled: boolean;
   formatAction: AppAction;
-  actionGroups: ActionGroup[];
+  fileMenuGroups: ActionGroup[];
+  topMobileActions: AppAction[];
+  mobileMenuGroups: ActionGroup[];
 }>();
 
 const emit = defineEmits<{
@@ -21,6 +26,10 @@ const emit = defineEmits<{
   'run-statement': [];
   explain: [];
   stop: [];
+  share: [];
+  'toggle-theme': [];
+  'open-settings': [];
+  'open-about': [];
   'open-schema-drawer': [];
 }>();
 
@@ -70,7 +79,7 @@ defineExpose({
         :disabled="running"
         @click="emit('run-script')"
       >
-        ▶<span class="tb-label"> Run</span><span class="tb-hint"> (F9)</span>
+        <AppIcon name="play" :size="14" /><span class="tb-label">Run</span>
       </button>
       <button
         type="button"
@@ -80,7 +89,7 @@ defineExpose({
         :disabled="running"
         @click="emit('run-statement')"
       >
-        ▶|<span class="tb-label"> Stmt</span>
+        <AppIcon name="step" :size="14" /><span class="tb-label">Stmt</span>
       </button>
       <button
         type="button"
@@ -100,7 +109,7 @@ defineExpose({
         :disabled="!running"
         @click="emit('stop')"
       >
-        ■<span class="tb-label"> Stop</span>
+        <AppIcon name="stop" :size="13" /><span class="tb-label">Stop</span>
       </button>
       <button
         type="button"
@@ -111,6 +120,28 @@ defineExpose({
       >
         {{ formatAction.label }}
       </button>
+      <button
+        type="button"
+        class="tb-btn tb-overflow"
+        title="Make a link to this query"
+        data-testid="share-btn"
+        :disabled="shareDisabled"
+        @click="emit('share')"
+      >
+        Share
+      </button>
+      <div class="tb-overflow">
+        <MobileMenu
+          :label="exporting ? 'Exporting…' : 'File'"
+          title="File and database actions"
+          aria-label="File menu"
+          button-test-id="file-menu-btn"
+          menu-test-id="file-menu"
+          item-test-id-mode="btn"
+          align="left"
+          :groups="fileMenuGroups"
+        />
+      </div>
     </div>
 
     <!-- Mobile-only toolbar controls: schema drawer toggle + overflow menu -->
@@ -120,38 +151,45 @@ defineExpose({
         type="button"
         class="tb-btn"
         title="Show schema"
+        aria-label="Show schema"
         data-testid="mobile-schema-btn"
         :aria-expanded="schemaDrawerOpen"
         aria-haspopup="dialog"
         @click="emit('open-schema-drawer')"
       >
-        ☰<span class="tb-label"> Schema</span>
+        <AppIcon name="menu" />
       </button>
-      <MobileMenu v-if="isMobile" :top="topMobileActions" :groups="actionGroups" />
+      <MobileMenu v-if="isMobile" :top="topMobileActions" :groups="mobileMenuGroups" />
     </div>
 
-    <div
-      v-for="group in actionGroups"
-      :key="group.id"
-      class="toolbar-group tb-overflow"
-      :class="{ 'toolbar-right': !group.label }"
-      :role="group.label && 'group'"
-      :aria-labelledby="group.label && `tb-${group.id}`"
-    >
-      <span v-if="group.label" :id="`tb-${group.id}`" class="tb-group-label">{{
-        group.label
-      }}</span>
+    <div class="toolbar-group toolbar-right tb-overflow">
       <button
-        v-for="action in group.actions"
-        :key="action.id"
+        type="button"
+        class="tb-btn icon-only"
+        :title="theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'"
+        :aria-label="theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'"
+        data-testid="theme-btn"
+        @click="emit('toggle-theme')"
+      >
+        <AppIcon :name="theme === 'dark' ? 'sun' : 'moon'" />
+      </button>
+      <button
         type="button"
         class="tb-btn"
-        :title="action.title"
-        :data-testid="`${action.id}-btn`"
-        :disabled="action.disabled"
-        @click="action.run"
+        title="Session settings"
+        data-testid="settings-btn"
+        @click="emit('open-settings')"
       >
-        {{ action.label }}
+        <AppIcon name="sliders" :size="14" /><span>Session</span>
+      </button>
+      <button
+        type="button"
+        class="tb-btn"
+        title="About SQL Scratchpad"
+        data-testid="about-btn"
+        @click="emit('open-about')"
+      >
+        About
       </button>
     </div>
   </header>
@@ -161,33 +199,24 @@ defineExpose({
 .toolbar {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   padding: 6px 10px;
   background: var(--bg-header);
   border-bottom: 1px solid var(--border);
   flex-shrink: 0;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
 }
 
 .toolbar-group {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
+  flex-shrink: 0;
 }
 
 .toolbar-right {
   margin-left: auto;
-}
-
-.toolbar-group[aria-labelledby] {
-  padding-left: 10px;
-  border-left: 1px solid var(--border);
-}
-
-.tb-group-label {
-  color: var(--text-muted);
-  font-size: 11.5px;
 }
 
 .toolbar-mobile-only {
@@ -199,14 +228,21 @@ defineExpose({
   font-size: 14px;
   letter-spacing: -0.01em;
   margin-right: 4px;
+  white-space: nowrap;
 }
 
 .tb-select {
-  padding: 4px 8px;
+  height: var(--control-h);
+  padding: 0 8px;
   border: 1px solid var(--border);
-  border-radius: 4px;
+  border-radius: var(--radius);
   background: var(--bg-surface);
   font-size: 12.5px;
+}
+
+.icon-only {
+  width: var(--control-h);
+  padding: 0;
 }
 
 .sr-only {
@@ -223,7 +259,6 @@ defineExpose({
 
 @media (max-width: 767px) {
   .toolbar {
-    flex-wrap: nowrap;
     gap: 6px;
   }
 
@@ -239,10 +274,6 @@ defineExpose({
     border: 0;
   }
 
-  .toolbar .tb-hint {
-    display: none;
-  }
-
   .toolbar-group:has(.tb-select) {
     flex: 1 1 auto;
     min-width: 0;
@@ -256,7 +287,7 @@ defineExpose({
   .tb-select {
     width: 100%;
     min-width: 0;
-    min-height: 40px;
+    height: 40px;
     font-size: 13px;
   }
 
@@ -271,11 +302,6 @@ defineExpose({
   .toolbar-mobile-only {
     display: inline-flex;
     margin-left: auto;
-  }
-
-  .toolbar-group {
-    flex-wrap: nowrap;
-    flex-shrink: 0;
   }
 }
 </style>

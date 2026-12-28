@@ -13,6 +13,7 @@ export function createDefaultSettings(): AppSettings {
     isolation: 'REPEATABLE READ',
     autocommit: true,
     theme: 'light',
+    statusExpanded: false,
   };
 }
 
@@ -50,6 +51,7 @@ export function loadPersistedState(
           ? parsed.settings.autocommit
           : defaults.autocommit,
       theme: parsed.settings?.theme === 'dark' ? 'dark' : 'light',
+      statusExpanded: parsed.settings?.statusExpanded === true,
     };
 
     const tabs = Array.isArray(parsed.tabs)

@@ -76,8 +76,8 @@ test.describe('SQL Scratchpad public app acceptance flows', () => {
 
     // Run starter query (SELECT * FROM Books;)
     await page.getByTestId('run-btn').click();
-    await expect(page.getByTestId('status-log')).toContainText('Query finished in');
-    await expect(page.getByTestId('row-count-summary')).toContainText('Total rows loaded: 12');
+    await expect(page.getByTestId('status-log')).toContainText(/12 rows in /);
+    await expect(page.getByTestId('row-count-summary')).toContainText('12 rows');
     await expect(page.getByTestId('result-grid')).toContainText(
       'Foundations of Relational Storage',
     );
@@ -135,7 +135,9 @@ test.describe('SQL Scratchpad public app acceptance flows', () => {
     await page.getByTestId('welcome-empty-btn').click();
     await expect(page.getByTestId('status-log')).toContainText('Database reset to dataset "empty"');
     await expect(page.getByTestId('dataset-select')).toHaveValue('empty');
+    await page.getByTestId('file-menu-btn').click();
     await expect(page.getByTestId('import-btn')).toBeEnabled();
+    await page.keyboard.press('Escape');
 
     await page.getByTestId('import-file-input').setInputFiles({
       name: 'unit2_select.sql',
@@ -168,7 +170,7 @@ test.describe('SQL Scratchpad public app acceptance flows', () => {
     await editor.click();
     await page.keyboard.type('SELECT COUNT(*) AS cnt FROM Books;');
     await page.getByTestId('run-btn').click();
-    await expect(page.getByTestId('row-count-summary')).toContainText('Total rows loaded: 1');
+    await expect(page.getByTestId('row-count-summary')).toContainText('1 row');
 
     await page.reload();
     await expect(page.getByTestId('schema-tree')).toContainText('Books');

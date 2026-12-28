@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { ImportResponse, StatementResult } from '@sql-scratchpad/shared';
-import { formatDurationSeconds } from '../utils/status-format';
+import { formatDurationHuman, formatRowCount } from '../utils/status-format';
 
 export interface ImportSummaryRecord {
   fileName: string;
@@ -32,9 +32,7 @@ const emit = defineEmits<{
             importSummary.response.mode === 'fresh' ? 'fresh workspace' : 'added to current'
           }})
         </strong>
-        <span class="msg-dur"
-          >{{ formatDurationSeconds(importSummary.response.durationMs) }} s</span
-        >
+        <span class="msg-dur">{{ formatDurationHuman(importSummary.response.durationMs) }}</span>
       </div>
 
       <div class="import-stats">
@@ -121,15 +119,17 @@ const emit = defineEmits<{
     <div v-for="res in results" :key="res.index" class="msg-card" :class="`kind-${res.kind}`">
       <div class="msg-head">
         <span class="msg-idx">#{{ res.index + 1 }} (line {{ res.startLine }})</span>
-        <span class="msg-dur">{{ formatDurationSeconds(res.durationMs) }} s</span>
+        <span class="msg-dur">{{ formatDurationHuman(res.durationMs) }}</span>
       </div>
       <pre class="msg-sql">{{ res.sql }}</pre>
       <div v-if="res.kind === 'rows'" class="msg-detail">
-        Returned {{ res.rowCount ?? res.rows?.length ?? 0 }} row(s)
-        <span v-if="res.truncated"> (truncated)</span>.
+        <template v-if="res.truncated">
+          first {{ (res.rowCount ?? res.rows?.length ?? 0).toLocaleString('en-US') }} rows.
+        </template>
+        <template v-else> {{ formatRowCount(res.rowCount ?? res.rows?.length ?? 0) }}. </template>
       </div>
       <div v-else-if="res.kind === 'ok'" class="msg-detail">
-        OK. Rows affected: {{ res.affectedRows ?? 0 }}
+        {{ formatRowCount(res.affectedRows ?? 0) }} changed.
         <span v-if="res.insertId !== undefined && res.insertId !== 0">
           · Insert ID: {{ res.insertId }}
         </span>

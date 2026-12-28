@@ -24,6 +24,7 @@ export interface HistoryEntry {
 export interface AppSettings extends SessionSettings {
   stopOnError: boolean;
   theme: 'light' | 'dark';
+  statusExpanded?: boolean;
 }
 
 export interface PersistedStateV1 {

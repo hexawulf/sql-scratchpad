@@ -17,6 +17,7 @@ async function run(page: Page, sql: string): Promise<void> {
 async function resetDatabase(page: Page): Promise<void> {
   const done = page.getByTestId('status-log').getByText('Database reset');
   const before = await done.count();
+  await page.getByTestId('file-menu-btn').click();
   await page.getByTestId('reset-btn').click();
   await expect(done).toHaveCount(before + 1);
 }

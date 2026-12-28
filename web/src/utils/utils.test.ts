@@ -7,7 +7,12 @@ import {
   isQueryOnlyScript,
   splitStatementsWithOffsets,
 } from './sql-statement';
-import { formatApiErrorForUser, formatStatementStatusLines } from './status-format';
+import {
+  formatApiErrorForUser,
+  formatDurationHuman,
+  formatRowCount,
+  formatStatementStatusLines,
+} from './status-format';
 import { ApiHttpError } from '../engines/mariadb';
 import { formatCellText, isNumericColumnType, toMarkdownTable, toTsv } from './export-grid';
 import {
@@ -142,9 +147,27 @@ describe('status-format (status log wording)', () => {
     const date = new Date(2026, 10, 19, 10, 48, 53);
     const lines = formatStatementStatusLines(res, date);
     expect(lines).toHaveLength(1);
-    expect(lines[0]?.message).toBe(
-      '[10:48:53] Query finished in 0.05026 second(s). Rows affected: 12',
+    expect(lines[0]?.message).toBe('[10:48:53] 12 rows in 50 ms');
+
+    expect(formatDurationHuman(1.52)).toBe('1.5 ms');
+    expect(formatDurationHuman(2.0)).toBe('2 ms');
+    expect(formatDurationHuman(999)).toBe('999 ms');
+    expect(formatDurationHuman(2400)).toBe('2.4 s');
+    expect(formatRowCount(1)).toBe('1 row');
+    expect(formatRowCount(15)).toBe('15 rows');
+
+    const okLines = formatStatementStatusLines(
+      {
+        index: 0,
+        sql: 'UPDATE t SET a=1',
+        startLine: 1,
+        kind: 'ok',
+        affectedRows: 3,
+        durationMs: 2,
+      },
+      date,
     );
+    expect(okLines[0]?.message).toBe('[10:48:53] 3 rows changed in 2 ms');
   });
 
   it('formats errors with errno/SQLSTATE and appends warnings', () => {

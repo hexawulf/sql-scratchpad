@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import {
-  computed,
   defineAsyncComponent,
   nextTick,
   onBeforeUnmount,
   onMounted,
   reactive,
   ref,
+  shallowRef,
   watch,
+  type Component,
 } from 'vue';
 import { Pane, Splitpanes } from 'splitpanes';
 import type { ImportMode } from '@sql-scratchpad/shared';
@@ -53,6 +54,8 @@ const loadAbout = createLazyLoader(() => import('./components/AboutModal.vue'));
 const loadSettings = createLazyLoader(() => import('./components/SettingsDrawer.vue'));
 const loadImport = createLazyLoader(() => import('./components/ImportModal.vue'));
 const loadConfirmDelete = createLazyLoader(() => import('./components/ConfirmDeleteModal.vue'));
+const loadDiagram = createLazyLoader(() => import('./components/diagram'));
+const diagramComponent = shallowRef<Component | null>(null);
 
 const ShareModal = defineAsyncComponent(async () => (await loadShare()).ShareModal);
 const SharedQueryModal = defineAsyncComponent(async () => (await loadShare()).SharedQueryModal);
@@ -371,6 +374,14 @@ function handleUpdateSql(nextSql: string): void {
   if (errorLine.value !== null) errorLine.value = null;
 }
 
+function handleOpenDiagram(): void {
+  void loadChunk(loadDiagram, reportLoadError).then((mod) => {
+    if (!mod) return;
+    diagramComponent.value = mod.SchemaDiagram;
+    editorTab.value = 'diagram';
+  });
+}
+
 function handlePreviewTable(tableName: string): void {
   if (running.value) return;
   void executeSql(openPreviewTab(tableName));
@@ -530,6 +541,17 @@ onBeforeUnmount(() => {
                         >
                           History ({{ historyEntries.length }})
                         </button>
+                        <button
+                          type="button"
+                          class="sub-tab"
+                          :class="{ active: editorTab === 'diagram' }"
+                          role="tab"
+                          :aria-selected="editorTab === 'diagram'"
+                          data-testid="diagram-tab-btn"
+                          @click="handleOpenDiagram"
+                        >
+                          Diagram
+                        </button>
                       </div>
                       <span v-if="txOpen" class="tx-badge" data-testid="tx-badge" role="status">
                         ● Transaction open (session A)
@@ -558,6 +580,12 @@ onBeforeUnmount(() => {
                         :entries="historyEntries"
                         @load="loadHistory"
                         @clear="clearHistory"
+                      />
+                      <component
+                        :is="diagramComponent"
+                        v-if="editorTab === 'diagram' && diagramComponent"
+                        :schema="schema"
+                        @preview-table="handlePreviewTable"
                       />
                     </div>
                   </div>

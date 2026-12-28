@@ -6,7 +6,7 @@ async function openEmpty(page: Page): Promise<void> {
   await page.goto('/');
   await page.getByTestId('welcome-empty-btn').click();
   await expect(page.getByTestId('welcome-empty-btn')).toHaveCount(0);
-  await expect(page.getByTestId('status-log')).toContainText('Workspace ready');
+  await expect(page.getByTestId('status-log')).toContainText('Database reset to dataset "empty"');
 }
 
 async function run(page: Page, sql: string): Promise<void> {

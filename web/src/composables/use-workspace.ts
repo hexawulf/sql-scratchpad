@@ -68,6 +68,8 @@ export function useWorkspace(deps: WorkspaceDeps) {
   const errorLine = ref<number | null>(null);
   const bannerNotice = ref<string | null>(null);
   const errorBanner = ref<string | null>(null);
+  /** The last banner text that came from the API. A workspace that opens clears only this one. */
+  let apiBanner: string | null = null;
   const workspaceError = ref<string | null>(null);
   const maintenanceMode = ref(false);
   let bootstrapPromise: Promise<void> | null = null;
@@ -121,9 +123,13 @@ export function useWorkspace(deps: WorkspaceDeps) {
   function surfaceApiError(prefix: string, err: unknown, workspaceFailed = false): string {
     const { message, isRateLimitOrCapacity } = formatApiErrorForUser(err);
     pushStatus(formatNoticeLine(`${prefix}: ${message}`, 'error'));
-    if (isRateLimitOrCapacity) errorBanner.value = message;
+    if (isRateLimitOrCapacity) errorBanner.value = apiBanner = message;
     if (workspaceFailed || (!schema.value && isRateLimitOrCapacity)) workspaceError.value = message;
     return message;
+  }
+
+  function clearApiBanner(): void {
+    if (errorBanner.value === apiBanner) errorBanner.value = null;
   }
 
   async function openWorkspace(dataset: string): Promise<void> {
@@ -244,7 +250,7 @@ export function useWorkspace(deps: WorkspaceDeps) {
         txOpen.value = schema.value.txOpen;
         schemaLoading.value = false;
         workspaceError.value = null;
-        errorBanner.value = null;
+        clearApiBanner();
         pushStatus(formatNoticeLine(`Connected to workspace ${schema.value.database}.`, 'notice'));
         return;
       } catch (err) {
@@ -258,7 +264,7 @@ export function useWorkspace(deps: WorkspaceDeps) {
     try {
       await openWorkspace(currentDataset.value);
       workspaceError.value = null;
-      errorBanner.value = null;
+      clearApiBanner();
       await refreshSchema(false);
       pushStatus(
         formatNoticeLine(

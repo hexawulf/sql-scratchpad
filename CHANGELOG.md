@@ -4,6 +4,10 @@ All notable changes to SQL Scratchpad are documented in this file.
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-28
+
+SQL Scratchpad is ready for a classroom: a university sample database with a tour, visual Explain, a schema diagram and exercise links that check themselves. Update both images together. An existing database volume gets the Campus dataset with one command, see [Self-hosting](https://github.com/hexawulf/sql-scratchpad/blob/main/docs/SELF-HOSTING.md#updating-an-existing-database-volume-campus-dataset).
+
 ### Added
 
 - **Sample: Campus dataset and guided tour:** First visits open directly on a 5-table university database (`Departments`, `Lecturers`, `Courses`, `Students`, `Enrolments`; 1,000 students, 3,465 enrolments, 6 foreign keys) with a 4-step `tour.sql` script and a one-click **Run the first query** welcome button. Existing volumes can seed `tpl_sample_campus` live with `20-sample-campus.sh`; while absent, the app falls back to Library and detects Campus automatically.
@@ -18,6 +22,11 @@ All notable changes to SQL Scratchpad are documented in this file.
 - **Classroom-ready per-network limits:** Raised per-IP caps so up to 40 students behind one campus NAT can share the server (`MAX_WORKSPACES_PER_IP=40`, `IMPORT_BYTE_BUDGET_PER_HOUR=150 MB`, and matching route rate limits) while keeping all global memory, storage, statement-time, and concurrency limits unchanged.
 - **Database restart handling:** Connection drops or restarts now return `503 DB_RESTARTING` with `Retry-After: 3` and a clear message (noting unknown outcome if interrupted mid-statement) instead of `500`.
 - **Calmer screen and toolbar:** Single-row desktop toolbar from 1024 px with a unified **File** menu, crisp 16 px SVG icons throughout, docked single-line status bar with expandable log drawer, cleaner row/time copy, and Mac `⌘` shortcut labels.
+
+### Fixed
+
+- An error message that appears while the page still loads stays on the screen.
+- The overflow menu on a phone works with the keyboard while a query runs.
 
 ## [0.6.0] - 2026-12-27
 

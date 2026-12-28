@@ -70,3 +70,20 @@ test('Format reports a reload message when its chunk cannot be loaded', async ({
     'This part could not be loaded. Reload the page and try again.',
   );
 });
+
+test('an error from before the end of the page load stays on the screen', async ({ page }) => {
+  let open = (): void => {};
+  const held = new Promise<void>((done) => (open = done));
+  await page.route('**/api/workspaces', async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.route(/\/assets\/sql-format-.*\.js$/, (route) => route.abort());
+  await page.goto('/');
+  await page.getByTestId('format-btn').click();
+  const banner = page.getByTestId('error-banner');
+  await expect(banner).toContainText('This part could not be loaded.');
+  open();
+  await expect(page.getByTestId('schema-tree')).toContainText('Courses');
+  await expect(banner).toContainText('This part could not be loaded.');
+});

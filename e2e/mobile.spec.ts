@@ -18,14 +18,14 @@ async function deleteWorkspace(
 
 async function loadSample(page: import('@playwright/test').Page): Promise<void> {
   await page.goto('/');
-  const sampleBtn = page.getByTestId('welcome-sample-btn');
-  if (await sampleBtn.isVisible().catch(() => false)) {
-    await sampleBtn.click();
-  }
-  // Wait for the sample workspace to be ready (dataset reflects, schema loaded in the drawer).
-  await expect(page.getByTestId('dataset-select')).toHaveValue('sample-library', {
-    timeout: 15000,
-  });
+  await page.getByTestId('welcome-sample-btn').click();
+  // The dataset list changes at once. Run and Format stay off until the reset is done.
+  await expect(page.getByTestId('status-log')).toContainText(
+    'Database reset to dataset "sample-library"',
+    { timeout: 15000 },
+  );
+  await expect(page.getByTestId('dataset-select')).toHaveValue('sample-library');
+  await expect(page.getByTestId('run-btn')).toBeEnabled();
 }
 
 test.describe('mobile layout (390 px)', () => {
@@ -140,6 +140,33 @@ test.describe('mobile layout (390 px)', () => {
     await page.keyboard.press('Escape');
     await expect(menu).toBeHidden();
     await expect(more).toBeFocused();
+  });
+
+  test('overflow menu works with the keyboard while a query runs', async ({ page }) => {
+    await loadSample(page);
+    let answer = (): void => {};
+    const held = new Promise<void>((done) => (answer = done));
+    await page.route('**/exec', async (route) => {
+      await held;
+      await route.continue();
+    });
+    await page.locator('.cm-content').fill('SELECT 1;');
+    await page.getByTestId('run-btn').click();
+    const more = page.getByTestId('mobile-more-btn');
+    await more.click();
+    const menu = page.getByTestId('mobile-menu');
+    // Format is the first item and is off during a query: the focus goes to the first item that is on.
+    await expect(menu.getByRole('menuitem').first()).toBeDisabled();
+    const focused = menu.locator('[role="menuitem"]:focus');
+    await expect(focused).toHaveCount(1);
+    const first = await focused.textContent();
+    await page.keyboard.press('ArrowDown');
+    await expect(focused).toHaveCount(1);
+    expect(await focused.textContent()).not.toBe(first);
+    await page.keyboard.press('Escape');
+    await expect(menu).toBeHidden();
+    await expect(more).toBeFocused();
+    answer();
   });
 
   test('schema drawer opens, traps focus, Esc and backdrop close it, and picking a table closes it', async ({

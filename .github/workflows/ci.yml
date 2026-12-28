@@ -212,7 +212,7 @@ jobs:
           trap 'kill "${APP_PID:-}" 2>/dev/null || true' EXIT
           LOADTEST_ALLOW_IPS=127.0.0.1 start_app
           PLAYWRIGHT_JSON_OUTPUT_FILE=e2e.json pnpm exec playwright test --project=chromium --workers=1 --reporter=list,json --grep-invert "per-IP workspace cap"
-          node scripts/assert-results.ts e2e.json 99
+          node scripts/assert-results.ts e2e.json 101
           kill "${APP_PID}"
           wait "${APP_PID}" 2>/dev/null || true
           MAX_WORKSPACES_PER_IP=6 start_app

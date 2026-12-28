@@ -52,7 +52,7 @@ const button = ref<HTMLButtonElement | null>(null);
 const menu = ref<HTMLDivElement | null>(null);
 
 const items = (): HTMLElement[] => [
-  ...(menu.value?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? []),
+  ...(menu.value?.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled)') ?? []),
 ];
 
 function itemTestId(id: string): string {

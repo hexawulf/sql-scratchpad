@@ -10,6 +10,7 @@ defineProps<{
   running: boolean;
   isMobile: boolean;
   schemaDrawerOpen: boolean;
+  topMobileActions: AppAction[];
   formatAction: AppAction;
   actionGroups: ActionGroup[];
 }>();
@@ -18,6 +19,7 @@ const emit = defineEmits<{
   'change-dataset': [datasetId: string];
   'run-script': [];
   'run-statement': [];
+  explain: [];
   stop: [];
   'open-schema-drawer': [];
 }>();
@@ -82,6 +84,16 @@ defineExpose({
       </button>
       <button
         type="button"
+        class="tb-btn tb-overflow"
+        title="Show execution plan for current statement"
+        data-testid="explain-btn"
+        :disabled="running"
+        @click="emit('explain')"
+      >
+        Explain
+      </button>
+      <button
+        type="button"
         class="tb-btn danger"
         title="Stop running query (Esc)"
         data-testid="stop-btn"
@@ -115,7 +127,7 @@ defineExpose({
       >
         ☰<span class="tb-label"> Schema</span>
       </button>
-      <MobileMenu v-if="isMobile" :first="formatAction" :groups="actionGroups" />
+      <MobileMenu v-if="isMobile" :top="topMobileActions" :groups="actionGroups" />
     </div>
 
     <div

@@ -1,11 +1,19 @@
 <script setup lang="ts">
+import type { Component } from 'vue';
 import type { StatementResult } from '@sql-scratchpad/shared';
+import type { ParsedPlan } from '../utils/explain-plan';
 import WelcomePanel from './WelcomePanel.vue';
 import ResultGrid from './ResultGrid.vue';
 import MessagesPanel, { type ImportSummaryRecord } from './MessagesPanel.vue';
 
+export interface ActivePlanState {
+  tabId: string;
+  plan: ParsedPlan;
+  previousRowsRead: number | null;
+}
+
 defineProps<{
-  resultTab: 'grid' | 'messages';
+  resultTab: 'grid' | 'messages' | 'plan';
   showWelcome: boolean;
   running: boolean;
   importing: boolean;
@@ -14,10 +22,12 @@ defineProps<{
   rowResultSets: Array<{ res: StatementResult; idx: number }>;
   selectedResultIdx: number;
   activeResult: StatementResult | null;
+  activePlan: ActivePlanState | null;
+  planComponent: Component | null;
 }>();
 
 const emit = defineEmits<{
-  'update:resultTab': [tab: 'grid' | 'messages'];
+  'update:resultTab': [tab: 'grid' | 'messages' | 'plan'];
   'update:selectedResultIdx': [idx: number];
   'run-first': [];
   'pick-empty': [];
@@ -57,6 +67,18 @@ function formatResultLabel(res: StatementResult, pos: number, total: number): st
         >
           Messages ({{ lastResults.length + (lastImportSummary ? 1 : 0) }})
         </button>
+        <button
+          v-if="activePlan"
+          type="button"
+          class="sub-tab"
+          :class="{ active: resultTab === 'plan' }"
+          role="tab"
+          :aria-selected="resultTab === 'plan'"
+          data-testid="plan-tab-btn"
+          @click="emit('update:resultTab', 'plan')"
+        >
+          Plan
+        </button>
       </div>
 
       <div v-if="rowResultSets.length > 1" class="result-switcher">
@@ -90,6 +112,12 @@ function formatResultLabel(res: StatementResult, pos: number, total: number): st
         :columns="activeResult?.columns ?? []"
         :rows="activeResult?.rows ?? []"
         :truncated="activeResult?.truncated"
+      />
+      <component
+        :is="planComponent"
+        v-else-if="resultTab === 'plan' && activePlan && planComponent"
+        :plan="activePlan.plan"
+        :previous-rows-read="activePlan.previousRowsRead"
       />
       <MessagesPanel
         v-else

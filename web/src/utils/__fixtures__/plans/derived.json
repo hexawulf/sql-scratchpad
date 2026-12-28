@@ -1,0 +1,62 @@
+{
+  "query_optimization": {
+    "r_total_time_ms": 0.041188745
+  },
+  "query_block": {
+    "select_id": 1,
+    "cost": 0.164832139,
+    "r_loops": 1,
+    "r_total_time_ms": 0.297026313,
+    "nested_loop": [
+      {
+        "table": {
+          "table_name": "<derived2>",
+          "access_type": "ALL",
+          "loops": 1,
+          "r_loops": 1,
+          "rows": 3465,
+          "r_rows": 16,
+          "cost": 0.164832139,
+          "r_table_time_ms": 9.329528e-4,
+          "r_other_time_ms": 0.002476878,
+          "filtered": 100,
+          "r_filtered": 100,
+          "attached_condition": "x.n > 100",
+          "materialized": {
+            "query_block": {
+              "select_id": 2,
+              "cost": 2.80189825,
+              "r_loops": 1,
+              "r_total_time_ms": 0.29198177,
+              "having_condition": "n > 100",
+              "nested_loop": [
+                {
+                  "table": {
+                    "table_name": "Enrolments",
+                    "access_type": "index",
+                    "key": "fk_enrolments_course",
+                    "key_length": "4",
+                    "used_key_parts": ["course_id"],
+                    "loops": 1,
+                    "r_loops": 1,
+                    "rows": 3465,
+                    "r_rows": 3465,
+                    "cost": 0.517473845,
+                    "r_table_time_ms": 0.207397919,
+                    "r_other_time_ms": 0.08201645,
+                    "r_engine_stats": {
+                      "pages_accessed": 5
+                    },
+                    "filtered": 100,
+                    "r_filtered": 100,
+                    "using_index": true
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    ]
+  }
+}

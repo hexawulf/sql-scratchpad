@@ -1,0 +1,60 @@
+{
+  "query_optimization": {
+    "r_total_time_ms": 0.021903146
+  },
+  "query_block": {
+    "select_id": 1,
+    "cost": 1.305207192,
+    "r_loops": 1,
+    "r_total_time_ms": 0.506580448,
+    "nested_loop": [
+      {
+        "table": {
+          "table_name": "a",
+          "access_type": "ALL",
+          "loops": 1,
+          "r_loops": 1,
+          "rows": 12,
+          "r_rows": 12,
+          "cost": 0.0128108,
+          "r_table_time_ms": 0.00479382,
+          "r_other_time_ms": 0.002206361,
+          "r_engine_stats": {
+            "pages_accessed": 1
+          },
+          "filtered": 100,
+          "r_filtered": 100
+        }
+      },
+      {
+        "block-nl-join": {
+          "table": {
+            "table_name": "b",
+            "access_type": "ALL",
+            "loops": 12,
+            "r_loops": 1,
+            "rows": 1000,
+            "r_rows": 1000,
+            "cost": 1.292396392,
+            "r_table_time_ms": 0.077744133,
+            "r_other_time_ms": 0.015494934,
+            "r_engine_stats": {
+              "pages_accessed": 5
+            },
+            "filtered": 100,
+            "r_filtered": 100
+          },
+          "buffer_type": "flat",
+          "buffer_size": "64",
+          "join_type": "BNL",
+          "attached_condition": "b.started_year = a.hired_year",
+          "r_loops": 12,
+          "r_filtered": 5,
+          "r_unpack_time_ms": 0.175555856,
+          "r_other_time_ms": 0.229080428,
+          "r_effective_rows": 1000
+        }
+      }
+    ]
+  }
+}

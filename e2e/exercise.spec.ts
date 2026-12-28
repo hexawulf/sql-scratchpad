@@ -173,9 +173,9 @@ test.describe('WP5b Exercise links', () => {
 
     try {
       await lecturer.goto(baseURL!);
-      await expect(lecturer.getByTestId('welcome-empty-btn')).toBeVisible();
+      await expect(lecturer.getByTestId('schema-tree')).toContainText('Courses');
       await lecturer.getByTestId('welcome-empty-btn').click();
-      await expect(lecturer.getByTestId('schema-tree')).not.toContainText('Courses');
+      await expect(lecturer.getByTestId('schema-tree')).toContainText('Empty Database');
 
       const editor = lecturer.locator('.cm-content');
       await editor.click();

@@ -63,7 +63,7 @@ test.describe('WP4 Explain plan view', () => {
     await expect(plan).toContainText('before: 1,000 rows, now: 43');
   });
 
-  test('Explain refuses DDL, handles SQL errors, and ignores late answers after tab switch', async ({
+  test('Explain describes DDL without running it, handles SQL errors, and ignores late answers after tab switch', async ({
     page,
   }) => {
     await page.goto('/');
@@ -74,9 +74,29 @@ test.describe('WP4 Explain plan view', () => {
     await page.keyboard.press('ControlOrMeta+a');
     await page.keyboard.insertText('CREATE TABLE t_ddl (id INT);');
     await page.getByTestId('explain-btn').click();
-    await expect(page.getByTestId('error-banner')).toContainText(
-      'Explain works with SELECT, INSERT, UPDATE and DELETE',
+    await expect(page.getByTestId('plan-summary')).toContainText(
+      'Creates the table t_ddl with 1 column',
     );
+    await expect(page.getByTestId('plan-summary')).toContainText('not run');
+    await expect(page.getByTestId('error-banner')).toHaveCount(0);
+    await expect(page.getByTestId('status-log')).toContainText('Explain: Creates the table t_ddl');
+
+    // The table does not exist: nothing was run.
+    await editor.click();
+    await page.keyboard.press('ControlOrMeta+a');
+    await page.keyboard.insertText('SELECT * FROM t_ddl;');
+    await page.getByTestId('run-btn').click();
+    await expect(page.getByTestId('messages-panel')).toContainText("doesn't exist");
+
+    // CREATE TABLE ... AS SELECT shows the plan of its query, and runs neither.
+    await editor.click();
+    await page.keyboard.press('ControlOrMeta+a');
+    await page.keyboard.insertText('CREATE TABLE copy_ddl AS SELECT * FROM Students;');
+    await page.getByTestId('explain-btn').click();
+    await expect(page.getByTestId('plan-summary')).toContainText('Creates the table copy_ddl');
+    await expect(page.getByTestId('plan-table-step')).toContainText('reads the whole table');
+    await page.getByRole('button', { name: 'Refresh schema' }).click();
+    await expect(page.getByTestId('schema-tree')).not.toContainText('copy_ddl');
 
     // SQL error during Explain surfaces in Messages just like Run
     await editor.click();

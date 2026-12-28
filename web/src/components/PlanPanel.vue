@@ -36,9 +36,11 @@ function fmt(n: number): string {
         <span v-if="comparisonText" class="plan-compare" data-testid="plan-compare">
           {{ comparisonText }}
         </span>
-        <span v-if="plan.estimated" class="plan-badge">estimated</span>
+        <span v-if="plan.description" class="plan-badge">not run</span>
+        <span v-else-if="plan.estimated" class="plan-badge">estimated</span>
       </div>
       <button
+        v-if="plan.rawJson"
         type="button"
         class="tb-btn"
         data-testid="plan-json-toggle"
@@ -49,18 +51,37 @@ function fmt(n: number): string {
       </button>
     </div>
 
+    <template v-if="plan.description">
+      <ul v-if="plan.description.details.length > 0" class="plan-details">
+        <li v-for="(item, idx) in plan.description.details" :key="idx" data-testid="plan-detail">
+          <span class="plan-table">{{ item.name }}</span>
+          <code v-if="item.code">{{ item.code }}</code>
+          <span v-if="item.text" class="plan-sentence">{{ item.text }}</span>
+        </li>
+      </ul>
+      <div class="plan-note" data-testid="plan-no-plan-note">
+        <template v-if="plan.steps.length > 0">
+          Explain did not run or check this statement. This is the plan of its query:
+        </template>
+        <template v-else>
+          Explain did not run or check this statement: press Run to do that. MariaDB makes a query
+          plan only for SELECT, INSERT, UPDATE and DELETE.
+        </template>
+      </div>
+    </template>
+
     <div v-if="plan.steps.length > 0" class="plan-steps">
       <template v-for="(step, idx) in plan.steps" :key="idx">
         <div v-if="step.kind === 'table'" class="plan-row" data-testid="plan-table-step">
           <div class="plan-row-main">
             <span class="plan-table">{{ step.table }}</span>
             <span class="plan-sentence">{{ step.sentence }}</span>
-            <span class="plan-rows">
+            <span v-if="!step.writeOnly" class="plan-rows">
               {{ fmt(step.rowsRead) }} {{ step.rowsRead === 1 ? 'row' : 'rows'
               }}<span v-if="step.estimated"> (estimated)</span>
             </span>
           </div>
-          <div class="plan-bar-track" aria-hidden="true">
+          <div v-if="!step.writeOnly" class="plan-bar-track" aria-hidden="true">
             <div
               class="plan-bar-fill"
               :class="{ warn: step.accessType === 'ALL' && step.rowsRead >= 500 }"
@@ -137,6 +158,33 @@ function fmt(n: number): string {
   color: var(--warning);
   font-size: 11.5px;
   font-weight: 600;
+}
+
+.plan-details {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  background: var(--bg-subtle);
+  font-size: var(--code-font-size, 13px);
+}
+
+.plan-details li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  padding: 6px 10px;
+  overflow-wrap: anywhere;
+}
+
+.plan-details li + li {
+  border-top: 1px solid var(--border-subtle);
+}
+
+.plan-details code {
+  font-family: var(--font-mono);
 }
 
 .plan-steps {

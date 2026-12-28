@@ -1,3 +1,5 @@
+import type { StatementDescription } from './explain-describe';
+
 export interface PlanTableStep {
   kind: 'table';
   table: string;
@@ -12,6 +14,8 @@ export interface PlanTableStep {
   key?: string;
   ref?: string[];
   hint?: { message: string; condition?: string };
+  /** The table only gets rows, for example with INSERT ... VALUES. */
+  writeOnly?: true;
 }
 
 export interface PlanOpStep {
@@ -36,7 +40,10 @@ export interface ParsedPlan {
   totalTimeMs: number | null;
   maxStepRows: number;
   steps: PlanStep[];
+  /** Empty if MariaDB did not make a plan. */
   rawJson: string;
+  /** What the statement does, for a statement without a plan of its own. */
+  description?: StatementDescription;
 }
 
 const WS_PREFIX_RE = /\bws_[0-9a-f]+\./gi;
@@ -148,8 +155,9 @@ export function parseMariaDbPlan(rawJson: string, sql = ''): ParsedPlan {
     const rRows = asNum(t.r_rows);
     const rLoops = asNum(t.r_loops);
     const hasReal = 'r_rows' in t || 'r_loops' in t;
+    const writeOnly = !hasReal && !accessType && !('rows' in t);
 
-    let sentence = accessSentence(accessType, key);
+    let sentence = writeOnly ? 'gets the new rows' : accessSentence(accessType, key);
     let rowsRead: number;
     if (!hasReal) {
       rowsRead = Math.round(estRows * Math.max(1, estLoops));
@@ -207,6 +215,7 @@ export function parseMariaDbPlan(rawJson: string, sql = ''): ParsedPlan {
       ...(key ? { key } : {}),
       ...(ref && ref.length > 0 ? { ref } : {}),
       ...(hint ? { hint } : {}),
+      ...(writeOnly ? { writeOnly } : {}),
     });
   }
 
@@ -285,12 +294,33 @@ export function parseMariaDbPlan(rawJson: string, sql = ''): ParsedPlan {
   };
 }
 
+/** The plan view of a statement that MariaDB has no plan for. */
+export function describedPlan(description: StatementDescription): ParsedPlan {
+  return {
+    estimated: true,
+    stoppedAtRowCap: false,
+    totalRowsRead: 0,
+    uncounted: false,
+    returnedRows: null,
+    totalTimeMs: null,
+    maxStepRows: 1,
+    steps: [],
+    rawJson: '',
+    description,
+  };
+}
+
 export function formatPlanTime(ms: number): string {
   if (ms < 1000) return `${ms < 10 ? ms.toFixed(1) : Math.round(ms)} ms`;
   return `${(ms / 1000).toFixed(1)} s`;
 }
 
 export function formatPlanSummary(plan: ParsedPlan): string {
+  if (plan.description) return plan.description.title;
+  const [only] = plan.steps;
+  if (plan.steps.length === 1 && only?.kind === 'table' && only.writeOnly) {
+    return `Writes new rows to ${only.table} and reads no table`;
+  }
   if (plan.message && plan.steps.length === 0) {
     return plan.totalTimeMs !== null
       ? `${plan.message} · ${formatPlanTime(plan.totalTimeMs)}`

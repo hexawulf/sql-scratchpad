@@ -2,6 +2,8 @@ export type ExplainDecision =
   | { kind: 'analyze'; sql: string; normalized: string }
   | { kind: 'explain'; sql: string; normalized: string }
   | { kind: 'passthrough'; sql: string }
+  /** MariaDB has no plan for it, so the app says what it does. */
+  | { kind: 'describe'; sql: string }
   | { kind: 'refused'; reason: string };
 
 /**
@@ -262,6 +264,11 @@ function keywordAfterWith(sql: string): string | null {
   }
 }
 
+const ROUTINE_RE =
+  /^CREATE\s+(?:OR\s+REPLACE\s+)?(?:DEFINER\s*=\s*\S+\s+)?(?:AGGREGATE\s+)?(?:PROCEDURE|FUNCTION|TRIGGER|EVENT)\b/i;
+const EXPLAIN_PREFIX_RE = /^(?:EXTENDED\b|PARTITIONS\b|FORMAT\s*=\s*\w+)\s*/i;
+const NO_PLAN_RE = /^(?:CREATE|ALTER|DROP|TRUNCATE|RENAME)\s/i;
+
 /**
  * Decides how Explain should run a SQL fragment (and whether a query is a single
  * read-only SELECT/WITH for WP5b exercise links).
@@ -272,15 +279,18 @@ export function classifyForExplain(rawSql: string): ExplainDecision {
     return { kind: 'refused', reason: 'Explain does not support conditional comments.' };
   }
   if (statements.length === 0) {
-    return { kind: 'refused', reason: 'Explain works with SELECT, INSERT, UPDATE and DELETE.' };
+    return { kind: 'refused', reason: 'There is no statement to explain.' };
   }
+  // The body of a procedure or trigger has its own semicolons.
+  const start = stripLeadingComments(rawSql).replace(/^DELIMITER[ \t]+\S+\s*/i, '');
+  if (ROUTINE_RE.test(start)) return { kind: 'describe', sql: start };
   if (statements.length > 1) {
     return { kind: 'refused', reason: 'Explain works on one statement at a time.' };
   }
 
   const cleaned = stripLeadingComments(statements[0]!);
   if (!cleaned) {
-    return { kind: 'refused', reason: 'Explain works with SELECT, INSERT, UPDATE and DELETE.' };
+    return { kind: 'refused', reason: 'There is no statement to explain.' };
   }
 
   // Skip leading opening parentheses (e.g. `(SELECT 1) UNION (SELECT 2)`)
@@ -290,7 +300,13 @@ export function classifyForExplain(rawSql: string): ExplainDecision {
   const keyword = kwMatch?.[1]?.toUpperCase() ?? '';
   const normalized = cleaned.replace(/\s+/g, ' ').trim();
 
-  if (keyword === 'EXPLAIN') return { kind: 'passthrough', sql: cleaned };
+  if (keyword === 'EXPLAIN' || keyword === 'DESCRIBE' || keyword === 'DESC') {
+    const rest = stripLeadingComments(inner.slice(keyword.length)).replace(EXPLAIN_PREFIX_RE, '');
+    // MariaDB answers EXPLAIN CREATE TABLE with a syntax error.
+    return NO_PLAN_RE.test(rest)
+      ? { kind: 'describe', sql: rest }
+      : { kind: 'passthrough', sql: cleaned };
+  }
   if (keyword === 'ANALYZE') {
     // ANALYZE runs the statement. Explain must never change data.
     let rest = stripLeadingComments(inner.slice(keyword.length));
@@ -317,7 +333,7 @@ export function classifyForExplain(rawSql: string): ExplainDecision {
     if (mainKw === 'SELECT' || mainKw === 'VALUES' || mainKw === 'TABLE') {
       return { kind: 'analyze', sql: `ANALYZE FORMAT=JSON ${cleaned}`, normalized };
     }
-    return { kind: 'refused', reason: 'Explain works with SELECT, INSERT, UPDATE and DELETE.' };
+    return { kind: 'refused', reason: 'Explain does not know this statement after WITH.' };
   }
   if (
     keyword === 'INSERT' ||
@@ -328,7 +344,7 @@ export function classifyForExplain(rawSql: string): ExplainDecision {
     return { kind: 'explain', sql: `EXPLAIN FORMAT=JSON ${cleaned}`, normalized };
   }
 
-  return { kind: 'refused', reason: 'Explain works with SELECT, INSERT, UPDATE and DELETE.' };
+  return { kind: 'describe', sql: cleaned };
 }
 
 /** True only when rawSql is a single SELECT or WITH ... SELECT statement (used by WP5b). */

@@ -35,6 +35,7 @@ import {
 import { highlightSelectionMatches, searchKeymap } from '@codemirror/search';
 import type { SchemaTree } from '@sql-scratchpad/shared';
 import { extractStatementAtCursor } from '../utils/sql-statement';
+import { createLazyLoader, loadChunk } from '../utils/lazy-load';
 
 const props = defineProps<{
   tabId: string;
@@ -52,6 +53,7 @@ const emit = defineEmits<{
   'run-script': [sql: string, lineOffset: number];
   'run-statement': [sql: string, startLine: number];
   stop: [];
+  'load-error': [message: string];
 }>();
 
 const hostEl = ref<HTMLDivElement | null>(null);
@@ -203,31 +205,24 @@ function runCurrentStatement(): boolean {
 }
 
 // sql-formatter is only used by Format, so it is a separate chunk loaded on first use.
-let formatterPromise: Promise<typeof import('../utils/sql-format')> | null = null;
-function loadFormatter(): Promise<typeof import('../utils/sql-format')> {
-  formatterPromise ??= import('../utils/sql-format').catch((err: unknown) => {
-    formatterPromise = null;
-    throw err;
-  });
-  return formatterPromise;
-}
+const loadFormatter = createLazyLoader(() => import('../utils/sql-format'));
 
 function formatDocument(): boolean {
   if (!view) return false;
   const raw = view.state.doc.toString();
   if (!raw.trim()) return true;
-  void loadFormatter()
-    .then(({ formatSql }) => {
-      // Skip if the editor is gone or the text changed while the chunk loaded.
-      if (!view || view.state.doc.toString() !== raw) return;
-      const formatted = formatSql(raw);
+  void loadChunk(loadFormatter, (msg) => emit('load-error', msg)).then((mod) => {
+    // Skip if the chunk failed, the editor is gone, or the text changed while loading.
+    if (!mod || !view || view.state.doc.toString() !== raw) return;
+    try {
+      const formatted = mod.formatSql(raw);
       view.dispatch({
         changes: { from: 0, to: view.state.doc.length, insert: formatted },
       });
-    })
-    .catch(() => {
-      // Keep original SQL if the formatter cannot parse incomplete syntax or failed to load
-    });
+    } catch {
+      // Keep original SQL if the formatter cannot parse incomplete syntax
+    }
+  });
   return true;
 }
 

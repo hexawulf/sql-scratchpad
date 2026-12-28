@@ -55,6 +55,18 @@ test('Format loads the formatter chunk on first use and formats the editor text'
   await expect(page.locator('.cm-line').nth(6)).toHaveText('  book_id = 101');
 
   const fetchedForFormat = scripts.filter((s) => !loadedAtStart.includes(s));
-  expect(loadedAtStart).toHaveLength(1);
-  expect(fetchedForFormat.length).toBeGreaterThanOrEqual(1);
+  // First load ships app index + split CodeMirror editor chunk; formatter loads on demand.
+  expect(loadedAtStart).toHaveLength(2);
+  expect(loadedAtStart.some((s) => s.includes('sql-format'))).toBe(false);
+  expect(fetchedForFormat.some((s) => s.includes('sql-format'))).toBe(true);
+});
+
+test('Format reports a reload message when its chunk cannot be loaded', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.getByTestId('welcome-empty-state')).toBeVisible();
+  await page.route(/\/assets\/sql-format-.*\.js$/, (route) => route.abort());
+  await page.getByTestId('format-btn').click();
+  await expect(page.getByTestId('error-banner')).toContainText(
+    'This part could not be loaded. Reload the page and try again.',
+  );
 });

@@ -1,11 +1,15 @@
 <script setup lang="ts">
+import { nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import type { AppSettings, IsolationLevel } from '../types/state';
 
-defineProps<{
-  open: boolean;
-  settings: AppSettings;
-  disabled: boolean;
-}>();
+const props = withDefaults(
+  defineProps<{
+    open?: boolean;
+    settings: AppSettings;
+    disabled: boolean;
+  }>(),
+  { open: true },
+);
 
 const emit = defineEmits<{
   close: [];
@@ -24,13 +28,82 @@ const ISOLATION_LEVELS: IsolationLevel[] = [
   'REPEATABLE READ',
   'SERIALIZABLE',
 ];
+
+const drawerRef = ref<HTMLElement | null>(null);
+const closeBtnRef = ref<HTMLButtonElement | null>(null);
+let previouslyFocused: HTMLElement | null = null;
+
+function getFocusable(): HTMLElement[] {
+  const container = drawerRef.value;
+  if (!container) return [];
+  return Array.from(
+    container.querySelectorAll<HTMLElement>(
+      'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+    ),
+  );
+}
+
+function handleKeydown(event: KeyboardEvent): void {
+  if (!props.open) return;
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    emit('close');
+    return;
+  }
+  if (event.key !== 'Tab') return;
+  const focusable = getFocusable();
+  if (focusable.length === 0) {
+    event.preventDefault();
+    return;
+  }
+  const first = focusable[0]!;
+  const last = focusable[focusable.length - 1]!;
+  const active = document.activeElement as HTMLElement | null;
+  if (event.shiftKey) {
+    if (!active || active === first || !drawerRef.value?.contains(active)) {
+      event.preventDefault();
+      last.focus();
+    }
+  } else if (!active || active === last || !drawerRef.value?.contains(active)) {
+    event.preventDefault();
+    first.focus();
+  }
+}
+
+watch(
+  () => props.open,
+  async (isOpen) => {
+    if (typeof document === 'undefined') return;
+    if (isOpen) {
+      previouslyFocused = document.activeElement as HTMLElement | null;
+      document.addEventListener('keydown', handleKeydown);
+      await nextTick();
+      closeBtnRef.value?.focus();
+    } else {
+      document.removeEventListener('keydown', handleKeydown);
+      previouslyFocused?.focus();
+      previouslyFocused = null;
+    }
+  },
+  { immediate: true },
+);
+
+onBeforeUnmount(() => {
+  if (typeof document !== 'undefined') {
+    document.removeEventListener('keydown', handleKeydown);
+    previouslyFocused?.focus();
+    previouslyFocused = null;
+  }
+});
 </script>
 
 <template>
   <aside
     v-if="open"
+    ref="drawerRef"
     class="drawer-backdrop"
     role="dialog"
+    aria-modal="true"
     aria-label="Session settings"
     data-testid="settings-drawer"
     @click.self="emit('close')"
@@ -38,7 +111,13 @@ const ISOLATION_LEVELS: IsolationLevel[] = [
     <div class="drawer-card">
       <div class="drawer-header">
         <h2>Session Settings</h2>
-        <button type="button" class="close-btn" aria-label="Close settings" @click="emit('close')">
+        <button
+          ref="closeBtnRef"
+          type="button"
+          class="close-btn"
+          aria-label="Close settings"
+          @click="emit('close')"
+        >
           ×
         </button>
       </div>

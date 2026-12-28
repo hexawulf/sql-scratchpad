@@ -200,3 +200,14 @@ export interface ImportResponse {
   error?: ImportErrorDetail;
   note?: string;
 }
+
+export {
+  fingerprintResult,
+  hasWebCrypto,
+  judgeExerciseResult,
+  makeExerciseSalt,
+  normalizeCell,
+  type ExerciseTarget,
+  type ExerciseVerdict,
+  type ResultFingerprint,
+} from './exercise-check.js';

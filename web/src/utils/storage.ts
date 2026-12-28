@@ -66,10 +66,17 @@ export function loadPersistedState(
               (t.origin === undefined || t.origin === 'preview' || t.origin === 'history'),
           )
           .map((t) => ({
-            ...t,
+            id: t.id,
+            title: t.title,
             sql: editorLines(t.sql),
             cursor: Math.max(0, Math.trunc(t.cursor)),
             edited: Number(t.edited) || 0,
+            ...(t.origin ? { origin: t.origin } : {}),
+            ...(typeof t.exercise === 'string' &&
+            t.exercise.startsWith('#q=2.') &&
+            t.exercise.length <= 8000
+              ? { exercise: t.exercise }
+              : {}),
           }))
       : [];
 

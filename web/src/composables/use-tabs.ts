@@ -44,7 +44,12 @@ export function useTabs(persisted: PersistedStateV1 | null) {
     () => tabs.value.find((t) => t.id === activeTabId.value) ?? tabs.value[0]!,
   );
 
-  function openTab(title: string, sql: string, origin?: EditorTab['origin']): void {
+  function openTab(
+    title: string,
+    sql: string,
+    origin?: EditorTab['origin'],
+    exercise?: string,
+  ): void {
     const tab: EditorTab = {
       id: makeTabId(),
       title,
@@ -53,6 +58,7 @@ export function useTabs(persisted: PersistedStateV1 | null) {
       edited: Date.now(),
     };
     if (origin) tab.origin = origin;
+    if (exercise) tab.exercise = exercise;
     tabs.value.push(tab);
     activeTabId.value = tab.id;
     editorTab.value = 'query';
@@ -60,8 +66,9 @@ export function useTabs(persisted: PersistedStateV1 | null) {
 
   function isUnchanged(tab: EditorTab): boolean {
     return (
-      tab.origin !== undefined ||
-      ['', DEFAULT_STARTER_SQL.trim(), SAMPLE_SQL.trim()].includes(tab.sql.trim())
+      !tab.exercise &&
+      (tab.origin !== undefined ||
+        ['', DEFAULT_STARTER_SQL.trim(), SAMPLE_SQL.trim()].includes(tab.sql.trim()))
     );
   }
 

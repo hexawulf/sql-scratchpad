@@ -2,9 +2,25 @@ import { editorLines } from './sql-statement';
 
 /** Chat programs cut longer links. */
 export const MAX_LINK_CHARS = 8000;
+export const MAX_TASK_CHARS = 2000;
 const MAX_UNPACKED_BYTES = 1024 * 1024;
 const MAX_TITLE_CHARS = 100;
-const VERSION = 1;
+const MAX_CHECK_COLS = 200;
+const MAX_COL_NAME_CHARS = 200;
+const MAX_CHECK_ROWS = 1000;
+const VERSION_SHARE = 1;
+const VERSION_EXERCISE = 2;
+const TOKEN_RE = /^[\w-]{1,64}$/;
+const HASH_RE = /^[\w-]{16,64}$/;
+
+export interface ExerciseCheck {
+  salt: string;
+  columns: string[];
+  rows: number;
+  ordered: boolean;
+  set: string;
+  seq?: string;
+}
 
 export interface SharedQuery {
   dataset: string;
@@ -12,6 +28,10 @@ export interface SharedQuery {
   sql: string;
   /** The tables and data of the sender, as an export file. */
   setup?: string;
+  /** Exercise instructions (v2 links only). */
+  task?: string;
+  /** Exercise expected result fingerprint (v2 links only). */
+  check?: ExerciseCheck;
 }
 
 /** The message is for the visitor. */
@@ -45,14 +65,34 @@ export async function createShareLink(
   base: string,
   query: SharedQuery,
 ): Promise<{ link: string | null; length: number }> {
-  const json = JSON.stringify({
-    v: VERSION,
-    ...query,
-    title: query.title.slice(0, MAX_TITLE_CHARS),
-  });
+  const isExercise = query.task !== undefined && query.check !== undefined;
+  const version = isExercise ? VERSION_EXERCISE : VERSION_SHARE;
+  const payload = isExercise
+    ? {
+        v: VERSION_EXERCISE,
+        dataset: query.dataset,
+        title: 'exercise.sql',
+        sql: query.sql,
+        ...(query.setup === undefined ? {} : { setup: query.setup }),
+        task: query.task!.slice(0, MAX_TASK_CHARS),
+        check: {
+          salt: query.check!.salt,
+          columns: query.check!.columns.map((c) => c.slice(0, MAX_COL_NAME_CHARS)),
+          rows: query.check!.rows,
+          ordered: query.check!.ordered,
+          set: query.check!.set,
+          ...(query.check!.ordered && query.check!.seq ? { seq: query.check!.seq } : {}),
+        },
+      }
+    : {
+        v: VERSION_SHARE,
+        ...query,
+        title: query.title.slice(0, MAX_TITLE_CHARS),
+      };
+  const json = JSON.stringify(payload);
   const bytes = new TextEncoder().encode(json);
   const packed = await through(bytes, new CompressionStream('gzip'));
-  const prefix = `${base}#q=${VERSION}.`;
+  const prefix = `${base}#q=${version}.`;
   const length = prefix.length + Math.ceil((packed.length * 4) / 3);
   if (length > MAX_LINK_CHARS || bytes.length > MAX_UNPACKED_BYTES) return { link: null, length };
   const base64 = btoa(Array.from(packed, (b) => String.fromCharCode(b)).join(''));
@@ -60,15 +100,58 @@ export async function createShareLink(
   return { link: prefix + code, length };
 }
 
+function validateExerciseCheck(raw: unknown): ExerciseCheck {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new ShareLinkError(DAMAGED);
+  }
+  const { salt, columns, rows, ordered, set, seq, ...extra } = raw as Record<string, unknown>;
+  if (
+    Object.keys(extra).length > 0 ||
+    typeof salt !== 'string' ||
+    !TOKEN_RE.test(salt) ||
+    !Array.isArray(columns) ||
+    columns.length < 1 ||
+    columns.length > MAX_CHECK_COLS ||
+    !columns.every((c) => typeof c === 'string' && c.length <= MAX_COL_NAME_CHARS) ||
+    typeof rows !== 'number' ||
+    !Number.isInteger(rows) ||
+    rows < 0 ||
+    rows > MAX_CHECK_ROWS ||
+    typeof ordered !== 'boolean' ||
+    typeof set !== 'string' ||
+    !HASH_RE.test(set)
+  ) {
+    throw new ShareLinkError(DAMAGED);
+  }
+  if (ordered) {
+    if (typeof seq !== 'string' || !HASH_RE.test(seq)) throw new ShareLinkError(DAMAGED);
+  } else if (seq !== undefined) {
+    throw new ShareLinkError(DAMAGED);
+  }
+  return {
+    salt,
+    columns: (columns as string[]).map((c) => showHiddenChars(c)),
+    rows,
+    ordered,
+    set,
+    ...(ordered ? { seq: seq as string } : {}),
+  };
+}
+
 export async function readShareFragment(
   hash: string,
   knownDatasets: string[],
 ): Promise<SharedQuery> {
-  const [, version, code] = /^#q=(\d+)\.([\w-]+)$/.exec(hash) ?? [];
-  if (!version || !code) throw new ShareLinkError(DAMAGED);
-  if (Number(version) !== VERSION) {
+  const [, versionStr, code] = /^#q=(\d+)\.([\w-]+)$/.exec(hash) ?? [];
+  if (!versionStr || !code) throw new ShareLinkError(DAMAGED);
+  const version = Number(versionStr);
+  if (version !== VERSION_SHARE && version !== VERSION_EXERCISE) {
     throw new ShareLinkError('This shared link was made by another version of SQL Scratchpad.');
   }
+  if (version === VERSION_EXERCISE && hash.length > MAX_LINK_CHARS) {
+    throw new ShareLinkError(DAMAGED);
+  }
+
   let data: Record<string, unknown>;
   try {
     const packed = atob(code.replaceAll('-', '+').replaceAll('_', '/'));
@@ -82,28 +165,61 @@ export async function readShareFragment(
     throw err instanceof ShareLinkError ? err : new ShareLinkError(DAMAGED);
   }
 
-  const { v, dataset, title, sql, setup, ...others } = data ?? {};
+  if (!data || typeof data !== 'object' || Array.isArray(data)) {
+    throw new ShareLinkError(DAMAGED);
+  }
+
+  if (version === VERSION_SHARE) {
+    const { v, dataset, title, sql, setup, ...others } = data;
+    if (
+      v !== VERSION_SHARE ||
+      typeof dataset !== 'string' ||
+      typeof title !== 'string' ||
+      title.length > MAX_TITLE_CHARS ||
+      typeof sql !== 'string' ||
+      (setup !== undefined && typeof setup !== 'string') ||
+      Object.keys(others).length > 0
+    ) {
+      throw new ShareLinkError(DAMAGED);
+    }
+    if (!knownDatasets.includes(dataset)) {
+      throw new ShareLinkError('This shared link needs a dataset that this site does not have.');
+    }
+    const shownTitle = showHiddenChars(title);
+    return {
+      dataset,
+      title: shownTitle,
+      sql: editorLines(sql),
+      ...(setup === undefined ? {} : { setup }),
+    };
+  }
+
+  const { v, dataset, title, sql, setup, task, check, ...others } = data;
   if (
-    v !== VERSION ||
+    v !== VERSION_EXERCISE ||
     typeof dataset !== 'string' ||
     typeof title !== 'string' ||
     title.length > MAX_TITLE_CHARS ||
     typeof sql !== 'string' ||
     (setup !== undefined && typeof setup !== 'string') ||
+    typeof task !== 'string' ||
+    task.trim().length === 0 ||
+    task.length > MAX_TASK_CHARS ||
     Object.keys(others).length > 0
   ) {
     throw new ShareLinkError(DAMAGED);
   }
+  const validCheck = validateExerciseCheck(check);
   if (!knownDatasets.includes(dataset)) {
     throw new ShareLinkError('This shared link needs a dataset that this site does not have.');
   }
-  // The title becomes the name of a tab.
-  const shownTitle = showHiddenChars(title);
   return {
     dataset,
-    title: shownTitle,
+    title: showHiddenChars(title),
     sql: editorLines(sql),
     ...(setup === undefined ? {} : { setup }),
+    task: showHiddenChars(task),
+    check: validCheck,
   };
 }
 

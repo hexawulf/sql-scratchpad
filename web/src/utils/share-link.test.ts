@@ -116,14 +116,81 @@ describe('share links', () => {
 
   it('says what is wrong with other links', async () => {
     const hash = pack(JSON.stringify(good));
-    await expect(readShareFragment(hash.replace('1.', '2.'), KNOWN)).rejects.toThrow(
+    await expect(readShareFragment(hash.replace('1.', '3.'), KNOWN)).rejects.toThrow(
       'another version',
+    );
+    await expect(readShareFragment(hash.replace('1.', '2.'), KNOWN)).rejects.toThrow(
+      'damaged or incomplete',
     );
     await expect(readShareFragment(hash, ['sample-library'])).rejects.toThrow('does not have');
     const bomb = pack(Buffer.alloc(200 * 1024 * 1024, 32));
     const before = process.memoryUsage().arrayBuffers;
     await expect(readShareFragment(bomb, KNOWN)).rejects.toThrow('more than 1 MB');
     expect(process.memoryUsage().arrayBuffers - before).toBeLessThan(20 * 1024 * 1024);
+  });
+
+  it('round-trips version 2 exercise links and validates all fields strictly', async () => {
+    const v2Input = {
+      dataset: 'sample-library',
+      title: 'ignored-secret-title.sql',
+      sql: '-- starter\n',
+      task: 'Return all books\u202e.',
+      check: {
+        salt: 'salt_123',
+        columns: ['title', 'author\u200b'],
+        rows: 5,
+        ordered: false,
+        set: 'AAAAAAAAAAAAAAAAAAAAAA',
+      },
+    };
+    const { link } = await createShareLink(BASE, v2Input);
+    expect(link).toMatch(/^https:\/\/sql\.example\/#q=2\.[\w-]+$/);
+    const parsed = await readShareFragment(new URL(link!).hash, KNOWN);
+    expect(parsed.title).toBe('exercise.sql');
+    expect(parsed.sql).toBe('-- starter\n');
+    expect(parsed.task).toContain('⟨U+202E⟩');
+    expect(parsed.check?.columns[1]).toContain('⟨U+200B⟩');
+    expect(parsed.check?.seq).toBeUndefined();
+
+    // Version 1 stays byte-for-byte unchanged
+    const v1 = await createShareLink(BASE, { dataset: 'empty', title: 'a.sql', sql: 'SELECT 1;' });
+    expect(v1.link).toMatch(/^https:\/\/sql\.example\/#q=1\.[\w-]+$/);
+
+    // Rejects damaged/wrong-typed/oversized v2 links
+    const packV2 = (obj: unknown) => `#q=2.${gzipSync(JSON.stringify(obj)).toString('base64url')}`;
+    const validObj = {
+      v: 2,
+      dataset: 'empty',
+      title: 'exercise.sql',
+      sql: '',
+      task: 'Do X',
+      check: {
+        salt: 'abc',
+        columns: ['a'],
+        rows: 1,
+        ordered: false,
+        set: 'AAAAAAAAAAAAAAAAAAAAAA',
+      },
+    };
+    const badCases = [
+      packV2({ ...validObj, task: '   ' }),
+      packV2({ ...validObj, task: 'x'.repeat(2001) }),
+      packV2({ ...validObj, extraField: true }),
+      packV2({ ...validObj, check: { ...validObj.check, extra: 1 } }),
+      packV2({ ...validObj, check: { ...validObj.check, rows: -1 } }),
+      packV2({ ...validObj, check: { ...validObj.check, rows: 1001 } }),
+      packV2({ ...validObj, check: { ...validObj.check, rows: 1.5 } }),
+      packV2({ ...validObj, check: { ...validObj.check, columns: [] } }),
+      packV2({ ...validObj, check: { ...validObj.check, ordered: true } }),
+      packV2({
+        ...validObj,
+        check: { ...validObj.check, ordered: false, seq: 'AAAAAAAAAAAAAAAAAAAAAA' },
+      }),
+      `#q=2.${'A'.repeat(MAX_LINK_CHARS)}`,
+    ];
+    for (const bad of badCases) {
+      await expect(readShareFragment(bad, KNOWN)).rejects.toThrow('damaged or incomplete');
+    }
   });
 
   it('shows characters that could hide SQL', () => {

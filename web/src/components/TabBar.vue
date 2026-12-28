@@ -34,11 +34,17 @@ function commitRename(id: string): void {
 <template>
   <footer class="tab-bar" data-testid="tab-bar">
     <div class="tab-list" role="tablist" aria-label="SQL files">
-      <div
-        v-for="tab in tabs"
+      <button
+        v-for="(tab, idx) in tabs"
         :key="tab.id"
+        type="button"
         class="file-tab"
-        :class="{ active: tab.id === activeTabId, preview: tab.origin === 'preview' }"
+        :class="{
+          active: tab.id === activeTabId,
+          preview: tab.origin === 'preview',
+          closable: tabs.length > 1,
+        }"
+        :style="{ order: idx * 2 }"
         :title="
           tab.origin === 'preview'
             ? 'Preview: the next table opens in this tab, until you edit it'
@@ -49,28 +55,35 @@ function commitRename(id: string): void {
         @click="emit('select', tab.id)"
         @dblclick="startRename(tab)"
       >
-        <input
-          v-if="editingId === tab.id"
-          v-model="draftTitle"
-          class="tab-rename-input"
-          aria-label="Tab name"
-          @click.stop
-          @keydown.enter.prevent="commitRename(tab.id)"
-          @keydown.escape.prevent="editingId = null"
-          @blur="commitRename(tab.id)"
-        />
-        <span v-else class="tab-title">{{ tab.title }}</span>
-        <button
-          v-if="tabs.length > 1"
-          type="button"
-          class="tab-close"
-          :aria-label="`Close ${tab.title}`"
-          @click.stop="emit('close', tab.id)"
-        >
-          ×
-        </button>
-      </div>
+        <span class="tab-title">{{ tab.title }}</span>
+      </button>
     </div>
+
+    <template v-for="(tab, idx) in tabs" :key="`ctl-${tab.id}`">
+      <input
+        v-if="editingId === tab.id"
+        v-model="draftTitle"
+        class="tab-rename-input"
+        :style="{ order: idx * 2 }"
+        aria-label="Tab name"
+        @click.stop
+        @keydown.enter.prevent="commitRename(tab.id)"
+        @keydown.escape.prevent="editingId = null"
+        @blur="commitRename(tab.id)"
+      />
+      <button
+        v-if="tabs.length > 1"
+        type="button"
+        class="tab-close"
+        :class="{ active: tab.id === activeTabId }"
+        :style="{ order: idx * 2 + 1 }"
+        :aria-label="`Close ${tab.title}`"
+        @click.stop="emit('close', tab.id)"
+      >
+        ×
+      </button>
+    </template>
+
     <button
       type="button"
       class="tab-add"
@@ -88,7 +101,6 @@ function commitRename(id: string): void {
 .tab-bar {
   display: flex;
   align-items: center;
-  gap: 2px;
   padding: 0 6px;
   height: 30px;
   background: var(--bg-header);
@@ -97,24 +109,35 @@ function commitRename(id: string): void {
   flex-shrink: 0;
 }
 
+/* Keeps role="tablist" holding only role="tab" children while visually pairing each tab with its close button. */
 .tab-list {
-  display: flex;
-  align-items: center;
-  gap: 2px;
+  display: contents;
 }
 
 .file-tab {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
   height: 24px;
   padding: 0 10px;
+  margin-left: 4px;
   border: 1px solid transparent;
   border-radius: 4px;
+  background: transparent;
   cursor: pointer;
   font-size: 12px;
   color: var(--text-secondary);
   white-space: nowrap;
+}
+
+.file-tab:first-child {
+  margin-left: 0;
+}
+
+.file-tab.closable {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+  border-right: none;
+  padding-right: 6px;
 }
 
 .file-tab:hover {
@@ -142,13 +165,23 @@ function commitRename(id: string): void {
 }
 
 .tab-close {
-  border: none;
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  border: 1px solid transparent;
+  border-left: none;
+  border-radius: 0 4px 4px 0;
   background: transparent;
-  padding: 0 2px;
+  padding: 0 6px 0 2px;
   cursor: pointer;
   color: var(--text-muted);
   font-size: 14px;
   line-height: 1;
+}
+
+.tab-close.active {
+  background: var(--bg-surface);
+  border-color: var(--border);
 }
 
 .tab-close:hover {
@@ -156,6 +189,7 @@ function commitRename(id: string): void {
 }
 
 .tab-add {
+  order: 9999;
   border: 1px solid var(--border);
   border-radius: 4px;
   background: var(--bg-surface);
@@ -163,7 +197,7 @@ function commitRename(id: string): void {
   height: 22px;
   cursor: pointer;
   font-weight: 600;
-  margin-left: 4px;
+  margin-left: 6px;
 }
 
 .tab-add:hover {

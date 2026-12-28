@@ -5,6 +5,7 @@ defineProps<{
 }>();
 
 const emit = defineEmits<{
+  'run-first': [];
   'pick-empty': [];
   'pick-sample': [];
   'pick-import': [];
@@ -13,13 +14,26 @@ const emit = defineEmits<{
 
 <template>
   <div class="welcome-empty-state" data-testid="welcome-empty-state">
-    <p>
-      Pick a dataset or import your own <code>.sql</code>. Your database survives a reload. It is
-      deleted 2 minutes after you close the page, or after 2 h without use, so keep your work with
-      <strong>Export .sql</strong>. Editor tabs and history stay in your browser. A shared query is
-      only in its link.
-    </p>
+    <p>Real MariaDB, only for you. Press <strong>Run</strong> or work through the tour.</p>
     <div class="welcome-actions">
+      <button
+        type="button"
+        class="tb-btn primary"
+        data-testid="welcome-run-first-btn"
+        :disabled="running"
+        @click="emit('run-first')"
+      >
+        Run the first query
+      </button>
+      <button
+        type="button"
+        class="tb-btn"
+        data-testid="welcome-sample-btn"
+        :disabled="running"
+        @click="emit('pick-sample')"
+      >
+        Library
+      </button>
       <button
         type="button"
         class="tb-btn"
@@ -27,16 +41,7 @@ const emit = defineEmits<{
         :disabled="running"
         @click="emit('pick-empty')"
       >
-        Empty DB
-      </button>
-      <button
-        type="button"
-        class="tb-btn primary"
-        data-testid="welcome-sample-btn"
-        :disabled="running"
-        @click="emit('pick-sample')"
-      >
-        Sample: Library
+        Empty
       </button>
       <button
         type="button"
@@ -48,6 +53,9 @@ const emit = defineEmits<{
         Import .sql…
       </button>
     </div>
+    <p class="welcome-note">
+      Your database is deleted 2 minutes after you close the page. Export keeps it.
+    </p>
   </div>
 </template>
 
@@ -69,6 +77,11 @@ const emit = defineEmits<{
   margin: 0;
   font-size: 13px;
   line-height: 1.5;
+}
+
+.welcome-note {
+  font-size: 12px;
+  color: var(--text-muted);
 }
 
 .welcome-actions {

@@ -25,7 +25,7 @@ import { IpHasher, buildLoggerOptions, sqlLogMeta, unwrapMappedIpv4 } from './lo
 import { AnswerMemory, jsonBytes } from './answer-memory.js';
 import { ClientSlots } from './client-slots.js';
 import { checkDbHealth, createAdminPool } from './db.js';
-import { loadDatasets } from './datasets.js';
+import { createDatasetAvailability, loadDatasets } from './datasets.js';
 import { ApiError, fastifyErrorHandler, formatApiError } from './errors.js';
 import { WorkspaceManager } from './workspace-manager.js';
 import { ExecEngine } from './exec-engine.js';
@@ -90,6 +90,7 @@ export interface BuildAppOptions {
   staticDir?: string;
   ipHasher?: IpHasher;
   logStream?: NodeJS.WritableStream;
+  templateCheckTtlMs?: number;
 }
 
 export interface AppContext {
@@ -478,13 +479,19 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
     },
   );
 
+  const getAvailableDatasets = createDatasetAvailability(
+    adminPool,
+    datasets,
+    options.templateCheckTtlMs,
+  );
+
   app.get(
     '/api/datasets',
     {
       config: rateLimitEnabled ? { rateLimit: { ...ROUTE_RATE_LIMITS.datasets } } : undefined,
     },
     async () => {
-      return datasets;
+      return getAvailableDatasets();
     },
   );
 
@@ -497,6 +504,10 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
         : undefined,
     },
     async (req, reply): Promise<CreateWorkspaceResponse> => {
+      const available = await getAvailableDatasets();
+      if (!available.some((d) => d.id === req.body.dataset)) {
+        throw new ApiError(400, 'UNKNOWN_DATASET', `Unknown dataset: ${req.body.dataset}`);
+      }
       const ownerIpHash = ipHasher.key(req.ip || 'unknown');
       const bypassPerIp = loadtestAllowIps.has(unwrapMappedIpv4(req.ip || ''));
       const created = await workspaceManager.createWorkspace(
@@ -539,6 +550,10 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
       preHandler: requireWorkspacePage,
     },
     async (req): Promise<ResetWorkspaceResponse> => {
+      const available = await getAvailableDatasets();
+      if (!available.some((d) => d.id === req.body.dataset)) {
+        throw new ApiError(400, 'UNKNOWN_DATASET', `Unknown dataset: ${req.body.dataset}`);
+      }
       const res = await workspaceManager.resetWorkspace(req.params.wsId, req.body.dataset);
       req.log.info(
         {

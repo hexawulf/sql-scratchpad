@@ -24,6 +24,9 @@ import {
 import { formatNoticeLine } from './utils/status-format';
 import { syncSplitterAria } from './utils/splitter-aria';
 import { createLazyLoader, loadChunk } from './utils/lazy-load';
+import { adaptShortcuts } from './utils/platform';
+import { buildTourTab } from './utils/tour';
+import { extractStatementAtCursor } from './utils/sql-statement';
 import SchemaTree from './components/SchemaTree.vue';
 import SqlEditor from './components/SqlEditor.vue';
 import HistoryPanel from './components/HistoryPanel.vue';
@@ -59,6 +62,8 @@ const ImportModal = defineAsyncComponent(loadImport);
 const ConfirmDeleteModal = defineAsyncComponent(loadConfirmDelete);
 
 const persisted = loadPersistedState();
+const startsWithShareHash = typeof window !== 'undefined' && window.location.hash.startsWith('#q=');
+const firstVisitDefault = !persisted && !startsWithShareHash;
 const settings = reactive<AppSettings>(persisted?.settings ?? createDefaultSettings());
 
 const {
@@ -104,6 +109,16 @@ watch(
 
 const workspace = useWorkspace({
   persisted,
+  firstVisitDefault,
+  onFirstVisitDataset: (datasetId) => {
+    const tour = buildTourTab(datasetId);
+    const first = tabs.value[0];
+    if (tour && first && first.edited === 0 && first.sql === DEFAULT_STARTER_SQL) {
+      first.title = tour.title;
+      first.sql = tour.sql;
+      first.cursor = tour.cursor;
+    }
+  },
   settings,
   tabs,
   activeTabId,
@@ -287,6 +302,18 @@ async function handleDatasetChange(newDataset: string): Promise<void> {
   );
 }
 
+async function handleWelcomeRunFirst(): Promise<void> {
+  showWelcome.value = false;
+  const payload =
+    editorRef.value?.getStatementPayload() ??
+    extractStatementAtCursor(activeTab.value.sql, activeTab.value.cursor);
+  if (payload) {
+    await executeSql(payload.sql, { lineOffset: payload.startLine - 1 });
+  } else {
+    handleRunScriptClick();
+  }
+}
+
 async function handleWelcomePickEmpty(): Promise<void> {
   confirmOrRun(async () => {
     showWelcome.value = false;
@@ -299,7 +326,8 @@ async function handleWelcomePickSample(): Promise<void> {
   confirmOrRun(async () => {
     showWelcome.value = false;
     currentDataset.value = 'sample-library';
-    if (activeTab.value.sql.trim() === '' || activeTab.value.sql === DEFAULT_STARTER_SQL) {
+    const cur = activeTab.value.sql.trim();
+    if (cur === '' || cur === DEFAULT_STARTER_SQL.trim() || activeTab.value.title === 'tour.sql') {
       activeTab.value.sql = SAMPLE_SQL;
       touchTab(activeTab.value);
     }
@@ -346,7 +374,7 @@ async function applySessionToggle(sqlText: string, change: Partial<AppSettings>)
 const formatAction: AppAction = {
   id: 'format',
   label: 'Format',
-  title: 'Format SQL (Ctrl+Shift+F)',
+  title: adaptShortcuts('Format SQL (Ctrl+Shift+F)'),
   run: () => editorRef.value?.formatDocument(),
 };
 
@@ -584,6 +612,7 @@ onBeforeUnmount(() => {
                 :last-import-summary="lastImportSummary"
                 :row-result-sets="rowResultSets"
                 :active-result="activeResult"
+                @run-first="handleWelcomeRunFirst"
                 @pick-empty="handleWelcomePickEmpty"
                 @pick-sample="handleWelcomePickSample"
                 @pick-import="importDialog.pick"

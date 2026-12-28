@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue';
 import type { DatasetMeta } from '@sql-scratchpad/shared';
+import { adaptShortcuts } from '../utils/platform';
 import MobileMenu, { type ActionGroup, type AppAction } from './MobileMenu.vue';
 
 defineProps<{
@@ -62,7 +63,7 @@ defineExpose({
       <button
         type="button"
         class="tb-btn primary"
-        title="Run selection or whole script (F9 / Ctrl+Shift+Enter)"
+        :title="adaptShortcuts('Run selection or whole script (F9 / Ctrl+Shift+Enter)')"
         data-testid="run-btn"
         :disabled="running"
         @click="emit('run-script')"
@@ -72,7 +73,7 @@ defineExpose({
       <button
         type="button"
         class="tb-btn"
-        title="Run statement under cursor (Ctrl+Enter)"
+        :title="adaptShortcuts('Run statement under cursor (Ctrl+Enter)')"
         data-testid="run-stmt-btn"
         :disabled="running"
         @click="emit('run-statement')"

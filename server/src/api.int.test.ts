@@ -104,7 +104,7 @@ describe('SQL Scratchpad API integration (real MariaDB 11.4)', () => {
     expect(users).toEqual([]);
   });
 
-  it('serves /api/health and /api/datasets with only sample-library and empty', async () => {
+  it('serves /api/health and /api/datasets with sample-campus, sample-library, and empty', async () => {
     const h = await ctx.app.inject({ method: 'GET', url: '/api/health' });
     expect(h.statusCode).toBe(200);
     expect(JSON.parse(h.body)).toMatchObject({ status: 'ok', db: 'ok' });
@@ -112,7 +112,8 @@ describe('SQL Scratchpad API integration (real MariaDB 11.4)', () => {
     const d = await ctx.app.inject({ method: 'GET', url: '/api/datasets' });
     expect(d.statusCode).toBe(200);
     const list = JSON.parse(d.body) as Array<{ id: string; engines: string[] }>;
-    expect(list.map((x) => x.id)).toEqual(['sample-library', 'empty']);
+    expect(list.map((x) => x.id)).toEqual(['sample-campus', 'sample-library', 'empty']);
+    expect(list.find((x) => x.id === 'sample-campus')?.engines).toEqual(['mariadb']);
     expect(list.find((x) => x.id === 'sample-library')?.engines).toEqual(['mariadb']);
   });
 

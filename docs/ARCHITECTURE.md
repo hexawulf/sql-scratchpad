@@ -9,8 +9,8 @@ SQL Scratchpad is a TypeScript monorepo (`pnpm` workspaces) with three packages 
 | `shared/` | Engine-agnostic TypeScript contracts (`ExecRequest`, `ExecResponse`, `ImportRequest`, `ImportResponse`, `SchemaTree`, `DatasetMeta`). |
 | `server/` | Fastify 5 HTTP API, static SPA server, workspace manager, execution engine, SQL import and export engines, schema introspector, and janitor. |
 | `web/` | Vue 3 + Vite + CodeMirror 6 frontend SPA with virtualized result grid, schema tree, import and share dialogs, and `localStorage` state persistence. |
-| `db/` | MariaDB 11.4 LTS Dockerfile, conservative memory/safety configuration (`db/conf.d/sql-scratchpad.cnf`), and init scripts (`00-admin-user.sh`, `10-sample-library.sh`). |
-| `seeds/` | Sample dataset (`sample-library.sql`) in plain standard SQL, checked on MariaDB 11.4 by `pnpm seeds:verify`. |
+| `db/` | MariaDB 11.4 LTS Dockerfile, conservative memory/safety configuration (`db/conf.d/sql-scratchpad.cnf`), and init scripts (`00-admin-user.sh`, `10-sample-library.sh`, `20-sample-campus.sh`). |
+| `seeds/` | Sample datasets (`sample-library.sql`, `sample-campus.sql`) in plain standard SQL, checked on MariaDB 11.4 by `pnpm seeds:verify`. |
 
 ```mermaid
 flowchart LR
@@ -115,6 +115,14 @@ Every table is InnoDB: the database image changes any other `ENGINE` in a `CREAT
 - **Not included:** temporary tables, the old row versions of system-versioned tables, and events (a workspace cannot have any). A single row larger than 4 MB as SQL text cannot be imported here again (`max_allowed_packet`).
 - **Sequences** continue after the values that the server had reserved (`CACHE`, 1,000 by default), so numbers can be skipped. A short sequence without `CYCLE` can be used up in the copy.
 - A cancelled download, a reset or a delete ends the export and its connection at once.
+
+## Client-Side Analysis, Diagram, and Exercises
+
+These tools load on demand in the browser and add no server endpoints or server-side storage:
+
+- **Explain (`Plan` tab):** Rewrites a single `SELECT` / `WITH … SELECT` statement with `ANALYZE FORMAT=JSON`, or a single `INSERT` / `UPDATE` / `DELETE` / `REPLACE` statement with `EXPLAIN FORMAT=JSON` (estimated, never executed), and sends it through the normal `/exec` route as the workspace's own `ws_<hex>` user. Refuses DDL, multi-statement scripts, and executable conditional comments.
+- **Diagram (`Diagram` tab):** Computes a layered SVG layout directly from `GET …/schema` with referenced tables on the left and crow's-foot markers on the referencing columns. Renders pure Vue SVG nodes with no `v-html` and updates automatically whenever the schema changes.
+- **Exercise links (`#q=2.…`):** Extends the fragment-only share link format with a task string and a salted SHA-256 fingerprint of the expected result set (4-decimal numeric normalization, `NULL` distinct from `''`, optional row-order hash). The lecturer's reference SQL is verified twice against `/exec` in the browser and never written into the link. Student runs are checked locally with Web Crypto; neither the task nor the verdict is sent to the server.
 
 ## Editor State in the Browser
 

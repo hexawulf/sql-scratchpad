@@ -1,35 +1,19 @@
 <script setup lang="ts">
 import {
-  computed,
   defineAsyncComponent,
   nextTick,
   onBeforeUnmount,
   onMounted,
   reactive,
   ref,
+  shallowRef,
   watch,
+  type Component,
 } from 'vue';
 import { Pane, Splitpanes } from 'splitpanes';
-import type {
-  DatasetMeta,
-  ExecResponse,
-  ImportMode,
-  ImportResponse,
-  SchemaTree as SchemaTreeData,
-  SessionSettings,
-  StatementResult,
-} from '@sql-scratchpad/shared';
-import { MariaDbAdapter, WorkspaceExpiredError } from './engines/mariadb';
-import type {
-  AppSettings,
-  EditorTab,
-  HistoryEntry,
-  IsolationLevel,
-  StatusLogEntry,
-} from './types/state';
+import type { ImportMode } from '@sql-scratchpad/shared';
+import type { AppSettings } from './types/state';
 import {
-  MAX_HISTORY_ENTRIES,
-  STORAGE_KEY,
   buildAutocommitSql,
   buildIsolationSql,
   buildOnlyFullGroupBySql,
@@ -37,489 +21,323 @@ import {
   buildStrictModeSql,
   createDefaultSettings,
   loadPersistedState,
-  savePersistedState,
 } from './utils/storage';
-import {
-  changesDatabase,
-  containsDdlStatement,
-  editorLines,
-  isQueryOnlyScript,
-  mayChangeDatabase,
-} from './utils/sql-statement';
-import {
-  formatApiErrorForUser,
-  formatDurationSeconds,
-  formatNoticeLine,
-  formatStatementStatusLines,
-} from './utils/status-format';
-import { MAX_IMPORT_BYTES, formatFileSize, openSqlFile, saveSqlFile } from './utils/sql-file';
-import { mergeWindows, type Shared } from './utils/window-sync';
-import type { SharedQuery } from './utils/share-link';
+import { formatNoticeLine } from './utils/status-format';
 import { syncSplitterAria } from './utils/splitter-aria';
+import { CHUNK_LOAD_ERROR, createLazyLoader, loadChunk } from './utils/lazy-load';
+import { buildTourTab } from './utils/tour';
+import { extractStatementAtCursor } from './utils/sql-statement';
 import SchemaTree from './components/SchemaTree.vue';
 import SqlEditor from './components/SqlEditor.vue';
-import ResultGrid from './components/ResultGrid.vue';
-import MessagesPanel, { type ImportSummaryRecord } from './components/MessagesPanel.vue';
-import StatusLog from './components/StatusLog.vue';
-import HistoryPanel from './components/HistoryPanel.vue';
 import TabBar from './components/TabBar.vue';
-import SettingsDrawer from './components/SettingsDrawer.vue';
-import AboutModal from './components/AboutModal.vue';
-import ImportModal from './components/ImportModal.vue';
-import MobileMenu, { type ActionGroup, type AppAction } from './components/MobileMenu.vue';
+import AppToolbar from './components/AppToolbar.vue';
+import AppBanners from './components/AppBanners.vue';
+import ResultPane from './components/ResultPane.vue';
+import StatusPane from './components/StatusPane.vue';
 import SchemaDrawer from './components/SchemaDrawer.vue';
-import { MAX_OPEN_IN_EDITOR_BYTES, useImportDialog } from './composables/use-import-dialog';
-import { useWindowSync } from './composables/use-window-sync';
+import { useAppMenus } from './composables/use-app-menus';
+import { useImportDialog } from './composables/use-import-dialog';
+import { useWorkspace } from './composables/use-workspace';
+import { useSharedQuery } from './composables/use-shared-query';
+import { useExplain } from './composables/use-explain';
+import { useExercise } from './composables/use-exercise';
+import {
+  DEFAULT_STARTER_SQL,
+  SAMPLE_SQL,
+  makeTabId,
+  touchTab,
+  useTabs,
+} from './composables/use-tabs';
 
-const loadShare = () => import('./components/share');
+const loadShare = createLazyLoader(() => import('./components/share'));
+const loadAbout = createLazyLoader(() => import('./components/AboutModal.vue'));
+const loadSettings = createLazyLoader(() => import('./components/SettingsDrawer.vue'));
+const loadImport = createLazyLoader(() => import('./components/ImportModal.vue'));
+const loadConfirmDelete = createLazyLoader(() => import('./components/ConfirmDeleteModal.vue'));
+const loadDiagram = createLazyLoader(() => import('./components/diagram'));
+const loadCellViewer = createLazyLoader(() => import('./components/CellViewerModal.vue'));
+const diagramComponent = shallowRef<Component | null>(null);
+const inspectedCell = ref<{ columnName: string; columnType: string; value: unknown } | null>(null);
+
 const ShareModal = defineAsyncComponent(async () => (await loadShare()).ShareModal);
 const SharedQueryModal = defineAsyncComponent(async () => (await loadShare()).SharedQueryModal);
-
-function makeTabId(): string {
-  return `tab-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
-}
-
-const persisted = loadPersistedState();
-
-const adapter = new MariaDbAdapter({
-  initialWsId: persisted?.wsId ?? null,
+const AboutModal = defineAsyncComponent(loadAbout);
+const SettingsDrawer = defineAsyncComponent(loadSettings);
+const ImportModal = defineAsyncComponent(loadImport);
+const ConfirmDeleteModal = defineAsyncComponent(loadConfirmDelete);
+const CellViewerModal = defineAsyncComponent(loadCellViewer);
+const loadDidYouMean = createLazyLoader(() => import('./utils/did-you-mean'));
+const HistoryPanel = defineAsyncComponent({
+  loader: () => import('./components/HistoryPanel.vue'),
+  onError: (_err, _retry, fail) => {
+    reportLoadError(CHUNK_LOAD_ERROR);
+    fail();
+  },
 });
 
-const DEFAULT_STARTER_SQL = '-- Pick a dataset or import your own .sql file to get started\n';
-const SAMPLE_SQL = '-- Explore the Sample: Library dataset\nSELECT * FROM Books;\n';
-
-const datasets = ref<DatasetMeta[]>([]);
-const currentDataset = ref<string>(persisted?.dataset ?? 'empty');
-const wsId = ref<string | null>(persisted?.wsId ?? null);
-const schema = ref<SchemaTreeData | null>(null);
-const schemaLoading = ref(false);
-const showWelcome = ref<boolean>(!persisted);
-const dbChanged = ref(persisted?.dbChanged ?? false);
-
+const persisted = loadPersistedState();
+const startsWithShareHash = typeof window !== 'undefined' && window.location.hash.startsWith('#q=');
+const firstVisitDefault = !persisted && !startsWithShareHash;
 const settings = reactive<AppSettings>(persisted?.settings ?? createDefaultSettings());
 
-const initialTabs: EditorTab[] =
-  persisted && persisted.tabs.length > 0
-    ? persisted.tabs
-    : [
-        {
-          id: 'tab-1', // the same in a second window that opens before the first one saves
-          title: 'query_1.sql',
-          sql: DEFAULT_STARTER_SQL,
-          cursor: 0,
-          edited: 0,
-        },
-      ];
+const {
+  tabs,
+  activeTabId,
+  activeTab,
+  historyEntries,
+  editorTab,
+  openTab,
+  loadHistory,
+  openPreviewTab,
+  addTab,
+  closeTab,
+  renameTab,
+  openLocalFile,
+  saveLocalFile,
+} = useTabs(persisted);
 
-const tabs = ref<EditorTab[]>(initialTabs);
-const activeTabId = ref<string>(
-  persisted?.activeTab && initialTabs.some((t) => t.id === persisted.activeTab)
-    ? persisted.activeTab
-    : initialTabs[0]!.id,
-);
-
-const historyEntries = ref<HistoryEntry[]>(persisted?.history ?? []);
-const statusEntries = ref<StatusLogEntry[]>([]);
-let nextStatusId = 1;
-
-const editorTab = ref<'query' | 'history'>('query');
-const resultTab = ref<'grid' | 'messages'>('grid');
+const resultTab = ref<'grid' | 'messages' | 'plan'>('grid');
 const settingsOpen = ref(false);
 const aboutOpen = ref(false);
+const importModalLoaded = ref(false);
 
-// --- Mobile layout (< 768 px) state ---
 const isMobile = ref(false);
 const schemaDrawerOpen = ref(false);
-const statusLogExpanded = ref(false);
-const schemaBtnRef = ref<HTMLButtonElement | null>(null);
 let mobileMediaQuery: MediaQueryList | null = null;
 const handleMobileMediaChange = (e: MediaQueryListEvent | MediaQueryList): void => {
   isMobile.value = e.matches;
   if (!e.matches) schemaDrawerOpen.value = false;
 };
 
-const importing = ref(false);
-const exporting = ref(false);
-const lastImportSummary = ref<ImportSummaryRecord | null>(null);
-
-const shareOpen = ref(false);
-const sharedQuery = ref<SharedQuery | null>(null);
-const openingShared = ref(false);
-const sharedCount = ref(0);
-/** Another link came while the dialog was open. */
-const sharedReplaced = ref(false);
-const sharedError = ref<string | null>(null);
-
-const running = ref(false);
-const txOpen = ref(false);
-const errorLine = ref<number | null>(null);
-const bannerNotice = ref<string | null>(null);
-const errorBanner = ref<string | null>(null);
-const workspaceError = ref<string | null>(null);
-const maintenanceMode = ref(false);
-let bootstrapPromise: Promise<void> | null = null;
-
-const lastResults = ref<StatementResult[]>([]);
-const selectedResultIdx = ref<number>(0);
-
 const editorRef = ref<InstanceType<typeof SqlEditor> | null>(null);
-
-const activeTab = computed<EditorTab>(() => {
-  return tabs.value.find((t) => t.id === activeTabId.value) ?? tabs.value[0]!;
-});
-
-const rowResultSets = computed(() =>
-  lastResults.value.map((res, idx) => ({ res, idx })).filter((item) => item.res.kind === 'rows'),
-);
-
-const activeResult = computed<StatementResult | null>(() => {
-  const matched = rowResultSets.value.find((item) => item.idx === selectedResultIdx.value);
-  return (matched ?? rowResultSets.value.at(-1))?.res ?? null;
-});
-
-function pushStatus(entry: Omit<StatusLogEntry, 'id'>): void {
-  statusEntries.value.push({ id: nextStatusId++, ...entry });
-}
-
-function applyTheme(theme: 'light' | 'dark'): void {
-  if (typeof document !== 'undefined') {
-    document.documentElement.dataset.theme = theme;
-  }
-}
+const toolbarRef = ref<InstanceType<typeof AppToolbar> | null>(null);
 
 watch(
   () => settings.theme,
-  (theme) => applyTheme(theme),
+  (theme) => {
+    if (typeof document !== 'undefined') document.documentElement.dataset.theme = theme;
+  },
   { immediate: true },
 );
 
-const { noteDatabase, noteTyped, noteClosed, clearHistory } = useWindowSync(
-  persisted,
-  { wsId, currentDataset, dbChanged, txOpen, running, tabs, activeTabId, historyEntries, settings },
-  {
-    ready: waitForBootstrap,
-    makeTabId,
-    renameShownTab: (id) => editorRef.value?.renameShownTab(id),
-    refreshSchema: () => void refreshSchema(false),
-    changeWorkspace: (id) => {
-      adapter.leaveWithBeacon();
-      adapter.attach(id);
-    },
+watch(
+  () => settings.textSize ?? 'normal',
+  (size) => {
+    if (typeof document !== 'undefined') document.documentElement.dataset.textSize = size;
   },
+  { immediate: true },
 );
 
-async function waitForBootstrap(): Promise<void> {
-  if (bootstrapPromise) {
-    await bootstrapPromise;
-  }
-}
-
-function surfaceApiError(
-  prefix: string,
-  err: unknown,
-  options: { workspaceFailed?: boolean } = {},
-): string {
-  const { message, isRateLimitOrCapacity } = formatApiErrorForUser(err);
-  pushStatus(formatNoticeLine(`${prefix}: ${message}`, 'error'));
-  if (isRateLimitOrCapacity) {
-    errorBanner.value = message;
-  }
-  if (options.workspaceFailed || (!schema.value && isRateLimitOrCapacity)) {
-    workspaceError.value = message;
-  }
-  return message;
-}
-
-async function openWorkspace(dataset: string): Promise<void> {
-  await adapter.open(dataset);
-  const opened = { wsId: adapter.getWorkspaceId(), dataset, dbChanged: false, txOpen: false };
-  noteDatabase(opened, true);
-}
-
-async function recreateWorkspaceWithNotice(datasetId = currentDataset.value): Promise<void> {
-  await openWorkspace(datasetId);
-  workspaceError.value = null;
-  errorBanner.value = null;
-  const msg = `Workspace expired — fresh copy of ${datasetId} loaded`;
-  bannerNotice.value = msg;
-  pushStatus(formatNoticeLine(msg, 'notice'));
-  await refreshSchema(false);
-}
-
-async function recreateOrReport(): Promise<void> {
-  try {
-    await recreateWorkspaceWithNotice();
-  } catch (err) {
-    surfaceApiError('Workspace creation failed', err, { workspaceFailed: true });
-  }
-}
-
-/** Runs a call again in a fresh workspace if the old one has expired. */
-async function orRecreate<T>(call: () => Promise<T>, datasetId?: string): Promise<T> {
-  try {
-    return await call();
-  } catch (err) {
-    if (!(err instanceof WorkspaceExpiredError)) throw err;
-    await recreateWorkspaceWithNotice(datasetId);
-    return call();
-  }
-}
-
-async function refreshSchema(allowAutoRecreate = true, waitBootstrap = false): Promise<void> {
-  if (waitBootstrap) {
-    await waitForBootstrap();
-  }
-  schemaLoading.value = true;
-  try {
-    schema.value = await adapter.schema();
-    workspaceError.value = null;
-  } catch (err) {
-    if (err instanceof WorkspaceExpiredError && allowAutoRecreate) return recreateOrReport();
-    schema.value = null; // The tree on the screen may be from before a reset.
-    surfaceApiError('Failed to load schema', err, { workspaceFailed: true });
-  } finally {
-    schemaLoading.value = false;
-  }
-}
-
-async function bootstrap(): Promise<void> {
-  try {
-    const health = await adapter.fetchHealth();
-    if (health.status === 'maintenance') {
-      maintenanceMode.value = true;
-      const maintMsg = 'SQL Scratchpad is currently in maintenance mode. Please try again shortly.';
-      workspaceError.value = maintMsg;
-      pushStatus(formatNoticeLine(maintMsg, 'error'));
-      return;
+const workspace = useWorkspace({
+  persisted,
+  firstVisitDefault,
+  onFirstVisitDataset: (datasetId) => {
+    const tour = buildTourTab(datasetId);
+    const first = tabs.value[0];
+    if (tour && first && first.edited === 0 && first.sql === DEFAULT_STARTER_SQL) {
+      first.title = tour.title;
+      first.sql = tour.sql;
+      first.cursor = tour.cursor;
     }
-  } catch {
-    // Health check failure falls through to normal dataset/workspace error handling
+  },
+  settings,
+  tabs,
+  activeTabId,
+  historyEntries,
+  resultTab,
+  makeTabId,
+  renameShownTab: (id) => editorRef.value?.renameShownTab(id),
+});
+
+const {
+  adapter,
+  datasets,
+  currentDataset,
+  schema,
+  schemaLoading,
+  showWelcome,
+  dbChanged,
+  dbEdited,
+  statusEntries,
+  importing,
+  exporting,
+  lastImportSummary,
+  running,
+  txOpen,
+  errorLine,
+  bannerNotice,
+  errorBanner,
+  workspaceError,
+  maintenanceMode,
+  lastResults,
+  selectedResultIdx,
+  resetGeneration,
+  rowResultSets,
+  activeResult,
+  pushStatus,
+  waitForBootstrap,
+  startBootstrap,
+  refreshSchema,
+  executeSql,
+  handleStopClick,
+  importScript,
+  handleExport,
+  resetWorkspaceTo,
+  datasetTitle,
+  exportForShare,
+  noteDatabase,
+  noteTyped,
+  noteClosed,
+  clearHistory,
+} = workspace;
+
+interface PendingDeleteAction {
+  onConfirm: () => Promise<void>;
+  onCancel?: () => void;
+}
+const pendingDelete = ref<PendingDeleteAction | null>(null);
+const confirmExported = ref(false);
+
+async function confirmOrRun(onConfirm: () => Promise<void>, onCancel?: () => void): Promise<void> {
+  if (!dbChanged.value) {
+    void onConfirm();
+    return;
   }
-
-  try {
-    datasets.value = await adapter.fetchDatasets();
-    if (datasets.value.length > 0 && !datasets.value.some((d) => d.id === currentDataset.value)) {
-      currentDataset.value = datasets.value.some((d) => d.id === 'empty')
-        ? 'empty'
-        : datasets.value[0]!.id;
-    }
-  } catch (err) {
-    surfaceApiError('Failed to load datasets', err);
+  const loaded = await loadChunk(loadConfirmDelete, reportLoadError);
+  if (!loaded) {
+    onCancel?.();
+    return;
   }
-
-  if (wsId.value) {
-    adapter.attach(wsId.value);
-    try {
-      schemaLoading.value = true;
-      schema.value = await adapter.schema();
-      txOpen.value = schema.value.txOpen;
-      schemaLoading.value = false;
-      workspaceError.value = null;
-      errorBanner.value = null;
-      pushStatus(formatNoticeLine(`Connected to workspace ${schema.value.database}.`, 'notice'));
-      return;
-    } catch (err) {
-      schemaLoading.value = false;
-      if (err instanceof WorkspaceExpiredError) return recreateOrReport();
-      surfaceApiError('Reconnect error', err, { workspaceFailed: true });
-      return;
-    }
-  }
-
-  try {
-    await openWorkspace(currentDataset.value);
-    workspaceError.value = null;
-    errorBanner.value = null;
-    await refreshSchema(false);
-    pushStatus(
-      formatNoticeLine(
-        `Workspace ready (${schema.value?.database ?? currentDataset.value}).`,
-        'notice',
-      ),
-    );
-  } catch (err) {
-    surfaceApiError('Workspace creation failed', err, { workspaceFailed: true });
-  }
+  confirmExported.value = false;
+  pendingDelete.value = { onConfirm, ...(onCancel ? { onCancel } : {}) };
 }
 
-function currentSessionSettings(): SessionSettings {
-  const { safeUpdates, onlyFullGroupBy, strict, isolation, autocommit } = settings;
-  return { safeUpdates, onlyFullGroupBy, strict, isolation, autocommit };
+function handleCancelDelete(): void {
+  const action = pendingDelete.value;
+  pendingDelete.value = null;
+  confirmExported.value = false;
+  action?.onCancel?.();
 }
 
-async function executeSql(
-  sqlText: string,
-  options: { lineOffset?: number; recordHistory?: boolean; echoSqlInStatus?: boolean } = {},
-): Promise<ExecResponse | null> {
-  const trimmed = sqlText.trim();
-  if (!trimmed) return null;
-  await waitForBootstrap();
-  if (running.value) return null;
-
-  const lineOffset = options.lineOffset ?? 0;
-  const tabId = activeTabId.value;
-  running.value = true;
-  errorLine.value = null;
-
-  if (options.echoSqlInStatus) {
-    pushStatus(formatNoticeLine(`Session toggle: ${trimmed}`, 'notice'));
-  }
-
-  try {
-    if (!adapter.getWorkspaceId()) {
-      await openWorkspace(currentDataset.value);
-      await refreshSchema(false);
-    }
-
-    if (!dbChanged.value && mayChangeDatabase(trimmed)) noteDatabase({ dbChanged: true }, false);
-    const response = await orRecreate(() =>
-      adapter.exec({
-        sql: trimmed,
-        session: 'A',
-        stopOnError: settings.stopOnError,
-        settings: currentSessionSettings(),
-      }),
-    );
-
-    errorBanner.value = null;
-    workspaceError.value = null;
-
-    const changed = changesDatabase(response.results);
-    const tablesChanged = containsDdlStatement(response.results);
-    if (tablesChanged || (changed && !dbChanged.value) || txOpen.value !== response.txOpen) {
-      noteDatabase(
-        { txOpen: response.txOpen, ...(changed ? { dbChanged: true } : {}) },
-        tablesChanged,
-      );
-    }
-    lastResults.value = response.results;
-    lastImportSummary.value = null;
-    showWelcome.value = false;
-
-    if (response.sessionReplaced) {
-      const msg =
-        'New database session. Open transactions, temporary tables and @variables are gone.';
-      bannerNotice.value = msg;
-      pushStatus(formatNoticeLine(msg, 'warning'));
-    }
-
-    for (const res of response.results) {
-      for (const line of formatStatementStatusLines(res)) {
-        pushStatus(line);
-      }
-    }
-
-    const firstErr = response.results.find((r) => r.kind === 'error');
-    if (firstErr && activeTabId.value === tabId) {
-      errorLine.value = Math.max(1, firstErr.startLine + lineOffset);
-    }
-
-    const lastRowSet = rowResultSets.value.at(-1);
-    if (lastRowSet) {
-      selectedResultIdx.value = lastRowSet.idx;
-      resultTab.value = 'grid';
-    } else if (firstErr) {
-      resultTab.value = 'messages';
-    }
-
-    if (options.recordHistory !== false) {
-      const summary = summarizeResults(response.results);
-      const entry: HistoryEntry = {
-        ts: new Date().toISOString(),
-        engine: 'mariadb',
-        dataset: currentDataset.value,
-        sql: trimmed,
-        summary,
-      };
-      historyEntries.value = [entry, ...historyEntries.value].slice(0, MAX_HISTORY_ENTRIES);
-    }
-
-    if (tablesChanged) await refreshSchema(false);
-
-    return response;
-  } catch (err) {
-    surfaceApiError('Execution failed', err, { workspaceFailed: !schema.value });
-    return null;
-  } finally {
-    running.value = false;
-  }
+async function handleConfirmDelete(): Promise<void> {
+  const action = pendingDelete.value;
+  pendingDelete.value = null;
+  confirmExported.value = false;
+  if (action) await action.onConfirm();
 }
 
-function summarizeResults(results: StatementResult[]): string {
-  if (results.length === 0) return 'No statements';
-  const errors = results.filter((r) => r.kind === 'error').length;
-  if (errors > 0) {
-    return `${results.length} stmt(s), ${errors} error(s)`;
-  }
-  const last = results[results.length - 1]!;
-  if (last.kind === 'rows') {
-    return `${results.length} stmt(s), ${last.rowCount ?? last.rows?.length ?? 0} row(s)`;
-  }
-  return `${results.length} stmt(s), ${last.affectedRows ?? 0} affected`;
+async function handleConfirmExport(): Promise<void> {
+  const ok = await handleExport();
+  if (ok) confirmExported.value = true;
 }
 
-function handleRunScriptClick(): void {
-  const payload = editorRef.value?.getRunPayload() ?? { sql: activeTab.value.sql, lineOffset: 0 };
-  void executeSql(payload.sql, { lineOffset: payload.lineOffset });
+// If another window changes the database while the confirmation dialog is open, close it so the
+// user sees the new tables before deciding.
+watch(dbEdited, () => {
+  if (pendingDelete.value) handleCancelDelete();
+});
+
+function reportLoadError(message: string): void {
+  errorBanner.value = message;
+  pushStatus(formatNoticeLine(message, 'error'));
 }
 
-function handleRunStatementClick(): void {
-  const payload = editorRef.value?.getStatementPayload();
-  if (!payload) return;
-  void executeSql(payload.sql, { lineOffset: payload.startLine - 1 });
-}
+const { activePlan, planComponent, runExplain } = useExplain({
+  running,
+  activeTabId,
+  resetGeneration,
+  resultTab,
+  getPayload: () => editorRef.value?.getExplainPayload() ?? null,
+  executeSql,
+  reportError: reportLoadError,
+});
 
-async function handleStopClick(): Promise<void> {
-  if (!running.value) return;
-  try {
-    await adapter.kill('A');
-    pushStatus(formatNoticeLine('Sent KILL QUERY to session A.', 'warning'));
-  } catch (err) {
-    pushStatus(formatNoticeLine(`Stop failed: ${(err as Error).message}`, 'error'));
-  }
-}
-
-async function handleDatasetChange(newDataset: string): Promise<void> {
-  currentDataset.value = newDataset;
-  showWelcome.value = false;
-  await resetWorkspaceTo(newDataset);
-}
-
-async function handleWelcomePickEmpty(): Promise<void> {
-  showWelcome.value = false;
-  currentDataset.value = 'empty';
-  await resetWorkspaceTo('empty');
-}
-
-async function handleWelcomePickSample(): Promise<void> {
-  showWelcome.value = false;
-  currentDataset.value = 'sample-library';
-  if (activeTab.value.sql.trim() === '' || activeTab.value.sql === DEFAULT_STARTER_SQL) {
-    activeTab.value.sql = SAMPLE_SQL;
-    touch(activeTab.value);
-  }
-  await resetWorkspaceTo('sample-library');
-}
-
-function openTab(title: string, sql: string, origin?: EditorTab['origin']): void {
-  const tab: EditorTab = {
-    id: makeTabId(),
-    title,
-    sql: editorLines(sql),
-    cursor: 0,
-    edited: Date.now(),
-  };
-  if (origin) tab.origin = origin;
-  tabs.value.push(tab);
-  activeTabId.value = tab.id;
-  editorTab.value = 'query';
-}
-
-function openSqlInEditorTab(fileName: string, content: string): void {
-  openTab(fileName, content);
+function openSqlInEditorTab(fileName: string, content: string, exercise?: string): void {
+  openTab(fileName, content, undefined, exercise);
   showWelcome.value = false;
   pushStatus(formatNoticeLine(`Opened ${fileName}.`, 'notice'));
 }
+
+const exercise = useExercise({
+  loadShare,
+  datasets,
+  tabs,
+  activeTabId,
+  activeTab,
+  resetGeneration,
+  currentDataset,
+  reportLoadError,
+  importScript,
+  lastImportSummary,
+  resetWorkspaceTo,
+  noteDatabase,
+  confirmOrRun,
+});
+const {
+  exerciseBarComponent,
+  activeExercise,
+  activeVerdict,
+  canCheck: exerciseCanCheck,
+  beginTabRun,
+  finishTabRun,
+  clearTabVerdict,
+  handleExerciseRestart,
+} = exercise;
+
+async function runUserQuery(sql: string, lineOffset = 0): Promise<void> {
+  if (running.value) return;
+  const tabId = activeTabId.value;
+  const token = beginTabRun(tabId);
+  const res = await executeSql(sql, { lineOffset });
+  await finishTabRun(tabId, token, res);
+}
+
+async function runSolutionCheck(sql: string) {
+  await waitForBootstrap();
+  return adapter.exec({
+    sql,
+    session: 'A',
+    stopOnError: true,
+    settings: {
+      safeUpdates: settings.safeUpdates,
+      onlyFullGroupBy: settings.onlyFullGroupBy,
+      strict: settings.strict,
+      isolation: settings.isolation,
+      autocommit: settings.autocommit,
+    },
+  });
+}
+
+const shared = useSharedQuery({
+  loadShare,
+  datasets,
+  currentDataset,
+  dbChanged,
+  schema,
+  running,
+  lastImportSummary,
+  errorBanner,
+  waitForBootstrap,
+  pushStatus,
+  importScript,
+  resetWorkspaceTo,
+  noteDatabase,
+  openSqlInEditorTab,
+  reportLoadError,
+});
+
+const {
+  shareOpen,
+  sharedQuery,
+  openingShared,
+  sharedCount,
+  sharedReplaced,
+  sharedError,
+  sharedEffect,
+  handleShare,
+  readSharedLink,
+  handleOpenShared,
+} = shared;
 
 const importDialog = useImportDialog({
   running,
@@ -530,327 +348,141 @@ const importDialog = useImportDialog({
 });
 const { input: importInput, file: importFile } = importDialog;
 
-/** Returns the message if the script could not be sent. Errors in the script are in Messages. */
-async function importScript(
-  name: string,
-  sqlText: string,
-  mode: ImportMode,
-): Promise<string | null> {
-  importing.value = true;
-  running.value = true;
-  errorLine.value = null;
-
-  try {
-    const targetDataset = mode === 'fresh' ? 'empty' : currentDataset.value;
-    if (!adapter.getWorkspaceId()) {
-      await openWorkspace(targetDataset);
-    }
-    const response = await orRecreate(
-      () => adapter.importSql({ sql: sqlText, mode }),
-      targetDataset,
-    );
-
-    errorBanner.value = null;
-    workspaceError.value = null;
-
-    const sqlBytes = new TextEncoder().encode(sqlText).length;
-    lastResults.value = [];
-    lastImportSummary.value = {
-      fileName: name,
-      response,
-      ...(!response.ok && sqlBytes <= MAX_OPEN_IN_EDITOR_BYTES ? { sqlText } : {}),
-    };
-    showWelcome.value = false;
-    resultTab.value = 'messages';
-    // A script that is not allowed is refused before anything happens.
-    const refused = response.error?.code === 'PLAYGROUND_DENIED' && response.statementsRun === 0;
-    if (!refused) {
-      noteDatabase({ dbChanged: true, ...(mode === 'fresh' ? { dataset: 'empty' } : {}) }, true);
-    }
-
-    const dur = formatDurationSeconds(response.durationMs);
-    const tablesNote =
-      response.tablesCreated.length > 0
-        ? ` Tables created: ${response.tablesCreated.join(', ')}.`
-        : '';
-
-    if (response.ok) {
-      pushStatus(
-        formatNoticeLine(
-          `Imported ${name} (${mode}) in ${dur} second(s): ${response.statementsOk} OK, ${response.skippedCount} skipped, ${response.rewrittenCount} rewritten, ${response.warningsCount} warning(s).${tablesNote}`,
-          'notice',
-        ),
-      );
-    } else if (response.error) {
-      const errCode =
-        response.error.errno !== undefined ? `ERROR ${response.error.errno}` : response.error.code;
-      const sqlState = response.error.sqlState ? ` (${response.error.sqlState})` : '';
-      pushStatus(
-        formatNoticeLine(
-          `Import ${name} stopped at stmt #${response.error.index + 1} (line ${response.error.startLine}): ${errCode}${sqlState}: ${response.error.message}`,
-          'error',
-        ),
-      );
-      if (response.error.hint) {
-        pushStatus(formatNoticeLine(response.error.hint, 'notice'));
-      }
-      if (response.note) {
-        pushStatus(formatNoticeLine(response.note, 'warning'));
-      }
-    }
-
-    await refreshSchema(false);
-    noteDatabase({ txOpen: schema.value?.txOpen ?? false }, false);
-    return null;
-  } catch (err) {
-    return surfaceApiError(`Import failed (${name})`, err, {
-      workspaceFailed: !schema.value,
-    });
-  } finally {
-    importing.value = false;
-    running.value = false;
-  }
-}
-
-async function handleExport(): Promise<void> {
-  await waitForBootstrap();
-  if (exporting.value) return;
-  exporting.value = true;
-  bannerNotice.value = null;
-  try {
-    const file = await adapter.exportSql();
-    const now = new Date();
-    const day = [now.getFullYear(), now.getMonth() + 1, now.getDate()]
-      .map((n) => String(n).padStart(2, '0'))
-      .join('-');
-    const name = `${currentDataset.value}-${day}.sql`;
-    if (!(await saveSqlFile(name, file))) return;
-
-    pushStatus(formatNoticeLine(`Exported ${name} (${formatFileSize(file.size)}).`, 'notice'));
-    const notes: string[] = [];
-    if (txOpen.value) {
-      notes.push('A transaction is open: uncommitted changes are not included in the export.');
-    }
-    if (file.size > MAX_IMPORT_BYTES) {
-      notes.push(
-        `The exported file is larger than the import limit of this site (${MAX_IMPORT_BYTES / 1024 / 1024} MB).`,
-      );
-    }
-    if (notes.length > 0) {
-      bannerNotice.value = notes.join(' ');
-      for (const note of notes) pushStatus(formatNoticeLine(note, 'warning'));
-    }
-  } catch (err) {
-    errorBanner.value = `Export failed: ${surfaceApiError('Export failed', err)}`;
-  } finally {
-    exporting.value = false;
-  }
-}
-
-async function resetWorkspaceTo(datasetId: string): Promise<boolean> {
-  await waitForBootstrap();
-  if (running.value) return false;
-  running.value = true;
-  errorLine.value = null;
-  try {
-    try {
-      await adapter.reset(datasetId); // Without a workspace this is a WorkspaceExpiredError too.
-    } catch (err) {
-      if (!(err instanceof WorkspaceExpiredError)) throw err;
-      await openWorkspace(datasetId);
-    }
-    errorBanner.value = null;
-    workspaceError.value = null;
-    noteDatabase({ dataset: datasetId, dbChanged: false, txOpen: false }, true);
-    lastResults.value = [];
-    lastImportSummary.value = null;
-    await refreshSchema(false);
-    pushStatus(formatNoticeLine(`Database reset to dataset "${datasetId}".`, 'notice'));
-    return true;
-  } catch (err) {
-    surfaceApiError('Reset failed', err, { workspaceFailed: !schema.value });
-    return false;
-  } finally {
-    running.value = false;
-  }
-}
-
-function datasetTitle(id: string): string {
-  return datasets.value.find((d) => d.id === id)?.title ?? id;
-}
-
-async function exportForShare(): Promise<string> {
-  await waitForBootstrap();
-  return (await adapter.exportSql()).text();
-}
-
-/** Fails when the page is older than the last deploy, or without a network. */
-async function needShare(): Promise<Awaited<ReturnType<typeof loadShare>> | null> {
-  try {
-    return await loadShare();
-  } catch {
-    errorBanner.value = 'Sharing could not be loaded. Reload the page and try again.';
-    return null;
-  }
-}
-
-async function handleShare(): Promise<void> {
-  shareOpen.value = (await needShare()) !== null;
-}
-
-/** Takes a shared query out of the address bar, so that a reload does not ask again. */
-async function readSharedLink(): Promise<void> {
-  if (!window.location.hash.startsWith('#q=') || openingShared.value) return; // read afterwards
-  await waitForBootstrap();
-  const share = await needShare();
-  const { hash, pathname, search } = window.location;
-  // It is still there for a reload, or read already.
-  if (!share || !hash.startsWith('#q=') || openingShared.value) return;
-  window.history.replaceState(window.history.state, '', pathname + search);
-  try {
-    const query = await share.readShareFragment(
-      hash,
-      datasets.value.map((d) => d.id),
-    );
-    sharedReplaced.value = sharedQuery.value !== null;
-    sharedError.value = null;
-    sharedQuery.value = query;
-    sharedCount.value += 1;
-  } catch (err) {
-    const msg =
-      err instanceof share.ShareLinkError ? err.message : 'This shared link cannot be opened.';
-    errorBanner.value = msg;
-    pushStatus(formatNoticeLine(msg, 'error'));
-  }
-}
-
-const sharedEffect = computed(() => {
-  const query = sharedQuery.value;
-  const replaces = query?.setup !== undefined || query?.dataset !== currentDataset.value;
-  if (!replaces) return 'none';
-  if (dbChanged.value) return 'loses-work';
-  if (currentDataset.value !== 'empty') return 'replaces';
-  return schema.value?.tables.length ? 'loses-work' : 'none';
+watch(importFile, async (next) => {
+  if (!next || importModalLoaded.value) return;
+  const loaded = await loadChunk(loadImport, reportLoadError);
+  if (loaded) importModalLoaded.value = true;
+  else importDialog.close();
 });
 
-async function handleOpenShared(): Promise<void> {
-  const query = sharedQuery.value;
-  if (!query || openingShared.value || running.value) return;
-  openingShared.value = true;
-  sharedError.value = null;
-  try {
-    if (query.setup !== undefined) {
-      sharedError.value = await importScript('shared tables', query.setup, 'fresh');
-      if (sharedError.value !== null) return;
-      if (lastImportSummary.value?.response.ok === false) {
-        errorBanner.value = 'The shared tables were not loaded completely. See Messages.';
-      }
-      noteDatabase({ dataset: query.dataset }, false);
-    } else if (query.dataset !== currentDataset.value) {
-      if (!(await resetWorkspaceTo(query.dataset))) {
-        sharedError.value = 'The dataset could not be loaded. Try again.';
-        return;
-      }
-    }
-    openSqlInEditorTab(query.title.trim() || 'shared.sql', query.sql);
-    if (sharedQuery.value === query) sharedQuery.value = null;
-  } finally {
-    openingShared.value = false;
-    void readSharedLink();
+async function handleOpenAbout(): Promise<void> {
+  aboutOpen.value = (await loadChunk(loadAbout, reportLoadError)) !== null;
+}
+
+async function handleOpenSettings(): Promise<void> {
+  settingsOpen.value = (await loadChunk(loadSettings, reportLoadError)) !== null;
+}
+
+function handleRunScriptClick(): void {
+  const payload = editorRef.value?.getRunPayload() ?? { sql: activeTab.value.sql, lineOffset: 0 };
+  void runUserQuery(payload.sql, payload.lineOffset);
+}
+
+function handleRunStatementClick(): void {
+  const payload = editorRef.value?.getStatementPayload();
+  if (payload) void runUserQuery(payload.sql, payload.startLine - 1);
+}
+
+async function handleDatasetChange(newDataset: string): Promise<void> {
+  confirmOrRun(
+    async () => {
+      currentDataset.value = newDataset;
+      showWelcome.value = false;
+      await resetWorkspaceTo(newDataset);
+    },
+    () => toolbarRef.value?.syncDatasetSelect(currentDataset.value),
+  );
+}
+
+async function handleWelcomeRunFirst(): Promise<void> {
+  showWelcome.value = false;
+  const payload =
+    editorRef.value?.getStatementPayload() ??
+    extractStatementAtCursor(activeTab.value.sql, activeTab.value.cursor);
+  if (payload) {
+    await executeSql(payload.sql, { lineOffset: payload.startLine - 1 });
+  } else {
+    handleRunScriptClick();
   }
+}
+
+async function handleWelcomePickEmpty(): Promise<void> {
+  confirmOrRun(async () => {
+    showWelcome.value = false;
+    currentDataset.value = 'empty';
+    await resetWorkspaceTo('empty');
+  });
+}
+
+async function handleWelcomePickSample(): Promise<void> {
+  confirmOrRun(async () => {
+    showWelcome.value = false;
+    currentDataset.value = 'sample-library';
+    // Replace the tour or an empty tab, but never text that the user typed.
+    const cur = activeTab.value.sql.trim();
+    const untouchedTour = datasets.value.some((d) => buildTourTab(d.id)?.sql.trim() === cur);
+    if (cur === '' || cur === DEFAULT_STARTER_SQL.trim() || untouchedTour) {
+      activeTab.value.sql = SAMPLE_SQL;
+      touchTab(activeTab.value);
+    }
+    await resetWorkspaceTo('sample-library');
+  });
+}
+
+function handleImportConfirm(mode: ImportMode): void {
+  if (mode === 'fresh' && dbChanged.value) {
+    const file = importFile.value;
+    if (!file) return;
+    importDialog.close();
+    confirmOrRun(async () => {
+      try {
+        const text = await file.text();
+        await importScript(file.name, text, 'fresh');
+      } catch (err) {
+        reportLoadError((err as Error).message || `Failed to read ${file.name}`);
+      }
+    });
+    return;
+  }
+  void importDialog.confirm(mode);
 }
 
 function handleUpdateSql(nextSql: string): void {
   activeTab.value.sql = nextSql;
   delete activeTab.value.origin;
-  touch(activeTab.value);
+  touchTab(activeTab.value);
   noteTyped(activeTabId.value);
-  if (errorLine.value !== null) {
-    errorLine.value = null;
-  }
+  if (errorLine.value !== null) errorLine.value = null;
 }
 
-function handleUpdateCursor(offset: number): void {
-  activeTab.value.cursor = offset;
+function handleOpenDiagram(): void {
+  void loadChunk(loadDiagram, reportLoadError).then((mod) => {
+    if (!mod) return;
+    diagramComponent.value = mod.SchemaDiagram;
+    editorTab.value = 'diagram';
+  });
 }
 
-function handleAddTab(): void {
-  openTab(`query_${tabs.value.length + 1}.sql`, '');
+function handleInspectCell(payload: {
+  columnName: string;
+  columnType: string;
+  value: unknown;
+}): void {
+  void loadChunk(loadCellViewer, reportLoadError).then((mod) => {
+    if (mod) inspectedCell.value = payload;
+  });
 }
 
-function handleCloseTab(id: string): void {
-  if (tabs.value.length <= 1) return;
-  const idx = tabs.value.findIndex((t) => t.id === id);
-  if (idx === -1) return;
-  tabs.value.splice(idx, 1);
-  noteClosed(id);
-  if (activeTabId.value === id) {
-    activeTabId.value = tabs.value[Math.max(0, idx - 1)]!.id;
-  }
-}
-
-function handleRenameTab(id: string, title: string): void {
-  const target = tabs.value.find((t) => t.id === id);
-  if (!target) return;
-  target.title = title;
-  touch(target);
-  delete target.origin;
-}
-
-function touch(tab: EditorTab): void {
-  tab.edited = Math.max(Date.now(), tab.edited + 1);
-}
-
-/** The visitor has written nothing in this tab, so the app may put another text in it. */
-function isUnchanged(tab: EditorTab): boolean {
-  return (
-    tab.origin !== undefined ||
-    ['', DEFAULT_STARTER_SQL.trim(), SAMPLE_SQL.trim()].includes(tab.sql.trim())
-  );
-}
-
-function handleLoadHistory(entry: HistoryEntry): void {
-  const tab = activeTab.value;
-  if (!isUnchanged(tab)) {
-    openTab(`query_${tabs.value.length + 1}.sql`, entry.sql, 'history');
+async function handleApplySuggestion(
+  typo: string,
+  suggestion: string,
+  statement: string,
+): Promise<void> {
+  const mod = await loadChunk(loadDidYouMean, reportLoadError);
+  if (!mod) return;
+  const { sql } = activeTab.value;
+  const nextSql = mod.replaceTypoInStatement(sql, statement, typo, suggestion);
+  if (nextSql === null) {
+    reportLoadError('This tab does not have the query with the wrong name. Open its tab first.');
     return;
   }
-  if (tab.origin === 'preview') tab.title = `query_${tabs.value.indexOf(tab) + 1}.sql`;
-  tab.sql = entry.sql;
-  tab.cursor = 0;
-  tab.origin = 'history';
-  touch(tab);
+  handleUpdateSql(nextSql);
   editorTab.value = 'query';
 }
 
 function handlePreviewTable(tableName: string): void {
   if (running.value) return;
-  const sqlText = `SELECT * FROM \`${tableName.replace(/`/g, '``')}\`;`;
-  const tab = tabs.value.find((t) => t.origin === 'preview');
-  if (tab) {
-    tab.title = `${tableName}.sql`;
-    tab.sql = sqlText;
-    touch(tab);
-    tab.cursor = 0;
-    activeTabId.value = tab.id;
-    editorTab.value = 'query';
-  } else {
-    openTab(`${tableName}.sql`, sqlText, 'preview');
-  }
-  void executeSql(sqlText);
-}
-
-async function handleOpenFile(): Promise<void> {
-  const file = await openSqlFile();
-  if (!file) return;
-  openSqlInEditorTab(file.name, file.content);
-}
-
-async function handleSaveFile(): Promise<void> {
-  const ok = await saveSqlFile(activeTab.value.title, activeTab.value.sql);
-  if (ok) {
-    pushStatus(formatNoticeLine(`Saved ${activeTab.value.title}.`, 'notice'));
-  }
+  void executeSql(openPreviewTab(tableName));
 }
 
 async function applySessionToggle(sqlText: string, change: Partial<AppSettings>): Promise<void> {
@@ -858,92 +490,24 @@ async function applySessionToggle(sqlText: string, change: Partial<AppSettings>)
   if (res && !res.results.some((r) => r.kind === 'error')) Object.assign(settings, change);
 }
 
-const formatAction: AppAction = {
-  id: 'format',
-  label: 'Format',
-  title: 'Format SQL (Ctrl+Shift+F)',
-  run: () => editorRef.value?.formatDocument(),
-};
-
-/** For the toolbar and for the menu of a phone. */
-const actionGroups = computed<ActionGroup[]>(() => {
-  const dark = settings.theme === 'dark';
-  return [
-    {
-      id: 'query',
-      label: 'Query',
-      actions: [
-        { id: 'open', label: 'Open', title: 'Open .sql file in editor tab', run: handleOpenFile },
-        { id: 'save', label: 'Save', title: 'Save .sql file', run: handleSaveFile },
-        {
-          id: 'share',
-          label: 'Share',
-          title: 'Make a link to this query',
-          disabled: !activeTab.value.sql.trim(),
-          run: handleShare,
-        },
-      ],
-    },
-    {
-      id: 'database',
-      label: 'Database',
-      actions: [
-        {
-          id: 'import',
-          label: 'Import .sql…',
-          title: 'Import .sql file into workspace database',
-          disabled: running.value || importing.value,
-          run: importDialog.pick,
-        },
-        {
-          id: 'export',
-          label: exporting.value ? 'Exporting…' : 'Export .sql',
-          title: 'Download the whole workspace database as a .sql file',
-          disabled: exporting.value || importing.value,
-          run: handleExport,
-        },
-        {
-          id: 'reset',
-          label: '↺ Reset DB',
-          menuLabel: 'Reset DB',
-          title: 'Reset workspace database',
-          disabled: running.value,
-          run: () => resetWorkspaceTo(currentDataset.value),
-        },
-      ],
-    },
-    {
-      id: 'app',
-      actions: [
-        {
-          id: 'theme',
-          label: dark ? '☀ Light' : '☾ Dark',
-          menuLabel: dark ? '☀ Light theme' : '☾ Dark theme',
-          title: 'Toggle light/dark theme',
-          run: () => (settings.theme = dark ? 'light' : 'dark'),
-        },
-        {
-          id: 'settings',
-          label: '⚙ Session',
-          title: 'Session settings',
-          run: () => (settingsOpen.value = true),
-        },
-        {
-          id: 'about',
-          label: 'About',
-          title: 'About SQL Scratchpad',
-          run: () => (aboutOpen.value = true),
-        },
-      ],
-    },
-  ];
+const { formatAction, topMobileActions, fileMenuGroups, mobileMenuGroups } = useAppMenus({
+  running,
+  importing,
+  exporting,
+  theme: () => settings.theme,
+  shareDisabled: () => !activeTab.value.sql.trim(),
+  onFormat: () => editorRef.value?.formatDocument(),
+  onExplain: runExplain,
+  onOpenLocal: () => openLocalFile(openSqlInEditorTab),
+  onSaveLocal: () => saveLocalFile(pushStatus),
+  onImportPick: importDialog.pick,
+  onExport: handleExport,
+  onReset: () => confirmOrRun(() => resetWorkspaceTo(currentDataset.value).then(() => {})),
+  onShare: handleShare,
+  onToggleTheme: () => (settings.theme = settings.theme === 'dark' ? 'light' : 'dark'),
+  onOpenSettings: handleOpenSettings,
+  onOpenAbout: handleOpenAbout,
 });
-
-function formatResultLabel(res: StatementResult, pos: number, total: number): string {
-  const firstLine = res.sql.replace(/\s+/g, ' ').trim();
-  const snippet = firstLine.length > 42 ? `${firstLine.slice(0, 42)}…` : firstLine;
-  return `Result ${pos + 1} of ${total} · ${snippet}`;
-}
 
 function handlePageHide(event: PageTransitionEvent): void {
   if (!event.persisted) adapter.leaveWithBeacon();
@@ -951,15 +515,14 @@ function handlePageHide(event: PageTransitionEvent): void {
 
 function syncPaneAria(): void {
   void nextTick(() => {
-    if (typeof document !== 'undefined') {
+    if (typeof document !== 'undefined')
       syncSplitterAria(document.querySelector('.workspace-area'));
-    }
   });
 }
 
 function closeSchemaDrawer(): void {
   schemaDrawerOpen.value = false;
-  void nextTick(() => schemaBtnRef.value?.focus());
+  void nextTick(() => toolbarRef.value?.focusSchemaBtn());
 }
 
 onMounted(() => {
@@ -973,9 +536,7 @@ onMounted(() => {
       mobileMediaQuery.addEventListener('change', handleMobileMediaChange);
     }
   }
-  bootstrapPromise = bootstrap().finally(() => {
-    bootstrapPromise = null;
-  });
+  startBootstrap();
   void readSharedLink();
 });
 
@@ -993,161 +554,47 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="app-root">
-    <!-- Top Toolbar -->
-    <header class="toolbar" role="toolbar" aria-label="SQL Scratchpad toolbar">
-      <div class="toolbar-group">
-        <span class="brand">SQL Scratchpad</span>
+    <AppToolbar
+      ref="toolbarRef"
+      :datasets="datasets"
+      :current-dataset="currentDataset"
+      :running="running"
+      :exporting="exporting"
+      :theme="settings.theme"
+      :is-mobile="isMobile"
+      :schema-drawer-open="schemaDrawerOpen"
+      :share-disabled="!activeTab.sql.trim()"
+      :format-action="formatAction"
+      :file-menu-groups="fileMenuGroups"
+      :top-mobile-actions="topMobileActions"
+      :mobile-menu-groups="mobileMenuGroups"
+      @change-dataset="handleDatasetChange"
+      @run-script="handleRunScriptClick"
+      @run-statement="handleRunStatementClick"
+      @explain="runExplain"
+      @stop="handleStopClick"
+      @share="handleShare"
+      @toggle-theme="settings.theme = settings.theme === 'dark' ? 'light' : 'dark'"
+      @open-settings="handleOpenSettings"
+      @open-about="handleOpenAbout"
+      @open-schema-drawer="schemaDrawerOpen = true"
+    />
 
-        <label class="select-wrap" title="Dataset">
-          <span class="sr-only">Dataset</span>
-          <select
-            aria-label="Dataset"
-            class="tb-select"
-            data-testid="dataset-select"
-            :value="currentDataset"
-            :disabled="running"
-            @change="handleDatasetChange(($event.target as HTMLSelectElement).value)"
-          >
-            <option v-if="datasets.length === 0" :value="currentDataset">
-              {{ currentDataset }}
-            </option>
-            <option v-for="ds in datasets" :key="ds.id" :value="ds.id">
-              {{ ds.title }}
-            </option>
-          </select>
-        </label>
-      </div>
+    <AppBanners
+      :maintenance-mode="maintenanceMode"
+      :error-banner="errorBanner"
+      :banner-notice="bannerNotice"
+      @dismiss-error="errorBanner = null"
+      @dismiss-notice="bannerNotice = null"
+    />
 
-      <div class="toolbar-group">
-        <button
-          type="button"
-          class="tb-btn primary"
-          title="Run selection or whole script (F9 / Ctrl+Shift+Enter)"
-          data-testid="run-btn"
-          :disabled="running"
-          @click="handleRunScriptClick"
-        >
-          ▶<span class="tb-label"> Run</span><span class="tb-hint"> (F9)</span>
-        </button>
-        <button
-          type="button"
-          class="tb-btn"
-          title="Run statement under cursor (Ctrl+Enter)"
-          data-testid="run-stmt-btn"
-          :disabled="running"
-          @click="handleRunStatementClick"
-        >
-          ▶|<span class="tb-label"> Stmt</span>
-        </button>
-        <button
-          type="button"
-          class="tb-btn danger"
-          title="Stop running query (Esc)"
-          data-testid="stop-btn"
-          :disabled="!running"
-          @click="handleStopClick"
-        >
-          ■<span class="tb-label"> Stop</span>
-        </button>
-        <button
-          type="button"
-          class="tb-btn tb-overflow"
-          :title="formatAction.title"
-          data-testid="format-btn"
-          @click="formatAction.run"
-        >
-          {{ formatAction.label }}
-        </button>
-      </div>
-
-      <!-- Mobile-only toolbar controls: schema drawer toggle + overflow menu -->
-      <div class="toolbar-group toolbar-mobile-only">
-        <button
-          ref="schemaBtnRef"
-          type="button"
-          class="tb-btn"
-          title="Show schema"
-          data-testid="mobile-schema-btn"
-          :aria-expanded="schemaDrawerOpen"
-          aria-haspopup="dialog"
-          @click="schemaDrawerOpen = true"
-        >
-          ☰<span class="tb-label"> Schema</span>
-        </button>
-        <MobileMenu v-if="isMobile" :first="formatAction" :groups="actionGroups" />
-      </div>
-
-      <div
-        v-for="group in actionGroups"
-        :key="group.id"
-        class="toolbar-group tb-overflow"
-        :class="{ 'toolbar-right': !group.label }"
-        :role="group.label && 'group'"
-        :aria-labelledby="group.label && `tb-${group.id}`"
-      >
-        <span v-if="group.label" :id="`tb-${group.id}`" class="tb-group-label">{{
-          group.label
-        }}</span>
-        <button
-          v-for="action in group.actions"
-          :key="action.id"
-          type="button"
-          class="tb-btn"
-          :title="action.title"
-          :data-testid="`${action.id}-btn`"
-          :disabled="action.disabled"
-          @click="action.run"
-        >
-          {{ action.label }}
-        </button>
-      </div>
-    </header>
-
-    <div
-      v-if="maintenanceMode"
-      class="maintenance-banner"
-      role="alert"
-      data-testid="maintenance-banner"
-    >
-      <span>
-        SQL Scratchpad is temporarily down for maintenance. Your tabs and query history remain saved
-        in this browser.
-      </span>
-    </div>
-
-    <div v-if="errorBanner" class="error-banner" role="alert" data-testid="error-banner">
-      <span>{{ errorBanner }}</span>
-      <button
-        type="button"
-        class="banner-close"
-        aria-label="Dismiss error"
-        data-testid="error-banner-close"
-        @click="errorBanner = null"
-      >
-        ×
-      </button>
-    </div>
-
-    <div v-if="bannerNotice" class="notice-banner" role="status" data-testid="expired-banner">
-      <span>{{ bannerNotice }}</span>
-      <button
-        type="button"
-        class="banner-close"
-        aria-label="Dismiss notice"
-        @click="bannerNotice = null"
-      >
-        ×
-      </button>
-    </div>
-
-    <!-- Main Workspace -->
     <main class="workspace-area">
       <Splitpanes @ready="syncPaneAria" @resize="syncPaneAria" @resized="syncPaneAria">
-        <!-- Left Sidebar -->
         <Pane :size="20" :min-size="14" :max-size="38">
           <div class="sidebar-pane">
             <SchemaTree
               :schema="schema"
+              :dataset-title="datasetTitle(currentDataset)"
               :loading="schemaLoading"
               :error="workspaceError"
               @refresh="refreshSchema(true, true)"
@@ -1158,210 +605,151 @@ onBeforeUnmount(() => {
           </div>
         </Pane>
 
-        <!-- Right Main Stack -->
         <Pane :size="80" :min-size="50">
-          <Splitpanes
-            horizontal
-            @ready="syncPaneAria"
-            @resize="syncPaneAria"
-            @resized="syncPaneAria"
-          >
-            <!-- Top: Query | History -->
-            <Pane :size="44" :min-size="20">
-              <div class="pane-shell">
-                <div class="pane-tabs result-header-bar">
-                  <div class="tab-group" role="tablist">
-                    <button
-                      type="button"
-                      class="sub-tab"
-                      :class="{ active: editorTab === 'query' }"
-                      role="tab"
-                      :aria-selected="editorTab === 'query'"
-                      @click="editorTab = 'query'"
-                    >
-                      Query
-                    </button>
-                    <button
-                      type="button"
-                      class="sub-tab"
-                      :class="{ active: editorTab === 'history' }"
-                      role="tab"
-                      :aria-selected="editorTab === 'history'"
-                      data-testid="history-tab-btn"
-                      @click="editorTab = 'history'"
-                    >
-                      History ({{ historyEntries.length }})
-                    </button>
-                  </div>
-                  <span v-if="txOpen" class="tx-badge" data-testid="tx-badge" role="status">
-                    ● Transaction open (session A)
-                  </span>
-                </div>
-                <div class="pane-body">
-                  <SqlEditor
-                    v-show="editorTab === 'query'"
-                    ref="editorRef"
-                    :tab-id="activeTabId"
-                    :model-value="activeTab.sql"
-                    :cursor="activeTab.cursor"
-                    :schema="schema"
-                    :error-line="errorLine"
-                    :theme="settings.theme"
-                    :running="running"
-                    @update:model-value="handleUpdateSql"
-                    @update:cursor="handleUpdateCursor"
-                    @run-script="(s, off) => executeSql(s, { lineOffset: off })"
-                    @run-statement="(s, line) => executeSql(s, { lineOffset: line - 1 })"
-                    @stop="handleStopClick"
-                  />
-                  <HistoryPanel
-                    v-if="editorTab === 'history'"
-                    :entries="historyEntries"
-                    @load="handleLoadHistory"
-                    @clear="clearHistory"
-                  />
-                </div>
-              </div>
-            </Pane>
-
-            <!-- Middle: Grid view | Messages -->
-            <Pane :size="38" :min-size="18">
-              <div class="pane-shell">
-                <div class="pane-tabs result-header-bar">
-                  <div class="tab-group" role="tablist">
-                    <button
-                      type="button"
-                      class="sub-tab"
-                      :class="{ active: resultTab === 'grid' }"
-                      role="tab"
-                      :aria-selected="resultTab === 'grid'"
-                      @click="resultTab = 'grid'"
-                    >
-                      Grid view
-                    </button>
-                    <button
-                      type="button"
-                      class="sub-tab"
-                      :class="{ active: resultTab === 'messages' }"
-                      role="tab"
-                      :aria-selected="resultTab === 'messages'"
-                      @click="resultTab = 'messages'"
-                    >
-                      Messages ({{ lastResults.length + (lastImportSummary ? 1 : 0) }})
-                    </button>
-                  </div>
-
-                  <div v-if="rowResultSets.length > 1" class="result-switcher">
-                    <select
-                      aria-label="Result set"
-                      class="tb-select"
-                      data-testid="result-switcher"
-                      :value="selectedResultIdx"
-                      @change="
-                        selectedResultIdx = Number(($event.target as HTMLSelectElement).value)
-                      "
-                    >
-                      <option
-                        v-for="(item, pos) in rowResultSets"
-                        :key="item.idx"
-                        :value="item.idx"
-                      >
-                        {{ formatResultLabel(item.res, pos, rowResultSets.length) }}
-                      </option>
-                    </select>
-                  </div>
-                </div>
-                <div class="pane-body">
-                  <div
-                    v-if="
-                      showWelcome &&
-                      resultTab === 'grid' &&
-                      lastResults.length === 0 &&
-                      !lastImportSummary
-                    "
-                    class="welcome-empty-state"
-                    data-testid="welcome-empty-state"
-                  >
-                    <p>
-                      Pick a dataset or import your own <code>.sql</code>. Your database survives a
-                      reload. It is deleted 2 minutes after you close the page, or after 2 h without
-                      use, so keep your work with <strong>Export .sql</strong>. Editor tabs and
-                      history stay in your browser. A shared query is only in its link.
-                    </p>
-                    <div class="welcome-actions">
-                      <button
-                        type="button"
-                        class="tb-btn"
-                        data-testid="welcome-empty-btn"
-                        :disabled="running"
-                        @click="handleWelcomePickEmpty"
-                      >
-                        Empty DB
-                      </button>
-                      <button
-                        type="button"
-                        class="tb-btn primary"
-                        data-testid="welcome-sample-btn"
-                        :disabled="running"
-                        @click="handleWelcomePickSample"
-                      >
-                        Sample: Library
-                      </button>
-                      <button
-                        type="button"
-                        class="tb-btn"
-                        data-testid="welcome-import-btn"
-                        :disabled="running || importing"
-                        @click="importDialog.pick"
-                      >
-                        Import .sql…
-                      </button>
+          <div class="right-stack">
+            <div class="right-split">
+              <Splitpanes
+                horizontal
+                @ready="syncPaneAria"
+                @resize="syncPaneAria"
+                @resized="syncPaneAria"
+              >
+                <Pane :size="52" :min-size="20">
+                  <div class="pane-shell">
+                    <div class="pane-tabs result-header-bar">
+                      <div class="tab-group" role="tablist">
+                        <button
+                          type="button"
+                          class="sub-tab"
+                          :class="{ active: editorTab === 'query' }"
+                          role="tab"
+                          :aria-selected="editorTab === 'query'"
+                          @click="editorTab = 'query'"
+                        >
+                          Query
+                        </button>
+                        <button
+                          type="button"
+                          class="sub-tab"
+                          :class="{ active: editorTab === 'history' }"
+                          role="tab"
+                          :aria-selected="editorTab === 'history'"
+                          data-testid="history-tab-btn"
+                          @click="editorTab = 'history'"
+                        >
+                          History ({{ historyEntries.length }})
+                        </button>
+                        <button
+                          type="button"
+                          class="sub-tab"
+                          :class="{ active: editorTab === 'diagram' }"
+                          role="tab"
+                          :aria-selected="editorTab === 'diagram'"
+                          data-testid="diagram-tab-btn"
+                          @click="handleOpenDiagram"
+                        >
+                          Diagram
+                        </button>
+                      </div>
+                      <span v-if="txOpen" class="tx-badge" data-testid="tx-badge" role="status">
+                        ● Transaction open (session A)
+                      </span>
+                    </div>
+                    <div class="pane-body">
+                      <div v-show="editorTab === 'query'" class="query-stack">
+                        <component
+                          :is="exerciseBarComponent"
+                          v-if="
+                            activeExercise?.check && activeExercise.task && exerciseBarComponent
+                          "
+                          :task="activeExercise.task"
+                          :check="activeExercise.check"
+                          :verdict="activeVerdict"
+                          :db-changed="dbChanged"
+                          :own-tables="activeExercise.setup !== undefined"
+                          :can-check="exerciseCanCheck"
+                          :busy="running || importing"
+                          @restart="handleExerciseRestart"
+                        />
+                        <div class="query-editor-slot">
+                          <SqlEditor
+                            ref="editorRef"
+                            :tab-id="activeTabId"
+                            :model-value="activeTab.sql"
+                            :cursor="activeTab.cursor"
+                            :schema="schema"
+                            :error-line="errorLine"
+                            :theme="settings.theme"
+                            :running="running"
+                            @update:model-value="handleUpdateSql"
+                            @update:cursor="(off) => (activeTab.cursor = off)"
+                            @run-script="(s, off) => runUserQuery(s, off)"
+                            @run-statement="(s, line) => runUserQuery(s, line - 1)"
+                            @stop="handleStopClick"
+                            @load-error="reportLoadError"
+                          />
+                        </div>
+                      </div>
+                      <HistoryPanel
+                        v-if="editorTab === 'history'"
+                        :entries="historyEntries"
+                        @load="loadHistory"
+                        @clear="clearHistory"
+                      />
+                      <component
+                        :is="diagramComponent"
+                        v-if="editorTab === 'diagram' && diagramComponent"
+                        :schema="schema"
+                        :text-size="settings.textSize ?? 'normal'"
+                        @preview-table="handlePreviewTable"
+                      />
                     </div>
                   </div>
-                  <ResultGrid
-                    v-else-if="resultTab === 'grid'"
-                    :columns="activeResult?.columns ?? []"
-                    :rows="activeResult?.rows ?? []"
-                    :truncated="activeResult?.truncated"
-                  />
-                  <MessagesPanel
-                    v-else
-                    :results="lastResults"
-                    :import-summary="lastImportSummary"
-                    @open-in-editor="openSqlInEditorTab"
-                  />
-                </div>
-              </div>
-            </Pane>
+                </Pane>
 
-            <!-- Bottom: Status log -->
-            <Pane :size="18" :min-size="10">
-              <div
-                class="status-pane-wrap"
-                :class="{ 'log-collapsed': isMobile && !statusLogExpanded }"
-              >
-                <button
-                  v-if="isMobile"
-                  type="button"
-                  class="tb-btn show-log-toggle"
-                  data-testid="mobile-show-log"
-                  :aria-expanded="statusLogExpanded"
-                  @click="statusLogExpanded = !statusLogExpanded"
-                >
-                  {{ statusLogExpanded ? 'Hide log' : 'Show log' }}
-                </button>
-                <StatusLog :entries="statusEntries" @clear="statusEntries = []" />
-              </div>
-            </Pane>
-          </Splitpanes>
+                <Pane :size="48" :min-size="18">
+                  <ResultPane
+                    v-model:result-tab="resultTab"
+                    v-model:selected-result-idx="selectedResultIdx"
+                    :show-welcome="showWelcome"
+                    :running="running"
+                    :importing="importing"
+                    :last-results="lastResults"
+                    :last-import-summary="lastImportSummary"
+                    :row-result-sets="rowResultSets"
+                    :active-result="activeResult"
+                    :active-plan="activePlan"
+                    :plan-component="planComponent"
+                    :schema="schema"
+                    :text-size="settings.textSize ?? 'normal'"
+                    :has-tour="activeTab.title === 'tour.sql'"
+                    @load-error="reportLoadError"
+                    @run-first="handleWelcomeRunFirst"
+                    @pick-empty="handleWelcomePickEmpty"
+                    @pick-sample="handleWelcomePickSample"
+                    @pick-import="importDialog.pick"
+                    @open-in-editor="openSqlInEditorTab"
+                    @inspect-cell="handleInspectCell"
+                    @apply-suggestion="handleApplySuggestion"
+                  />
+                </Pane>
+              </Splitpanes>
+            </div>
+            <StatusPane
+              :entries="statusEntries"
+              :expanded="Boolean(settings.statusExpanded)"
+              @clear="statusEntries = []"
+              @toggle-expanded="settings.statusExpanded = !settings.statusExpanded"
+            />
+          </div>
         </Pane>
       </Splitpanes>
     </main>
 
-    <!-- Mobile-only schema drawer (overlay, focus-trapped) -->
     <SchemaDrawer v-if="isMobile" :open="schemaDrawerOpen" @close="closeSchemaDrawer">
       <SchemaTree
         :schema="schema"
+        :dataset-title="datasetTitle(currentDataset)"
         :loading="schemaLoading"
         :error="workspaceError"
         @refresh="refreshSchema(true, true)"
@@ -1381,18 +769,22 @@ onBeforeUnmount(() => {
       />
     </SchemaDrawer>
 
-    <!-- Bottom File Tabs -->
     <TabBar
       :tabs="tabs"
       :active-tab-id="activeTabId"
       @select="(id) => (activeTabId = id)"
-      @add="handleAddTab"
-      @close="handleCloseTab"
-      @rename="handleRenameTab"
+      @add="addTab"
+      @close="
+        (id) => {
+          clearTabVerdict(id);
+          closeTab(id, noteClosed);
+        }
+      "
+      @rename="renameTab"
     />
 
-    <!-- Session Settings Drawer -->
     <SettingsDrawer
+      v-if="settingsOpen"
       :open="settingsOpen"
       :settings="settings"
       :disabled="running"
@@ -1406,12 +798,19 @@ onBeforeUnmount(() => {
       @change-isolation="(v) => applySessionToggle(buildIsolationSql(v), { isolation: v })"
       @toggle-autocommit="(v) => applySessionToggle(buildAutocommitSql(v), { autocommit: v })"
       @change-theme="(t) => (settings.theme = t)"
+      @change-text-size="(s) => (settings.textSize = s)"
     />
 
-    <!-- About Modal -->
-    <AboutModal :open="aboutOpen" @close="aboutOpen = false" />
+    <CellViewerModal
+      v-if="inspectedCell !== null"
+      :column-name="inspectedCell.columnName"
+      :column-type="inspectedCell.columnType"
+      :value="inspectedCell.value"
+      @close="inspectedCell = null"
+    />
 
-    <!-- Import SQL Modal + Hidden File Input -->
+    <AboutModal v-if="aboutOpen" :open="aboutOpen" @close="aboutOpen = false" />
+
     <input
       ref="importInput"
       type="file"
@@ -1422,16 +821,27 @@ onBeforeUnmount(() => {
       @change="importDialog.picked"
     />
     <ImportModal
-      :open="importFile !== null"
-      :file-name="importFile?.name ?? ''"
-      :file-size-bytes="importFile?.size ?? 0"
+      v-if="importFile !== null && importModalLoaded"
+      :open="true"
+      :file-name="importFile.name"
+      :file-size-bytes="importFile.size"
       :importing="importing"
       :error-message="importDialog.error.value"
       :is-query-only="importDialog.isQueryOnly.value"
       :can-open-in-editor="importDialog.canOpenInEditor.value"
       @close="importDialog.close"
-      @confirm="importDialog.confirm"
+      @confirm="handleImportConfirm"
       @open-in-editor="importDialog.openInEditor"
+    />
+
+    <ConfirmDeleteModal
+      v-if="pendingDelete !== null"
+      :exporting="exporting"
+      :exported="confirmExported"
+      :busy="running"
+      @cancel="handleCancelDelete"
+      @confirm="handleConfirmDelete"
+      @export="handleConfirmExport"
     />
 
     <ShareModal
@@ -1441,6 +851,7 @@ onBeforeUnmount(() => {
       :db-changed="dbChanged"
       :tx-open="txOpen"
       :export-sql="exportForShare"
+      :run-solution-check="runSolutionCheck"
       @close="shareOpen = false"
       @export="handleExport"
     />
@@ -1471,62 +882,6 @@ onBeforeUnmount(() => {
   overflow: hidden;
 }
 
-.toolbar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 10px;
-  background: var(--bg-header);
-  border-bottom: 1px solid var(--border);
-  flex-shrink: 0;
-  flex-wrap: wrap;
-}
-
-.toolbar-group {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-}
-
-.toolbar-right {
-  margin-left: auto;
-}
-
-.toolbar-group[aria-labelledby] {
-  padding-left: 10px;
-  border-left: 1px solid var(--border);
-}
-
-.tb-group-label {
-  color: var(--text-muted);
-  font-size: 11.5px;
-}
-
-/* Mobile-only controls are hidden on desktop; the @media block below reveals them. */
-.toolbar-mobile-only {
-  display: none;
-}
-
-.show-log-toggle {
-  display: none;
-}
-
-.brand {
-  font-weight: 700;
-  font-size: 14px;
-  letter-spacing: -0.01em;
-  margin-right: 4px;
-}
-
-.tb-select {
-  padding: 4px 8px;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  background: var(--bg-surface);
-  font-size: 12.5px;
-}
-
 .tx-badge {
   display: inline-flex;
   align-items: center;
@@ -1538,50 +893,6 @@ onBeforeUnmount(() => {
   font-weight: 600;
 }
 
-.maintenance-banner {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 8px 12px;
-  background: var(--danger-bg);
-  color: var(--danger);
-  border-bottom: 1px solid var(--border);
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.error-banner {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 8px 12px;
-  background: var(--danger-bg);
-  color: var(--danger);
-  border-bottom: 1px solid var(--danger);
-  font-size: 12.5px;
-  font-weight: 600;
-}
-
-.notice-banner {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 6px 12px;
-  background: var(--warning-bg);
-  color: var(--warning);
-  border-bottom: 1px solid var(--border);
-  font-size: 12.5px;
-}
-
-.banner-close {
-  border: none;
-  background: transparent;
-  cursor: pointer;
-  font-size: 16px;
-  line-height: 1;
-}
-
 .workspace-area {
   flex: 1;
   min-height: 0;
@@ -1590,6 +901,19 @@ onBeforeUnmount(() => {
 
 .sidebar-pane {
   height: 100%;
+  overflow: hidden;
+}
+
+.right-stack {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.right-split {
+  flex: 1;
+  min-height: 0;
   overflow: hidden;
 }
 
@@ -1647,30 +971,17 @@ onBeforeUnmount(() => {
   overflow: hidden;
 }
 
-.welcome-empty-state {
-  height: 100%;
+.query-stack {
   display: flex;
   flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  text-align: center;
-  padding: 20px 24px;
-  gap: 14px;
-  color: var(--text-secondary);
+  height: 100%;
+  min-height: 0;
 }
 
-.welcome-empty-state p {
-  max-width: 540px;
-  margin: 0;
-  font-size: 13px;
-  line-height: 1.5;
-}
-
-.welcome-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  justify-content: center;
+.query-editor-slot {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .sr-only {
@@ -1685,88 +996,13 @@ onBeforeUnmount(() => {
   border: 0;
 }
 
-/* ===========================================================================
-   Mobile layout (< 768 px). Desktop (>= 768 px) is untouched: every rule here
-   lives inside this media query, and the mobile-only DOM is display:none above.
-   =========================================================================== */
-.status-pane-wrap {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  min-height: 0;
-}
-
 @media (max-width: 767px) {
-  /* One toolbar row: dataset, Run, Stmt, Stop, Schema, more. Overflow goes to the menu. */
-  .toolbar {
-    flex-wrap: nowrap;
-    gap: 6px;
-  }
-
-  /* Icon-only buttons on phones; the words stay for screen readers (sr-only rules). */
-  .toolbar .tb-label {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    padding: 0;
-    margin: -1px;
-    overflow: hidden;
-    clip: rect(0, 0, 0, 0);
-    white-space: nowrap;
-    border: 0;
-  }
-
-  .toolbar .tb-hint {
-    display: none;
-  }
-
-  /* The dataset picker takes the space that is left and may shrink. */
-  .toolbar-group:has(.tb-select) {
-    flex: 1 1 auto;
-    min-width: 0;
-  }
-
-  .select-wrap {
-    min-width: 0;
-    flex: 1 1 auto;
-  }
-
-  .tb-select {
-    width: 100%;
-    min-width: 0;
-  }
-
-  .toolbar .brand {
-    display: none;
-  }
-
-  .tb-overflow {
-    display: none !important;
-  }
-
-  .toolbar-mobile-only {
-    display: inline-flex;
-    margin-left: auto;
-  }
-
-  .toolbar-group {
-    flex-wrap: nowrap;
-    flex-shrink: 0;
-  }
-
-  .tb-select {
-    min-height: 40px;
-    font-size: 13px;
-  }
-
-  /* Stack editor / grid / status vertically; the schema tree leaves the split view. */
   .workspace-area :deep(.splitpanes),
   .workspace-area :deep(.splitpanes--vertical),
   .workspace-area :deep(.splitpanes--horizontal) {
     flex-direction: column !important;
   }
 
-  /* Outer (vertical) split: hide the sidebar pane + its splitter; main pane goes full width. */
   .workspace-area > :deep(.splitpanes--vertical) > .splitpanes__pane:first-child {
     display: none !important;
   }
@@ -1779,25 +1015,8 @@ onBeforeUnmount(() => {
     width: 100% !important;
   }
 
-  /* Inner stack: each region spans the full width. */
   .workspace-area :deep(.splitpanes--horizontal) > .splitpanes__pane {
     width: 100% !important;
-  }
-
-  .show-log-toggle {
-    display: block;
-    width: 100%;
-    border-radius: 0;
-    border-left: 0;
-    border-right: 0;
-    border-top: 0;
-    min-height: 36px;
-    text-align: left;
-  }
-
-  /* Collapsed status: show only the one-line toggle, hide the scrolling body/header. */
-  .status-pane-wrap.log-collapsed :deep(.status-panel) {
-    display: none;
   }
 }
 </style>

@@ -2,7 +2,7 @@
 
 SQL Scratchpad runs as two prebuilt multi-arch (`linux/amd64`, `linux/arm64`) Docker images published on Docker Hub — no local Node.js or build toolchain is required:
 
-- **`0xwulf/sql-scratchpad-db:0.6.0`** — MariaDB 11.4 LTS with conservative memory settings and the `sample-library` template database.
+- **`0xwulf/sql-scratchpad-db:0.6.0`** — MariaDB 11.4 LTS with conservative memory settings and the `sample-campus` and `sample-library` template databases.
 - **`0xwulf/sql-scratchpad:0.6.0`** — Node 24 Fastify API + prebuilt Vue 3 static SPA.
 
 ## Resource Requirements
@@ -98,14 +98,24 @@ docker compose -f deploy/docker-compose.build.yml up -d --build
 | `SESSION_IDLE_TTL_MS` | `600000` | Idle pinned session timeout in ms (default **10 minutes**; rolls back open transactions). |
 | `JANITOR_INTERVAL_MS` | `300000` | Background janitor sweep interval in ms (default **5 minutes**). |
 | `MAX_WORKSPACES` | `50` | Maximum concurrent live workspaces globally before returning HTTP `503`. |
-| `MAX_WORKSPACES_PER_IP` | `6` | Maximum concurrent live workspaces per client key (IPv4 or IPv6 prefix) before returning HTTP `429` with `Retry-After`. Defaults to `6` to accommodate shared IPv4 / CGNAT and campus/office NAT while keeping per-key usage bounded. |
+| `MAX_WORKSPACES_PER_IP` | `40` | Maximum concurrent live workspaces per client key (IPv4 or IPv6 prefix) before returning HTTP `429` with `Retry-After`. Sized so a classroom behind one campus NAT works without extra setup. |
 | `IPV6_PREFIX_BITS` | `64` | Prefix length (`1`–`128`) used to collapse native IPv6 client addresses before hashing for rate limits and the number of workspaces. IPv4-mapped IPv6 (`::ffff:a.b.c.d`) is unwrapped to plain IPv4 first. |
 | `MAX_WORKSPACE_BYTES` | `52428800` | Per-workspace disk cap in bytes (50 MB). |
 | `IMPORT_TIMEOUT_MS` | `75000` | Wall-clock cap for `POST /api/workspaces/:wsId/import` (75 s, leaving margin under upstream ~100 s CDN/proxy timeouts). |
 | `IMPORT_MAX_STATEMENTS` | `60000` | Maximum statements per imported `.sql` file. |
 | `EXPORT_TIMEOUT_MS` | `75000` | Time limit for one export in ms (default **75 seconds**), including the download. |
-| `IMPORT_BYTE_BUDGET_PER_HOUR` | `31457280` | Per-IP rolling hourly import byte budget (30 MB). |
+| `IMPORT_BYTE_BUDGET_PER_HOUR` | `157286400` | Per-IP rolling hourly import byte budget (150 MB). |
 | `MAINTENANCE` | `0` | Set to `1` to enable maintenance mode: all `/api/*` routes except `/api/health` return `503`, `/api/health` returns `{"status":"maintenance"}`, and the static UI displays a maintenance banner. |
+
+## Updating an Existing Database Volume (Campus Dataset)
+
+MariaDB runs `/docker-entrypoint-initdb.d/*.sh` only when initializing a brand-new data volume. After upgrading an existing deployment from `0.6.0` to a newer database image, seed `tpl_sample_campus` once in the running container:
+
+```bash
+docker compose exec db sh /docker-entrypoint-initdb.d/20-sample-campus.sh
+```
+
+The script builds in a staging database, verifies row counts and zero triggers, and swaps the template into place atomically. It is safe to run again if interrupted. While `tpl_sample_campus` is missing, the app hides Campus from the dataset list and opens Library on first visit; it re-checks template availability at most once per minute so Campus appears without restarting the app.
 
 ## Placing Behind a Reverse Proxy
 

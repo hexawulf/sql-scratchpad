@@ -7,7 +7,12 @@ import {
   isQueryOnlyScript,
   splitStatementsWithOffsets,
 } from './sql-statement';
-import { formatApiErrorForUser, formatStatementStatusLines } from './status-format';
+import {
+  formatApiErrorForUser,
+  formatDurationHuman,
+  formatRowCount,
+  formatStatementStatusLines,
+} from './status-format';
 import { ApiHttpError } from '../engines/mariadb';
 import { formatCellText, isNumericColumnType, toMarkdownTable, toTsv } from './export-grid';
 import {
@@ -142,9 +147,27 @@ describe('status-format (status log wording)', () => {
     const date = new Date(2026, 10, 19, 10, 48, 53);
     const lines = formatStatementStatusLines(res, date);
     expect(lines).toHaveLength(1);
-    expect(lines[0]?.message).toBe(
-      '[10:48:53] Query finished in 0.05026 second(s). Rows affected: 12',
+    expect(lines[0]?.message).toBe('[10:48:53] 12 rows in 50 ms');
+
+    expect(formatDurationHuman(1.52)).toBe('1.5 ms');
+    expect(formatDurationHuman(2.0)).toBe('2 ms');
+    expect(formatDurationHuman(999)).toBe('999 ms');
+    expect(formatDurationHuman(2400)).toBe('2.4 s');
+    expect(formatRowCount(1)).toBe('1 row');
+    expect(formatRowCount(15)).toBe('15 rows');
+
+    const okLines = formatStatementStatusLines(
+      {
+        index: 0,
+        sql: 'UPDATE t SET a=1',
+        startLine: 1,
+        kind: 'ok',
+        affectedRows: 3,
+        durationMs: 2,
+      },
+      date,
     );
+    expect(okLines[0]?.message).toBe('[10:48:53] 3 rows changed in 2 ms');
   });
 
   it('formats errors with errno/SQLSTATE and appends warnings', () => {
@@ -173,16 +196,27 @@ describe('status-format (status log wording)', () => {
     expect(lines[1]?.message).toBe('[09:05:01] Warning 1265: Data truncated');
   });
 
-  it('formats 429 and 503 ApiHttpError messages with Retry-After in seconds or minutes', () => {
+  it('formats 429 and 503 ApiHttpError messages cleanly without appending minutes to PER_IP_WORKSPACE_LIMIT or DB_RESTARTING', () => {
     const capErr = new ApiHttpError(
       429,
       'PER_IP_WORKSPACE_LIMIT',
-      'You have reached the maximum of 6 active workspaces per IP. Close a workspace or wait for it to expire.',
+      '40 people on your network are already using SQL Scratchpad. A place becomes free about 2 minutes after someone closes the page.',
       7200,
     );
     expect(formatApiErrorForUser(capErr)).toEqual({
       message:
-        'You have reached the maximum of 6 active workspaces per IP. Close a workspace or wait for it to expire. Please try again in 120 minutes.',
+        '40 people on your network are already using SQL Scratchpad. A place becomes free about 2 minutes after someone closes the page.',
+      isRateLimitOrCapacity: true,
+    });
+
+    const restartErr = new ApiHttpError(
+      503,
+      'DB_RESTARTING',
+      'The database is restarting. Your tables are kept. Try again in a few seconds.',
+      3,
+    );
+    expect(formatApiErrorForUser(restartErr)).toEqual({
+      message: 'The database is restarting. Your tables are kept. Try again in a few seconds.',
       isRateLimitOrCapacity: true,
     });
 

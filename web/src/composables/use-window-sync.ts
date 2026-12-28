@@ -164,6 +164,7 @@ export function useWindowSync(persisted: PersistedStateV1 | null, state: State, 
   onBeforeUnmount(() => window.removeEventListener('storage', handleOtherWindow));
 
   return {
+    dbEdited,
     noteDatabase,
     noteTyped: (id: string): void => void typedTabs.add(id),
     noteClosed: (id: string): void => void closedTabs.push(id),

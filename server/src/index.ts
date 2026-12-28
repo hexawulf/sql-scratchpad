@@ -9,7 +9,15 @@ export {
 } from './logger.js';
 export { createAdminPool, checkDbHealth } from './db.js';
 export { loadDatasets } from './datasets.js';
-export { ApiError, formatApiError, fastifyErrorHandler } from './errors.js';
+export {
+  ApiError,
+  DB_RESTARTING_MESSAGE,
+  DB_RESTARTING_MID_STMT_MESSAGE,
+  dbRestartingError,
+  isDbRestartError,
+  formatApiError,
+  fastifyErrorHandler,
+} from './errors.js';
 export {
   WorkspaceManager,
   topoSortTables,
@@ -28,7 +36,15 @@ export {
   type SplitStatement,
 } from './exec-engine.js';
 export { introspectWorkspaceSchema } from './schema-introspector.js';
-export { buildApp, BODY_LIMIT_BYTES, type BuildAppOptions, type AppContext } from './app.js';
+export {
+  buildApp,
+  BODY_LIMIT_BYTES,
+  MAX_CONCURRENT_EXECS_PER_IP,
+  MAX_CONCURRENT_IMPORTS_PER_IP,
+  ROUTE_RATE_LIMITS,
+  type BuildAppOptions,
+  type AppContext,
+} from './app.js';
 export {
   WORKSPACE_COOKIE_NAME,
   workspaceCookiePath,

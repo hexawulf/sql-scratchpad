@@ -4,6 +4,21 @@ All notable changes to SQL Scratchpad are documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- **Sample: Campus dataset and guided tour:** First visits open directly on a 5-table university database (`Departments`, `Lecturers`, `Courses`, `Students`, `Enrolments`; 1,000 students, 3,465 enrolments, 6 foreign keys) with a 4-step `tour.sql` script and a one-click **Run the first query** welcome button. Existing volumes can seed `tpl_sample_campus` live with `20-sample-campus.sh`; while absent, the app falls back to Library and detects Campus automatically.
+- **Explain (`Plan` tab):** Visual execution plans via MariaDB `ANALYZE FORMAT=JSON` (for `SELECT` / `WITH … SELECT`) and non-mutating `EXPLAIN FORMAT=JSON` (for `INSERT` / `UPDATE` / `DELETE` / `REPLACE`), with row-count bars, full-scan index hints, before/after comparison on repeated runs, and raw JSON toggle.
+- **Live Schema Diagram (`Diagram` tab):** Pure SVG crow's-foot entity-relationship diagram driven live from the workspace schema, with click/Enter relation highlighting, double-click table preview, screen-reader relation list, and keys-only compact mode above 60 tables.
+- **Exercise links (`#q=2.…`):** Tick **Make this an exercise** in Share to send a task and a salted SHA-256 result fingerprint without putting your solution in the link. Students run queries locally in their browser and get immediate feedback, a changed-tables reminder, and a **Start again** button. Version 1 query links stay unchanged.
+- **Readable results, cell viewer, and error hints:** Content-based column widths, keyboard cell navigation, double-click / Enter full-cell viewer with indented JSON and Copy, distinct `NULL` vs `empty` display, **Did you mean** suggestions with one-click editor replacement for errors 1146 and 1054, stripped internal `ws_…` prefixes in error text, and **Text size** (**Normal** 13 px, **Large** 16 px, **Presentation** 20 px) in Session settings.
+- **Confirmation before deleting tables:** Reset DB, dataset switches, welcome buttons, and fresh imports ask first when you have changed the database, with **Export first**, **Delete and continue**, and **Cancel**.
+
+### Changed
+
+- **Classroom-ready per-network limits:** Raised per-IP caps so up to 40 students behind one campus NAT can share the server (`MAX_WORKSPACES_PER_IP=40`, `IMPORT_BYTE_BUDGET_PER_HOUR=150 MB`, and matching route rate limits) while keeping all global memory, storage, statement-time, and concurrency limits unchanged.
+- **Database restart handling:** Connection drops or restarts now return `503 DB_RESTARTING` with `Retry-After: 3` and a clear message (noting unknown outcome if interrupted mid-statement) instead of `500`.
+- **Calmer screen and toolbar:** Single-row desktop toolbar from 1024 px with a unified **File** menu, crisp 16 px SVG icons throughout, docked single-line status bar with expandable log drawer, cleaner row/time copy, and Mac `⌘` shortcut labels.
+
 ## [0.6.0] - 2026-12-27
 
 Your database survives a reload, you can export it as a `.sql` file and share a query as a link. A second security audit closes several ways to stop the server. Update both images together: `0xwulf/sql-scratchpad-db` has new limits for memory and disk, and existing data stays.

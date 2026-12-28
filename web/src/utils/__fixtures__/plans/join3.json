@@ -1,0 +1,79 @@
+{
+  "query_optimization": {
+    "r_total_time_ms": 0.043244672
+  },
+  "query_block": {
+    "select_id": 1,
+    "cost": 0.0765988,
+    "r_loops": 1,
+    "r_total_time_ms": 3.883846951,
+    "nested_loop": [
+      {
+        "table": {
+          "table_name": "c",
+          "access_type": "ALL",
+          "possible_keys": ["PRIMARY"],
+          "loops": 1,
+          "r_loops": 1,
+          "rows": 20,
+          "r_rows": 20,
+          "cost": 0.0141148,
+          "r_table_time_ms": 0.009587641,
+          "r_other_time_ms": 0.005806741,
+          "r_engine_stats": {
+            "pages_accessed": 1
+          },
+          "filtered": 100,
+          "r_filtered": 100
+        }
+      },
+      {
+        "table": {
+          "table_name": "e",
+          "access_type": "ref",
+          "possible_keys": ["PRIMARY", "fk_enrolments_course"],
+          "key": "fk_enrolments_course",
+          "key_length": "4",
+          "used_key_parts": ["course_id"],
+          "ref": ["ws_485e45c9dfbd.c.course_id"],
+          "loops": 20,
+          "r_loops": 20,
+          "rows": 1,
+          "r_rows": 173.25,
+          "cost": 0.0404992,
+          "r_table_time_ms": 1.829353943,
+          "r_other_time_ms": 0.16089385,
+          "r_engine_stats": {
+            "pages_accessed": 6973
+          },
+          "filtered": 100,
+          "r_filtered": 100
+        }
+      },
+      {
+        "table": {
+          "table_name": "s",
+          "access_type": "eq_ref",
+          "possible_keys": ["PRIMARY"],
+          "key": "PRIMARY",
+          "key_length": "4",
+          "used_key_parts": ["student_id"],
+          "ref": ["ws_485e45c9dfbd.e.student_id"],
+          "loops": 20,
+          "r_loops": 3465,
+          "rows": 1,
+          "r_rows": 1,
+          "cost": 0.0219848,
+          "r_table_time_ms": 1.697894953,
+          "r_other_time_ms": 0.178113493,
+          "r_engine_stats": {
+            "pages_accessed": 6954
+          },
+          "filtered": 100,
+          "r_filtered": 4.357864358,
+          "attached_condition": "s.last_name = 'Okafor'"
+        }
+      }
+    ]
+  }
+}

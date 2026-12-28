@@ -26,8 +26,20 @@
   --error-line-bg: rgba(220, 38, 38, 0.14);
   --splitter-bg: #e5e7eb;
   --splitter-hover: #5eead4;
+  --focus-ring: var(--accent);
+  --radius: 4px;
+  --control-h: 28px;
+  --code-font-size: 13px;
   --font-sans: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+:root[data-text-size='large'] {
+  --code-font-size: 16px;
+}
+
+:root[data-text-size='presentation'] {
+  --code-font-size: 20px;
 }
 
 :root[data-theme='dark'] {
@@ -89,7 +101,7 @@ input {
 }
 
 :focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 1px;
 }
 
@@ -119,12 +131,18 @@ input {
 }
 
 .tb-btn {
-  padding: 4px 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: var(--control-h);
+  padding: 0 9px;
   border: 1px solid var(--border);
-  border-radius: 4px;
+  border-radius: var(--radius);
   background: var(--bg-surface);
   cursor: pointer;
   font-size: 12.5px;
+  line-height: 1;
   white-space: nowrap;
 }
 

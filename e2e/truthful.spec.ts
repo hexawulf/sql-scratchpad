@@ -17,6 +17,7 @@ async function run(page: Page, sql: string): Promise<void> {
 async function resetDatabase(page: Page): Promise<void> {
   const done = page.getByTestId('status-log').getByText('Database reset');
   const before = await done.count();
+  await page.getByTestId('file-menu-btn').click();
   await page.getByTestId('reset-btn').click();
   await expect(done).toHaveCount(before + 1);
 }
@@ -73,7 +74,7 @@ test.describe('The screen tells the truth', () => {
     await expect(page.getByTestId('result-grid')).toContainText('loan_id');
     await tree.getByText('Books', { exact: true }).dblclick();
     await expect(editor(page)).toContainText('SELECT * FROM `Books`');
-    await expect(page.getByTestId('tab-bar').getByRole('tab')).toHaveText([/query_1/, /Books/]);
+    await expect(page.getByTestId('tab-bar').getByRole('tab')).toHaveText([/tour\.sql/, /Books/]);
 
     // Once the visitor has changed it, the preview is an ordinary tab.
     await type(page, 'SELECT 2;');
@@ -81,7 +82,7 @@ test.describe('The screen tells the truth', () => {
     await expect(page.getByTestId('tab-bar').getByRole('tab')).toHaveCount(3);
     await tab(page, 'Books').click();
     await expect(editor(page)).toHaveText('SELECT 2;');
-    await tab(page, 'query_1').click();
+    await tab(page, 'tour.sql').click();
     await expect(editor(page)).toHaveText(mine);
   });
 
@@ -97,7 +98,7 @@ test.describe('The screen tells the truth', () => {
     await expect(page.getByTestId('tab-bar').getByRole('tab')).toHaveCount(2);
     await pick(); // nobody has changed this tab
     await expect(page.getByTestId('tab-bar').getByRole('tab')).toHaveCount(2);
-    await tab(page, 'query_1').click();
+    await tab(page, 'tour.sql').click();
     await expect(editor(page)).toHaveText('SELECT not_finished');
   });
 
@@ -116,7 +117,7 @@ test.describe('The screen tells the truth', () => {
     await expect(editor(page)).toHaveText('');
     await page.keyboard.type('SELECT 7;');
 
-    await tab(page, 'query_1').click();
+    await tab(page, 'tour.sql').click();
     await expect(editor(page)).toContainText('SELECT 80; -- end');
     await expect
       .poll(async () => Math.abs((await scroller.evaluate((el) => el.scrollTop)) - top))
@@ -166,7 +167,7 @@ test.describe('The screen tells the truth', () => {
     await expect(mark).toHaveCount(1);
     await page.getByTestId('add-tab-btn').click();
     await run(page, 'CREATE TABLE later (id INT);');
-    await tab(page, 'query_1.sql').click();
+    await tab(page, 'tour.sql').click();
     await page.getByTestId('run-btn').click();
     await expect(page.getByTestId('row-count-summary')).toContainText('0');
     await expect(mark).toHaveCount(0);

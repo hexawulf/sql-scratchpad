@@ -173,12 +173,12 @@ test.describe('mobile layout (390 px)', () => {
 
   test('status log collapses to a one-line toggle and expands on demand', async ({ page }) => {
     await loadSample(page);
-    const toggle = page.getByTestId('mobile-show-log');
+    const toggle = page.getByTestId('status-bar');
     await expect(toggle).toBeVisible();
-    await expect(toggle).toHaveText('Show log');
+    await expect(page.getByTestId('mobile-show-log')).toHaveText('Log');
     await expect(page.getByTestId('status-log')).toBeHidden();
     await toggle.click();
-    await expect(toggle).toHaveText('Hide log');
+    await expect(page.getByTestId('mobile-show-log')).toHaveText('Hide log');
     await expect(page.getByTestId('status-log')).toBeVisible();
   });
 
@@ -188,7 +188,7 @@ test.describe('mobile layout (390 px)', () => {
     await editor.click();
     await page.keyboard.type('SELECT * FROM Books;');
     await page.getByTestId('run-btn').click();
-    await expect(page.getByTestId('row-count-summary')).toContainText('Total rows loaded: 12');
+    await expect(page.getByTestId('row-count-summary')).toContainText('12 rows');
   });
 });
 
@@ -206,9 +206,8 @@ test.describe('desktop is unaffected by the mobile layer (>= 768 px)', () => {
     await expect(page.getByTestId('schema-tree')).toContainText('Books', { timeout: 15000 });
     await expect(page.getByTestId('mobile-schema-btn')).toBeHidden();
     await expect(page.getByTestId('mobile-more-btn')).toBeHidden();
-    await expect(page.getByTestId('mobile-show-log')).toHaveCount(0);
-    // Desktop secondary buttons are visible inline.
-    await expect(page.getByTestId('reset-btn')).toBeVisible();
+    // Desktop toolbar shows File menu and About inline.
+    await expect(page.getByTestId('file-menu-btn')).toBeVisible();
     await expect(page.getByTestId('about-btn')).toBeVisible();
 
     const wsId = await page.evaluate(() => {

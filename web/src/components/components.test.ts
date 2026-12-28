@@ -80,10 +80,8 @@ describe('Vue components', () => {
         truncated: true,
       },
     });
-    expect(wrapper.get('[data-testid="row-count-summary"]').text()).toContain(
-      'Total rows loaded: 2',
-    );
-    expect(wrapper.get('[data-testid="truncated-notice"]').text()).toContain('truncated at 2');
+    expect(wrapper.get('[data-testid="row-count-summary"]').text()).toContain('first 2 rows');
+    expect(wrapper.get('[data-testid="truncated-notice"]').text()).toContain('first 2 rows');
     expect(wrapper.find('script').exists()).toBe(false);
   });
 
@@ -217,8 +215,8 @@ describe('Vue components', () => {
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }));
     expect(wrapper.emitted('close')).toHaveLength(1);
 
-    // Click outside (backdrop) closes modal
-    await wrapper.get('[data-testid="about-backdrop"]').trigger('click');
+    // Click outside (backdrop on native <dialog>) closes modal
+    await wrapper.get('[data-testid="about-modal"]').trigger('click');
     expect(wrapper.emitted('close')).toHaveLength(2);
 
     wrapper.unmount();
@@ -439,7 +437,7 @@ describe('App workspace lifecycle and 429/503 error UX', () => {
             error: {
               code: 'PER_IP_WORKSPACE_LIMIT',
               message:
-                'You have reached the maximum of 6 active workspaces per IP. Close a workspace or wait for it to expire.',
+                '40 people on your network are already using SQL Scratchpad. A place becomes free about 2 minutes after someone closes the page.',
             },
           },
           { 'retry-after': '7200' },
@@ -458,20 +456,21 @@ describe('App workspace lifecycle and 429/503 error UX', () => {
 
     await flushPromises();
 
-    // Visible alert banner shows server message + Retry-After in minutes
+    // Visible alert banner shows server message without misleading 120-minute wait
     const banner = wrapper.get('[data-testid="error-banner"]');
-    expect(banner.text()).toContain('maximum of 6 active workspaces per IP');
-    expect(banner.text()).toContain('try again in 120 minutes');
+    expect(banner.text()).toContain('40 people on your network are already using SQL Scratchpad.');
+    expect(banner.text()).not.toContain('120 minutes');
 
-    // Status log shows the same error + Retry-After
+    // Status log shows the same error
     const statusLog = wrapper.get('[data-testid="status-log"]');
-    expect(statusLog.text()).toContain('maximum of 6 active workspaces per IP');
-    expect(statusLog.text()).toContain('try again in 120 minutes');
+    expect(statusLog.text()).toContain(
+      '40 people on your network are already using SQL Scratchpad.',
+    );
 
     // Schema tree shows the error rather than falling back silently to "No workspace connected."
     const tree = wrapper.get('[data-testid="schema-tree"]');
     expect(tree.get('[data-testid="schema-tree-error"]').text()).toContain(
-      'try again in 120 minutes',
+      'A place becomes free about 2 minutes after someone closes the page.',
     );
     expect(tree.text()).not.toContain('No workspace connected.');
 
@@ -691,7 +690,8 @@ describe('App workspace lifecycle and 429/503 error UX', () => {
 
     let messagesPanel = wrapper.get('[data-testid="messages-panel"]');
     expect(messagesPanel.find('[data-testid="import-summary-card"]').exists()).toBe(false);
-    expect(messagesPanel.text()).toContain("Table 'ws_aabbccddeeff.Country' doesn't exist");
+    expect(messagesPanel.text()).toContain("Table 'Country' doesn't exist");
+    expect(messagesPanel.text()).not.toContain('ws_aabbccddeeff');
 
     // 3. Import a real DDL file -> Messages shows ONLY the Import summary card (previous Run card cleared)
     const ddlFile = new File(['CREATE TABLE notes (id INT PRIMARY KEY);\n'], 'schema.sql', {
@@ -714,7 +714,8 @@ describe('App workspace lifecycle and 429/503 error UX', () => {
 
     messagesPanel = wrapper.get('[data-testid="messages-panel"]');
     expect(messagesPanel.find('[data-testid="import-summary-card"]').exists()).toBe(false);
-    expect(messagesPanel.text()).toContain("Table 'ws_aabbccddeeff.Country' doesn't exist");
+    expect(messagesPanel.text()).toContain("Table 'Country' doesn't exist");
+    expect(messagesPanel.text()).not.toContain('ws_aabbccddeeff');
 
     wrapper.unmount();
   });

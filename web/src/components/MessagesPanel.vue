@@ -1,6 +1,11 @@
 <script setup lang="ts">
-import type { ImportResponse, StatementResult } from '@sql-scratchpad/shared';
-import { formatDurationSeconds } from '../utils/status-format';
+import type { ImportResponse, SchemaTree, StatementResult } from '@sql-scratchpad/shared';
+import { formatDurationHuman, formatRowCount } from '../utils/status-format';
+import {
+  findDidYouMean,
+  stripWorkspacePrefix,
+  type DidYouMeanSuggestion,
+} from '../utils/did-you-mean';
 
 export interface ImportSummaryRecord {
   fileName: string;
@@ -8,14 +13,21 @@ export interface ImportSummaryRecord {
   sqlText?: string;
 }
 
-defineProps<{
+const props = defineProps<{
   results: StatementResult[];
   importSummary?: ImportSummaryRecord | null;
+  schema?: SchemaTree | null;
 }>();
 
 const emit = defineEmits<{
   'open-in-editor': [fileName: string, sqlText: string];
+  'apply-suggestion': [typo: string, suggestion: string, statement: string];
 }>();
+
+function suggestionFor(res: StatementResult): DidYouMeanSuggestion | null {
+  if (res.kind !== 'error' || !res.error) return null;
+  return findDidYouMean(res.error.errno, res.error.message, res.sql, props.schema ?? null);
+}
 </script>
 
 <template>
@@ -32,9 +44,7 @@ const emit = defineEmits<{
             importSummary.response.mode === 'fresh' ? 'fresh workspace' : 'added to current'
           }})
         </strong>
-        <span class="msg-dur"
-          >{{ formatDurationSeconds(importSummary.response.durationMs) }} s</span
-        >
+        <span class="msg-dur">{{ formatDurationHuman(importSummary.response.durationMs) }}</span>
       </div>
 
       <div class="import-stats">
@@ -64,7 +74,7 @@ const emit = defineEmits<{
           importSummary.response.error.sqlState
             ? ` (${importSummary.response.error.sqlState})`
             : ''
-        }}: {{ importSummary.response.error.message }}
+        }}: {{ stripWorkspacePrefix(importSummary.response.error.message) }}
       </div>
       <div
         v-if="importSummary.response.error?.hint"
@@ -121,15 +131,17 @@ const emit = defineEmits<{
     <div v-for="res in results" :key="res.index" class="msg-card" :class="`kind-${res.kind}`">
       <div class="msg-head">
         <span class="msg-idx">#{{ res.index + 1 }} (line {{ res.startLine }})</span>
-        <span class="msg-dur">{{ formatDurationSeconds(res.durationMs) }} s</span>
+        <span class="msg-dur">{{ formatDurationHuman(res.durationMs) }}</span>
       </div>
       <pre class="msg-sql">{{ res.sql }}</pre>
       <div v-if="res.kind === 'rows'" class="msg-detail">
-        Returned {{ res.rowCount ?? res.rows?.length ?? 0 }} row(s)
-        <span v-if="res.truncated"> (truncated)</span>.
+        <template v-if="res.truncated">
+          first {{ (res.rowCount ?? res.rows?.length ?? 0).toLocaleString('en-US') }} rows.
+        </template>
+        <template v-else> {{ formatRowCount(res.rowCount ?? res.rows?.length ?? 0) }}. </template>
       </div>
       <div v-else-if="res.kind === 'ok'" class="msg-detail">
-        OK. Rows affected: {{ res.affectedRows ?? 0 }}
+        {{ formatRowCount(res.affectedRows ?? 0) }} changed.
         <span v-if="res.insertId !== undefined && res.insertId !== 0">
           · Insert ID: {{ res.insertId }}
         </span>
@@ -137,7 +149,28 @@ const emit = defineEmits<{
       <div v-else class="msg-error">
         ERROR{{ res.error?.errno !== undefined ? ` ${res.error.errno}` : ''
         }}{{ res.error?.sqlState ? ` (${res.error.sqlState})` : '' }}:
-        {{ res.error?.message }}
+        {{ stripWorkspacePrefix(res.error?.message ?? '') }}
+      </div>
+      <div v-if="suggestionFor(res)" class="msg-suggestion" data-testid="did-you-mean">
+        <span
+          >Did you mean <strong>{{ suggestionFor(res)!.suggestion }}</strong>?</span
+        >
+        <button
+          v-if="suggestionFor(res)!.canReplace"
+          type="button"
+          class="mini-action-btn"
+          data-testid="did-you-mean-btn"
+          @click="
+            emit(
+              'apply-suggestion',
+              suggestionFor(res)!.typo,
+              suggestionFor(res)!.suggestion,
+              res.sql,
+            )
+          "
+        >
+          Use {{ suggestionFor(res)!.suggestion }}
+        </button>
       </div>
       <ul v-if="res.warnings && res.warnings.length > 0" class="msg-warnings">
         <li v-for="(w, i) in res.warnings" :key="i">{{ w.level }} {{ w.code }}: {{ w.message }}</li>
@@ -251,20 +284,30 @@ const emit = defineEmits<{
 .msg-sql {
   margin: 0 0 6px;
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: var(--code-font-size, 13px);
   white-space: pre-wrap;
   word-break: break-word;
 }
 
 .msg-detail {
-  font-size: 12px;
+  font-size: var(--code-font-size, 13px);
   color: var(--success);
 }
 
 .msg-error {
-  font-size: 12px;
+  font-size: var(--code-font-size, 13px);
   color: var(--danger);
   font-weight: 600;
+}
+
+.msg-suggestion {
+  margin-top: 6px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+  color: var(--text-primary);
 }
 
 .msg-warnings {

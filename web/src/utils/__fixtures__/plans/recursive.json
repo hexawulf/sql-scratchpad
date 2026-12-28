@@ -1,0 +1,118 @@
+{
+  "query_optimization": {
+    "r_total_time_ms": 0.080421852
+  },
+  "query_block": {
+    "select_id": 1,
+    "cost": 0.010089369,
+    "r_loops": 1,
+    "r_total_time_ms": 0.034950761,
+    "nested_loop": [
+      {
+        "table": {
+          "table_name": "<derived2>",
+          "access_type": "ALL",
+          "loops": 1,
+          "r_loops": 1,
+          "rows": 2,
+          "r_rows": 4,
+          "cost": 0.010089369,
+          "r_table_time_ms": 2.507228e-4,
+          "r_other_time_ms": 0.002086014,
+          "filtered": 100,
+          "r_filtered": 100,
+          "materialized": {
+            "query_block": {
+              "recursive_union": {
+                "table_name": "<union2,3>",
+                "access_type": "ALL",
+                "r_loops": 0,
+                "r_rows": null,
+                "query_specifications": [
+                  {
+                    "query_block": {
+                      "select_id": 2,
+                      "r_loops": 1,
+                      "r_total_time_ms": 0.012355621,
+                      "nested_loop": [
+                        {
+                          "table": {
+                            "table_name": "Courses",
+                            "access_type": "const",
+                            "possible_keys": ["PRIMARY"],
+                            "key": "PRIMARY",
+                            "key_length": "4",
+                            "used_key_parts": ["course_id"],
+                            "ref": ["const"],
+                            "r_loops": 0,
+                            "rows": 1,
+                            "r_rows": null,
+                            "r_engine_stats": {
+                              "pages_accessed": 1
+                            },
+                            "filtered": 100,
+                            "r_filtered": null
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "query_block": {
+                      "select_id": 3,
+                      "operation": "UNION",
+                      "cost": 0.012697449,
+                      "r_loops": 4,
+                      "r_total_time_ms": 0.008193622,
+                      "nested_loop": [
+                        {
+                          "table": {
+                            "table_name": "<derived2>",
+                            "access_type": "ALL",
+                            "loops": 1,
+                            "r_loops": 4,
+                            "rows": 2,
+                            "r_rows": 1,
+                            "cost": 0.010089369,
+                            "r_table_time_ms": 0.00470356,
+                            "r_other_time_ms": 0.003670582,
+                            "filtered": 100,
+                            "r_filtered": 75,
+                            "attached_condition": "p.prerequisite_id is not null"
+                          }
+                        },
+                        {
+                          "table": {
+                            "table_name": "c",
+                            "access_type": "eq_ref",
+                            "possible_keys": ["PRIMARY"],
+                            "key": "PRIMARY",
+                            "key_length": "4",
+                            "used_key_parts": ["course_id"],
+                            "ref": ["p.prerequisite_id"],
+                            "loops": 2,
+                            "r_loops": 3,
+                            "rows": 1,
+                            "r_rows": 1,
+                            "cost": 0.00260808,
+                            "r_table_time_ms": 0.002617546,
+                            "r_other_time_ms": 0.001745031,
+                            "r_engine_stats": {
+                              "pages_accessed": 3
+                            },
+                            "filtered": 100,
+                            "r_filtered": 100
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    ]
+  }
+}

@@ -200,10 +200,10 @@ describe('audit regressions against real MariaDB 11.4', () => {
 
   it('LOGIC-002: a burst of parallel creates cannot exceed the per-IP live-workspace cap', async () => {
     const results = await Promise.all(
-      Array.from({ length: 10 }, () => createWs('empty', BURST_IP)),
+      Array.from({ length: 44 }, () => createWs('empty', BURST_IP)),
     );
     const statuses = results.map((r) => r.status).sort();
-    expect(statuses.filter((s) => s === 201)).toHaveLength(6);
+    expect(statuses.filter((s) => s === 201)).toHaveLength(40);
     expect(statuses.filter((s) => s === 429)).toHaveLength(4);
   });
 

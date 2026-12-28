@@ -1,11 +1,15 @@
 <script setup lang="ts">
-import type { AppSettings, IsolationLevel } from '../types/state';
+import { nextTick, onBeforeUnmount, ref, watch } from 'vue';
+import type { AppSettings, IsolationLevel, TextSize } from '../types/state';
 
-defineProps<{
-  open: boolean;
-  settings: AppSettings;
-  disabled: boolean;
-}>();
+const props = withDefaults(
+  defineProps<{
+    open?: boolean;
+    settings: AppSettings;
+    disabled: boolean;
+  }>(),
+  { open: true },
+);
 
 const emit = defineEmits<{
   close: [];
@@ -16,6 +20,7 @@ const emit = defineEmits<{
   'change-isolation': [value: IsolationLevel];
   'toggle-autocommit': [value: boolean];
   'change-theme': [value: 'light' | 'dark'];
+  'change-text-size': [value: TextSize];
 }>();
 
 const ISOLATION_LEVELS: IsolationLevel[] = [
@@ -24,13 +29,82 @@ const ISOLATION_LEVELS: IsolationLevel[] = [
   'REPEATABLE READ',
   'SERIALIZABLE',
 ];
+
+const drawerRef = ref<HTMLElement | null>(null);
+const closeBtnRef = ref<HTMLButtonElement | null>(null);
+let previouslyFocused: HTMLElement | null = null;
+
+function getFocusable(): HTMLElement[] {
+  const container = drawerRef.value;
+  if (!container) return [];
+  return Array.from(
+    container.querySelectorAll<HTMLElement>(
+      'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+    ),
+  );
+}
+
+function handleKeydown(event: KeyboardEvent): void {
+  if (!props.open) return;
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    emit('close');
+    return;
+  }
+  if (event.key !== 'Tab') return;
+  const focusable = getFocusable();
+  if (focusable.length === 0) {
+    event.preventDefault();
+    return;
+  }
+  const first = focusable[0]!;
+  const last = focusable[focusable.length - 1]!;
+  const active = document.activeElement as HTMLElement | null;
+  if (event.shiftKey) {
+    if (!active || active === first || !drawerRef.value?.contains(active)) {
+      event.preventDefault();
+      last.focus();
+    }
+  } else if (!active || active === last || !drawerRef.value?.contains(active)) {
+    event.preventDefault();
+    first.focus();
+  }
+}
+
+watch(
+  () => props.open,
+  async (isOpen) => {
+    if (typeof document === 'undefined') return;
+    if (isOpen) {
+      previouslyFocused = document.activeElement as HTMLElement | null;
+      document.addEventListener('keydown', handleKeydown);
+      await nextTick();
+      closeBtnRef.value?.focus();
+    } else {
+      document.removeEventListener('keydown', handleKeydown);
+      previouslyFocused?.focus();
+      previouslyFocused = null;
+    }
+  },
+  { immediate: true },
+);
+
+onBeforeUnmount(() => {
+  if (typeof document !== 'undefined') {
+    document.removeEventListener('keydown', handleKeydown);
+    previouslyFocused?.focus();
+    previouslyFocused = null;
+  }
+});
 </script>
 
 <template>
   <aside
     v-if="open"
+    ref="drawerRef"
     class="drawer-backdrop"
     role="dialog"
+    aria-modal="true"
     aria-label="Session settings"
     data-testid="settings-drawer"
     @click.self="emit('close')"
@@ -38,7 +112,13 @@ const ISOLATION_LEVELS: IsolationLevel[] = [
     <div class="drawer-card">
       <div class="drawer-header">
         <h2>Session Settings</h2>
-        <button type="button" class="close-btn" aria-label="Close settings" @click="emit('close')">
+        <button
+          ref="closeBtnRef"
+          type="button"
+          class="close-btn"
+          aria-label="Close settings"
+          @click="emit('close')"
+        >
           ×
         </button>
       </div>
@@ -154,6 +234,20 @@ const ISOLATION_LEVELS: IsolationLevel[] = [
             >
               <option value="light">Light</option>
               <option value="dark">Dark</option>
+            </select>
+          </label>
+          <label class="setting-select">
+            <span><strong>Text size</strong></span>
+            <select
+              data-testid="text-size-select"
+              :value="settings.textSize ?? 'normal'"
+              @change="
+                emit('change-text-size', ($event.target as HTMLSelectElement).value as TextSize)
+              "
+            >
+              <option value="normal">Normal (13 px)</option>
+              <option value="large">Large (16 px)</option>
+              <option value="presentation">Presentation (20 px)</option>
             </select>
           </label>
         </section>

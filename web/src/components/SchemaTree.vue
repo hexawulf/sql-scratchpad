@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { reactive, ref, watch } from 'vue';
 import type { SchemaTable, SchemaTree } from '@sql-scratchpad/shared';
+import AppIcon from './AppIcon.vue';
 
 const props = defineProps<{
   schema: SchemaTree | null;
+  datasetTitle?: string;
   loading: boolean;
   error?: string | null;
 }>();
@@ -89,15 +91,16 @@ function isForeignKeyColumn(table: SchemaTable, columnName: string): boolean {
       Drop .sql file to import
     </div>
     <div class="panel-header">
-      <span class="panel-title">Databases</span>
+      <span class="panel-title">Database</span>
       <button
         type="button"
         class="icon-btn"
         title="Refresh schema"
+        aria-label="Refresh schema"
         :disabled="loading"
         @click="emit('refresh')"
       >
-        ↻
+        <AppIcon name="refresh" :size="14" />
       </button>
     </div>
 
@@ -115,9 +118,18 @@ function isForeignKeyColumn(table: SchemaTable, columnName: string): boolean {
 
       <ul v-else class="tree-root" role="tree">
         <li role="treeitem" :aria-expanded="!!expanded.root">
-          <button type="button" class="tree-row tree-db" @click="toggle('root')">
-            <span class="caret">{{ expanded.root ? '▾' : '▸' }}</span>
-            <span class="db-name">{{ schema.database }}</span>
+          <button
+            type="button"
+            class="tree-row tree-db"
+            :title="schema.database"
+            @click="toggle('root')"
+          >
+            <AppIcon
+              :name="expanded.root ? 'chevron-down' : 'chevron-right'"
+              :size="12"
+              class="caret"
+            />
+            <span class="db-name">{{ datasetTitle || schema.database }}</span>
             <span class="db-engine">(MariaDB 11.4)</span>
           </button>
 
@@ -125,7 +137,11 @@ function isForeignKeyColumn(table: SchemaTable, columnName: string): boolean {
             <!-- Tables -->
             <li role="treeitem" :aria-expanded="!!expanded.tables">
               <button type="button" class="tree-row" @click="toggle('tables')">
-                <span class="caret">{{ expanded.tables ? '▾' : '▸' }}</span>
+                <AppIcon
+                  :name="expanded.tables ? 'chevron-down' : 'chevron-right'"
+                  :size="12"
+                  class="caret"
+                />
                 <span>Tables ({{ schema.tables.length }})</span>
               </button>
 
@@ -146,7 +162,11 @@ function isForeignKeyColumn(table: SchemaTable, columnName: string): boolean {
                     @click="toggle(`table:${table.name}`)"
                     @dblclick="emit('preview-table', table.name)"
                   >
-                    <span class="caret">{{ expanded[`table:${table.name}`] ? '▾' : '▸' }}</span>
+                    <AppIcon
+                      :name="expanded[`table:${table.name}`] ? 'chevron-down' : 'chevron-right'"
+                      :size="12"
+                      class="caret"
+                    />
                     <span class="node-table">{{ table.name }}</span>
                   </button>
 
@@ -154,9 +174,15 @@ function isForeignKeyColumn(table: SchemaTable, columnName: string): boolean {
                     <!-- Columns -->
                     <li role="treeitem" :aria-expanded="expanded[`cols:${table.name}`] !== false">
                       <button type="button" class="tree-row" @click="toggle(`cols:${table.name}`)">
-                        <span class="caret">{{
-                          expanded[`cols:${table.name}`] !== false ? '▾' : '▸'
-                        }}</span>
+                        <AppIcon
+                          :name="
+                            expanded[`cols:${table.name}`] !== false
+                              ? 'chevron-down'
+                              : 'chevron-right'
+                          "
+                          :size="12"
+                          class="caret"
+                        />
                         <span>Columns ({{ table.columns.length }})</span>
                       </button>
                       <ul
@@ -193,7 +219,11 @@ function isForeignKeyColumn(table: SchemaTable, columnName: string): boolean {
                     <!-- Indexes -->
                     <li role="treeitem" :aria-expanded="!!expanded[`idx:${table.name}`]">
                       <button type="button" class="tree-row" @click="toggle(`idx:${table.name}`)">
-                        <span class="caret">{{ expanded[`idx:${table.name}`] ? '▾' : '▸' }}</span>
+                        <AppIcon
+                          :name="expanded[`idx:${table.name}`] ? 'chevron-down' : 'chevron-right'"
+                          :size="12"
+                          class="caret"
+                        />
                         <span>Indexes ({{ table.indexes.length }})</span>
                       </button>
                       <ul v-if="expanded[`idx:${table.name}`]" class="tree-branch" role="group">
@@ -219,7 +249,11 @@ function isForeignKeyColumn(table: SchemaTable, columnName: string): boolean {
                     <!-- Triggers -->
                     <li role="treeitem" :aria-expanded="!!expanded[`trg:${table.name}`]">
                       <button type="button" class="tree-row" @click="toggle(`trg:${table.name}`)">
-                        <span class="caret">{{ expanded[`trg:${table.name}`] ? '▾' : '▸' }}</span>
+                        <AppIcon
+                          :name="expanded[`trg:${table.name}`] ? 'chevron-down' : 'chevron-right'"
+                          :size="12"
+                          class="caret"
+                        />
                         <span>Triggers ({{ table.triggers.length }})</span>
                       </button>
                       <ul v-if="expanded[`trg:${table.name}`]" class="tree-branch" role="group">
@@ -248,7 +282,11 @@ function isForeignKeyColumn(table: SchemaTable, columnName: string): boolean {
             <!-- Views -->
             <li v-if="schema.views.length > 0" role="treeitem" :aria-expanded="!!expanded.views">
               <button type="button" class="tree-row" @click="toggle('views')">
-                <span class="caret">{{ expanded.views ? '▾' : '▸' }}</span>
+                <AppIcon
+                  :name="expanded.views ? 'chevron-down' : 'chevron-right'"
+                  :size="12"
+                  class="caret"
+                />
                 <span>Views ({{ schema.views.length }})</span>
               </button>
               <ul v-if="expanded.views" class="tree-branch" role="group">

@@ -11,6 +11,8 @@ export interface EditorTab {
   edited: number;
   /** The app wrote this text and nobody has changed it, so the app may replace it. */
   origin?: 'preview' | 'history';
+  /** Raw `#q=2.…` exercise fragment (<= 8,000 chars); re-validated on every read. */
+  exercise?: string;
 }
 
 export interface HistoryEntry {
@@ -21,9 +23,13 @@ export interface HistoryEntry {
   summary: string;
 }
 
+export type TextSize = 'normal' | 'large' | 'presentation';
+
 export interface AppSettings extends SessionSettings {
   stopOnError: boolean;
   theme: 'light' | 'dark';
+  statusExpanded?: boolean;
+  textSize?: TextSize;
 }
 
 export interface PersistedStateV1 {

@@ -69,5 +69,21 @@ export default defineConfig({
     // The CSP (server/src/static.ts) has no data: in font-src, so small font
     // subsets must ship as files instead of being inlined as data: URIs.
     assetsInlineLimit: (filePath) => (/\.woff2$/.test(filePath) ? false : undefined),
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            {
+              name: 'editor',
+              test: /node_modules[\\/](?:@codemirror|@lezer|style-mod|w3c-keyname|crelt)[\\/]/,
+            },
+            {
+              name: 'sql-prefix',
+              test: /explain-prefix\.ts$/,
+            },
+          ],
+        },
+      },
+    },
   },
 });

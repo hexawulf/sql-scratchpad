@@ -1,0 +1,1046 @@
+[
+  {
+    "name": "sort one table",
+    "sql": "SELECT * FROM Students ORDER BY last_name",
+    "rowsRead": 1000,
+    "returned": 1000,
+    "plan": {
+      "query_optimization": {
+        "r_total_time_ms": 0.013477572
+      },
+      "query_block": {
+        "select_id": 1,
+        "cost": 0.82829416,
+        "r_loops": 1,
+        "r_total_time_ms": 1.048500915,
+        "nested_loop": [
+          {
+            "read_sorted_file": {
+              "r_rows": 1000,
+              "filesort": {
+                "sort_key": "Students.last_name",
+                "r_loops": 1,
+                "r_total_time_ms": 0.97673761,
+                "r_limit": 1001,
+                "r_used_priority_queue": true,
+                "r_output_rows": 1000,
+                "r_sort_mode": "sort_key,addon_fields",
+                "table": {
+                  "table_name": "Students",
+                  "access_type": "ALL",
+                  "loops": 1,
+                  "r_loops": 1,
+                  "rows": 1000,
+                  "r_rows": 1000,
+                  "cost": 0.1738548,
+                  "r_table_time_ms": 0.173803478,
+                  "r_other_time_ms": 0.783023855,
+                  "r_engine_stats": {
+                    "pages_accessed": 5
+                  },
+                  "filtered": 100,
+                  "r_filtered": 100
+                }
+              }
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "sort with limit",
+    "sql": "SELECT * FROM Students ORDER BY last_name LIMIT 5",
+    "rowsRead": 1000,
+    "returned": null,
+    "plan": {
+      "query_optimization": {
+        "r_total_time_ms": 0.014762106
+      },
+      "query_block": {
+        "select_id": 1,
+        "cost": 0.1738548,
+        "r_loops": 1,
+        "r_total_time_ms": 0.246660643,
+        "nested_loop": [
+          {
+            "read_sorted_file": {
+              "r_rows": 5,
+              "filesort": {
+                "sort_key": "Students.last_name",
+                "r_loops": 1,
+                "r_total_time_ms": 0.233253319,
+                "r_limit": 5,
+                "r_used_priority_queue": true,
+                "r_output_rows": 6,
+                "r_sort_mode": "sort_key,rowid",
+                "table": {
+                  "table_name": "Students",
+                  "access_type": "ALL",
+                  "loops": 1,
+                  "r_loops": 1,
+                  "rows": 1000,
+                  "r_rows": 1000,
+                  "cost": 0.1738548,
+                  "r_table_time_ms": 0.09163344,
+                  "r_other_time_ms": 0.144931568,
+                  "r_engine_stats": {
+                    "pages_accessed": 15
+                  },
+                  "filtered": 100,
+                  "r_filtered": 100
+                }
+              }
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "filter and sort",
+    "sql": "SELECT * FROM Students WHERE started_year = 2022 ORDER BY last_name",
+    "rowsRead": 1000,
+    "returned": 200,
+    "plan": {
+      "query_optimization": {
+        "r_total_time_ms": 0.021887256
+      },
+      "query_block": {
+        "select_id": 1,
+        "cost": 0.82829416,
+        "r_loops": 1,
+        "r_total_time_ms": 0.28735428,
+        "nested_loop": [
+          {
+            "read_sorted_file": {
+              "r_rows": 200,
+              "filesort": {
+                "sort_key": "Students.last_name",
+                "r_loops": 1,
+                "r_total_time_ms": 0.267333613,
+                "r_limit": 1001,
+                "r_used_priority_queue": true,
+                "r_output_rows": 200,
+                "r_sort_mode": "sort_key,addon_fields",
+                "table": {
+                  "table_name": "Students",
+                  "access_type": "ALL",
+                  "loops": 1,
+                  "r_loops": 1,
+                  "rows": 1000,
+                  "r_rows": 1000,
+                  "cost": 0.1738548,
+                  "r_table_time_ms": 0.155830036,
+                  "r_other_time_ms": 0.105652925,
+                  "r_engine_stats": {
+                    "pages_accessed": 5
+                  },
+                  "filtered": 100,
+                  "r_filtered": 20,
+                  "attached_condition": "Students.started_year = 2022"
+                }
+              }
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "sort before a join",
+    "sql": "SELECT s.last_name, e.score FROM Students s JOIN Enrolments e USING (student_id) ORDER BY s.last_name LIMIT 10",
+    "rowsRead": 1010,
+    "returned": null,
+    "plan": {
+      "query_optimization": {
+        "r_total_time_ms": 0.034842986
+      },
+      "query_block": {
+        "select_id": 1,
+        "cost": 1.139244,
+        "r_loops": 1,
+        "r_total_time_ms": 0.440324221,
+        "nested_loop": [
+          {
+            "read_sorted_file": {
+              "r_rows": 4,
+              "filesort": {
+                "sort_key": "s.last_name",
+                "r_loops": 1,
+                "r_total_time_ms": 0.420012527,
+                "r_used_priority_queue": false,
+                "r_output_rows": 1000,
+                "r_buffer_size": "320KiB",
+                "r_sort_mode": "packed_sort_key,packed_addon_fields",
+                "table": {
+                  "table_name": "s",
+                  "access_type": "ALL",
+                  "possible_keys": ["PRIMARY"],
+                  "loops": 1,
+                  "r_loops": 1,
+                  "rows": 1000,
+                  "r_rows": 1000,
+                  "cost": 0.1738548,
+                  "r_table_time_ms": 0.116089764,
+                  "r_other_time_ms": 0.299406822,
+                  "r_engine_stats": {
+                    "pages_accessed": 5
+                  },
+                  "filtered": 100,
+                  "r_filtered": 100
+                }
+              }
+            }
+          },
+          {
+            "table": {
+              "table_name": "e",
+              "access_type": "ref",
+              "possible_keys": ["PRIMARY"],
+              "key": "PRIMARY",
+              "key_length": "4",
+              "used_key_parts": ["student_id"],
+              "ref": ["ws_abcdef012345.s.student_id"],
+              "loops": 1000,
+              "r_loops": 4,
+              "rows": 1,
+              "r_rows": 2.5,
+              "cost": 0.9653892,
+              "r_table_time_ms": 0.011028929,
+              "r_other_time_ms": 0.003883708,
+              "r_engine_stats": {
+                "pages_accessed": 8
+              },
+              "filtered": 100,
+              "r_filtered": 100
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "group by an index",
+    "sql": "SELECT department_id, COUNT(*) FROM Students GROUP BY department_id",
+    "rowsRead": 1000,
+    "returned": null,
+    "plan": {
+      "query_optimization": {
+        "r_total_time_ms": 0.020592686
+      },
+      "query_block": {
+        "select_id": 1,
+        "cost": 0.80777028,
+        "r_loops": 1,
+        "r_total_time_ms": 0.146667696,
+        "nested_loop": [
+          {
+            "table": {
+              "table_name": "Students",
+              "access_type": "index",
+              "key": "fk_students_department",
+              "key_length": "4",
+              "used_key_parts": ["department_id"],
+              "loops": 1,
+              "r_loops": 1,
+              "rows": 1000,
+              "r_rows": 1000,
+              "cost": 0.15333092,
+              "r_table_time_ms": 0.103073822,
+              "r_other_time_ms": 0.040804027,
+              "r_engine_stats": {
+                "pages_accessed": 1
+              },
+              "filtered": 100,
+              "r_filtered": 100,
+              "using_index": true
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "distinct",
+    "sql": "SELECT DISTINCT started_year FROM Students",
+    "rowsRead": 1000,
+    "returned": null,
+    "plan": {
+      "query_optimization": {
+        "r_total_time_ms": 0.017842981
+      },
+      "query_block": {
+        "select_id": 1,
+        "cost": 0.1738548,
+        "r_loops": 1,
+        "r_total_time_ms": 0.253815899,
+        "temporary_table": {
+          "nested_loop": [
+            {
+              "table": {
+                "table_name": "Students",
+                "access_type": "ALL",
+                "loops": 1,
+                "r_loops": 1,
+                "rows": 1000,
+                "r_rows": 1000,
+                "cost": 0.1738548,
+                "r_table_time_ms": 0.118628726,
+                "r_other_time_ms": 0.132598034,
+                "r_engine_stats": {
+                  "pages_accessed": 5
+                },
+                "filtered": 100,
+                "r_filtered": 100
+              }
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "count",
+    "sql": "SELECT COUNT(*) FROM Students",
+    "rowsRead": 1000,
+    "returned": null,
+    "plan": {
+      "query_optimization": {
+        "r_total_time_ms": 0.008881349
+      },
+      "query_block": {
+        "select_id": 1,
+        "cost": 0.15333092,
+        "r_loops": 1,
+        "r_total_time_ms": 0.102240882,
+        "nested_loop": [
+          {
+            "table": {
+              "table_name": "Students",
+              "access_type": "index",
+              "key": "fk_students_department",
+              "key_length": "4",
+              "used_key_parts": ["department_id"],
+              "loops": 1,
+              "r_loops": 1,
+              "rows": 1000,
+              "r_rows": 1000,
+              "cost": 0.15333092,
+              "r_table_time_ms": 0.074613364,
+              "r_other_time_ms": 0.025590327,
+              "r_engine_stats": {
+                "pages_accessed": 1
+              },
+              "filtered": 100,
+              "r_filtered": 100,
+              "using_index": true
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "group and sort",
+    "sql": "SELECT c.title, COUNT(e.score) n FROM Courses c JOIN Enrolments e USING (course_id) GROUP BY c.course_id, c.title ORDER BY n",
+    "rowsRead": 3485,
+    "returned": 20,
+    "plan": {
+      "query_optimization": {
+        "r_total_time_ms": 0.037813471
+      },
+      "query_block": {
+        "select_id": 1,
+        "cost": 0.054614,
+        "r_loops": 1,
+        "r_total_time_ms": 3.144800264,
+        "filesort": {
+          "sort_key": "count(e.score)",
+          "r_loops": 1,
+          "r_total_time_ms": 0.019438613,
+          "r_limit": 1001,
+          "r_used_priority_queue": true,
+          "r_output_rows": 20,
+          "r_sort_mode": "sort_key,rowid",
+          "temporary_table": {
+            "nested_loop": [
+              {
+                "table": {
+                  "table_name": "c",
+                  "access_type": "ALL",
+                  "possible_keys": ["PRIMARY"],
+                  "loops": 1,
+                  "r_loops": 1,
+                  "rows": 20,
+                  "r_rows": 20,
+                  "cost": 0.0141148,
+                  "r_table_time_ms": 0.008058444,
+                  "r_other_time_ms": 0.005710155,
+                  "r_engine_stats": {
+                    "pages_accessed": 1
+                  },
+                  "filtered": 100,
+                  "r_filtered": 100
+                }
+              },
+              {
+                "table": {
+                  "table_name": "e",
+                  "access_type": "ref",
+                  "possible_keys": ["fk_enrolments_course"],
+                  "key": "fk_enrolments_course",
+                  "key_length": "4",
+                  "used_key_parts": ["course_id"],
+                  "ref": ["ws_abcdef012345.c.course_id"],
+                  "loops": 20,
+                  "r_loops": 20,
+                  "rows": 1,
+                  "r_rows": 173.25,
+                  "cost": 0.0404992,
+                  "r_table_time_ms": 1.874365987,
+                  "r_other_time_ms": 1.230413013,
+                  "r_engine_stats": {
+                    "pages_accessed": 6973
+                  },
+                  "filtered": 100,
+                  "r_filtered": 100
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "table never reached",
+    "sql": "SELECT * FROM Students s JOIN Enrolments e USING (student_id) WHERE s.last_name = 'Nobody'",
+    "rowsRead": 1000,
+    "returned": 0,
+    "plan": {
+      "query_optimization": {
+        "r_total_time_ms": 0.033648771
+      },
+      "query_block": {
+        "select_id": 1,
+        "cost": 1.139244,
+        "r_loops": 1,
+        "r_total_time_ms": 0.146958723,
+        "nested_loop": [
+          {
+            "table": {
+              "table_name": "s",
+              "access_type": "ALL",
+              "possible_keys": ["PRIMARY"],
+              "loops": 1,
+              "r_loops": 1,
+              "rows": 1000,
+              "r_rows": 1000,
+              "cost": 0.1738548,
+              "r_table_time_ms": 0.114142892,
+              "r_other_time_ms": 0.030567896,
+              "r_engine_stats": {
+                "pages_accessed": 5
+              },
+              "filtered": 100,
+              "r_filtered": 0,
+              "attached_condition": "s.last_name = 'Nobody'"
+            }
+          },
+          {
+            "table": {
+              "table_name": "e",
+              "access_type": "ref",
+              "possible_keys": ["PRIMARY"],
+              "key": "PRIMARY",
+              "key_length": "4",
+              "used_key_parts": ["student_id"],
+              "ref": ["ws_abcdef012345.s.student_id"],
+              "loops": 1000,
+              "r_loops": 0,
+              "rows": 1,
+              "r_rows": null,
+              "cost": 0.9653892,
+              "r_engine_stats": {},
+              "filtered": 100,
+              "r_filtered": null
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "left join",
+    "sql": "SELECT s.student_id FROM Students s LEFT JOIN Enrolments e USING (student_id) WHERE e.student_id IS NULL",
+    "rowsRead": 2000,
+    "returned": null,
+    "plan": {
+      "query_optimization": {
+        "r_total_time_ms": 0.0230614
+      },
+      "query_block": {
+        "select_id": 1,
+        "cost": 1.11872012,
+        "r_loops": 1,
+        "r_total_time_ms": 0.763183825,
+        "nested_loop": [
+          {
+            "table": {
+              "table_name": "s",
+              "access_type": "index",
+              "key": "fk_students_department",
+              "key_length": "4",
+              "used_key_parts": ["department_id"],
+              "loops": 1,
+              "r_loops": 1,
+              "rows": 1000,
+              "r_rows": 1000,
+              "cost": 0.15333092,
+              "r_table_time_ms": 0.068070269,
+              "r_other_time_ms": 0.044145822,
+              "r_engine_stats": {
+                "pages_accessed": 1
+              },
+              "filtered": 100,
+              "r_filtered": 100,
+              "using_index": true
+            }
+          },
+          {
+            "table": {
+              "table_name": "e",
+              "access_type": "ref",
+              "possible_keys": ["PRIMARY"],
+              "key": "PRIMARY",
+              "key_length": "4",
+              "used_key_parts": ["student_id"],
+              "ref": ["ws_abcdef012345.s.student_id"],
+              "loops": 1000,
+              "r_loops": 1000,
+              "rows": 1,
+              "r_rows": 1,
+              "cost": 0.9653892,
+              "r_table_time_ms": 0.624343759,
+              "r_other_time_ms": 0.024436253,
+              "r_engine_stats": {
+                "pages_accessed": 2011
+              },
+              "filtered": 100,
+              "r_filtered": 100,
+              "attached_condition": "trigcond(e.student_id is null)",
+              "not_exists": true
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "not in",
+    "sql": "SELECT * FROM Courses WHERE course_id NOT IN (SELECT course_id FROM Enrolments WHERE score > 99)",
+    "rowsRead": 20,
+    "returned": null,
+    "plan": {
+      "query_optimization": {
+        "r_total_time_ms": 0.03518419
+      },
+      "query_block": {
+        "select_id": 1,
+        "cost": 0.0141148,
+        "r_loops": 1,
+        "r_total_time_ms": 1.81157435,
+        "nested_loop": [
+          {
+            "table": {
+              "table_name": "Courses",
+              "access_type": "ALL",
+              "loops": 1,
+              "r_loops": 1,
+              "rows": 20,
+              "r_rows": 20,
+              "cost": 0.0141148,
+              "r_table_time_ms": 0.00749646,
+              "r_other_time_ms": 0.023472853,
+              "r_engine_stats": {
+                "pages_accessed": 1
+              },
+              "filtered": 100,
+              "r_filtered": 100,
+              "attached_condition": "!<in_optimizer>(Courses.course_id,<exists>(subquery#2))"
+            }
+          }
+        ],
+        "subqueries": [
+          {
+            "query_block": {
+              "select_id": 2,
+              "cost": 0.00345856,
+              "nested_loop": [
+                {
+                  "table": {
+                    "table_name": "Enrolments",
+                    "access_type": "index_subquery",
+                    "possible_keys": ["fk_enrolments_course"],
+                    "key": "fk_enrolments_course",
+                    "key_length": "4",
+                    "used_key_parts": ["course_id"],
+                    "ref": ["func"],
+                    "loops": 1,
+                    "r_loops": 0,
+                    "rows": 1,
+                    "r_rows": null,
+                    "cost": 0.00345856,
+                    "r_table_time_ms": 1.708761185,
+                    "r_other_time_ms": 0.069866874,
+                    "r_engine_stats": {
+                      "pages_accessed": 6973
+                    },
+                    "filtered": 100,
+                    "r_filtered": null
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "cte used twice",
+    "sql": "WITH a AS (SELECT course_id, AVG(score) m FROM Enrolments GROUP BY course_id) SELECT * FROM a x JOIN a y ON x.m < y.m",
+    "rowsRead": 6990,
+    "returned": null,
+    "plan": {
+      "query_optimization": {
+        "r_total_time_ms": 0.074412656
+      },
+      "query_block": {
+        "select_id": 1,
+        "cost": 0.020671934,
+        "r_loops": 1,
+        "r_total_time_ms": 1.69402945,
+        "nested_loop": [
+          {
+            "table": {
+              "table_name": "<derived2>",
+              "access_type": "ALL",
+              "loops": 1,
+              "r_loops": 1,
+              "rows": 2,
+              "r_rows": 20,
+              "cost": 0.010089369,
+              "r_table_time_ms": 0.005319038,
+              "r_other_time_ms": 0.00902158,
+              "filtered": 100,
+              "r_filtered": 100,
+              "materialized": {
+                "query_block": {
+                  "select_id": 2,
+                  "cost": 2.860074205,
+                  "r_loops": 1,
+                  "r_total_time_ms": 0.886930617,
+                  "filesort": {
+                    "sort_key": "Enrolments.course_id",
+                    "r_loops": 1,
+                    "r_total_time_ms": 0.008379578,
+                    "r_used_priority_queue": false,
+                    "r_output_rows": 20,
+                    "r_buffer_size": "600",
+                    "r_sort_mode": "sort_key,rowid",
+                    "temporary_table": {
+                      "nested_loop": [
+                        {
+                          "table": {
+                            "table_name": "Enrolments",
+                            "access_type": "ALL",
+                            "loops": 1,
+                            "r_loops": 1,
+                            "rows": 3465,
+                            "r_rows": 3465,
+                            "cost": 0.5756498,
+                            "r_table_time_ms": 0.341364923,
+                            "r_other_time_ms": 0.521581035,
+                            "r_engine_stats": {
+                              "pages_accessed": 10
+                            },
+                            "filtered": 100,
+                            "r_filtered": 100
+                          }
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "block-nl-join": {
+              "table": {
+                "table_name": "<derived3>",
+                "access_type": "ALL",
+                "loops": 2,
+                "r_loops": 2,
+                "rows": 2,
+                "r_rows": 20,
+                "cost": 0.010582565,
+                "r_table_time_ms": 0.009132762,
+                "r_other_time_ms": 0.006964055,
+                "filtered": 100,
+                "r_filtered": 100
+              },
+              "buffer_type": "flat",
+              "buffer_size": "152",
+              "join_type": "BNL",
+              "attached_condition": "x.m < y.m",
+              "r_loops": 20,
+              "r_filtered": 47.5,
+              "r_unpack_time_ms": 0.007948054,
+              "r_other_time_ms": 0.026051956,
+              "r_effective_rows": 20,
+              "materialized": {
+                "query_block": {
+                  "select_id": 3,
+                  "cost": 2.860074205,
+                  "r_loops": 1,
+                  "r_total_time_ms": 0.762802479,
+                  "filesort": {
+                    "sort_key": "Enrolments.course_id",
+                    "r_loops": 1,
+                    "r_total_time_ms": 0.005579695,
+                    "r_used_priority_queue": false,
+                    "r_output_rows": 20,
+                    "r_buffer_size": "600",
+                    "r_sort_mode": "sort_key,rowid",
+                    "temporary_table": {
+                      "nested_loop": [
+                        {
+                          "table": {
+                            "table_name": "Enrolments",
+                            "access_type": "ALL",
+                            "loops": 1,
+                            "r_loops": 1,
+                            "rows": 3465,
+                            "r_rows": 3465,
+                            "cost": 0.5756498,
+                            "r_table_time_ms": 0.285567975,
+                            "r_other_time_ms": 0.457003093,
+                            "r_engine_stats": {
+                              "pages_accessed": 10
+                            },
+                            "filtered": 100,
+                            "r_filtered": 100
+                          }
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "except",
+    "sql": "SELECT student_id FROM Students EXCEPT SELECT student_id FROM Enrolments",
+    "rowsRead": 4465,
+    "returned": null,
+    "plan": {
+      "query_optimization": {
+        "r_total_time_ms": 0.025208981
+      },
+      "query_block": {
+        "union_result": {
+          "table_name": "<except1,2>",
+          "access_type": "ALL",
+          "r_loops": 1,
+          "r_rows": 0,
+          "query_specifications": [
+            {
+              "query_block": {
+                "select_id": 1,
+                "cost": 0.15333092,
+                "r_loops": 1,
+                "r_total_time_ms": 0.23184836,
+                "nested_loop": [
+                  {
+                    "table": {
+                      "table_name": "Students",
+                      "access_type": "index",
+                      "key": "fk_students_department",
+                      "key_length": "4",
+                      "used_key_parts": ["department_id"],
+                      "loops": 1,
+                      "r_loops": 1,
+                      "rows": 1000,
+                      "r_rows": 1000,
+                      "cost": 0.15333092,
+                      "r_table_time_ms": 0.094744421,
+                      "r_other_time_ms": 0.13488611,
+                      "r_engine_stats": {
+                        "pages_accessed": 1
+                      },
+                      "filtered": 100,
+                      "r_filtered": 100,
+                      "using_index": true
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "query_block": {
+                "select_id": 2,
+                "operation": "EXCEPT",
+                "cost": 0.517473845,
+                "r_loops": 1,
+                "r_total_time_ms": 0.65777175,
+                "nested_loop": [
+                  {
+                    "table": {
+                      "table_name": "Enrolments",
+                      "access_type": "index",
+                      "key": "fk_enrolments_course",
+                      "key_length": "4",
+                      "used_key_parts": ["course_id"],
+                      "loops": 1,
+                      "r_loops": 1,
+                      "rows": 3465,
+                      "r_rows": 3465,
+                      "cost": 0.517473845,
+                      "r_table_time_ms": 0.304253931,
+                      "r_other_time_ms": 0.352805304,
+                      "r_engine_stats": {
+                        "pages_accessed": 5
+                      },
+                      "filtered": 100,
+                      "r_filtered": 100,
+                      "using_index": true
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "window in a derived table",
+    "sql": "SELECT * FROM (SELECT course_id, score, ROW_NUMBER() OVER (PARTITION BY course_id ORDER BY score DESC) r FROM Enrolments) t WHERE r = 1 ORDER BY course_id",
+    "rowsRead": 6930,
+    "returned": null,
+    "plan": {
+      "query_optimization": {
+        "r_total_time_ms": 0.048982896
+      },
+      "query_block": {
+        "select_id": 1,
+        "cost": 0.164832139,
+        "r_loops": 1,
+        "r_total_time_ms": 1.707055428,
+        "nested_loop": [
+          {
+            "read_sorted_file": {
+              "r_rows": 20,
+              "filesort": {
+                "sort_key": "t.course_id",
+                "r_loops": 1,
+                "r_total_time_ms": 0.087779838,
+                "r_limit": 1001,
+                "r_used_priority_queue": false,
+                "r_output_rows": 20,
+                "r_buffer_size": "71KiB",
+                "r_sort_mode": "sort_key,rowid",
+                "table": {
+                  "table_name": "<derived2>",
+                  "access_type": "ALL",
+                  "loops": 1,
+                  "r_loops": 1,
+                  "rows": 3465,
+                  "r_rows": 3465,
+                  "cost": 0.164832139,
+                  "r_table_time_ms": 0.079855552,
+                  "r_other_time_ms": 0.366138683,
+                  "filtered": 100,
+                  "r_filtered": 0.577200577,
+                  "attached_condition": "t.r = 1",
+                  "materialized": {
+                    "query_block": {
+                      "select_id": 2,
+                      "cost": 0.5756498,
+                      "r_loops": 1,
+                      "r_total_time_ms": 1.612772636,
+                      "window_functions_computation": {
+                        "sorts": [
+                          {
+                            "filesort": {
+                              "sort_key": "Enrolments.course_id, Enrolments.score desc",
+                              "r_loops": 1,
+                              "r_total_time_ms": 0.286270455,
+                              "r_used_priority_queue": false,
+                              "r_output_rows": 3465,
+                              "r_buffer_size": "88KiB",
+                              "r_sort_mode": "sort_key,rowid"
+                            }
+                          }
+                        ],
+                        "temporary_table": {
+                          "nested_loop": [
+                            {
+                              "table": {
+                                "table_name": "Enrolments",
+                                "access_type": "ALL",
+                                "loops": 1,
+                                "r_loops": 1,
+                                "rows": 3465,
+                                "r_rows": 3465,
+                                "cost": 0.5756498,
+                                "r_table_time_ms": 0.402601069,
+                                "r_other_time_ms": 0.253645297,
+                                "r_engine_stats": {
+                                  "pages_accessed": 10
+                                },
+                                "filtered": 100,
+                                "r_filtered": 100
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "one row",
+    "sql": "SELECT * FROM Students WHERE student_id = 5",
+    "rowsRead": 1,
+    "returned": 1,
+    "plan": {
+      "query_optimization": {
+        "r_total_time_ms": 0.027737907
+      },
+      "query_block": {
+        "select_id": 1,
+        "r_loops": 1,
+        "r_total_time_ms": 0.0009332943,
+        "nested_loop": [
+          {
+            "table": {
+              "table_name": "Students",
+              "access_type": "const",
+              "possible_keys": ["PRIMARY"],
+              "key": "PRIMARY",
+              "key_length": "4",
+              "used_key_parts": ["student_id"],
+              "ref": ["const"],
+              "r_loops": 0,
+              "rows": 1,
+              "r_rows": null,
+              "r_engine_stats": {
+                "pages_accessed": 2
+              },
+              "filtered": 100,
+              "r_filtered": null
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "join over the limit",
+    "sql": "SELECT * FROM Enrolments e JOIN Students s USING (student_id)",
+    "rowsRead": null,
+    "returned": 1000,
+    "plan": {
+      "query_optimization": {
+        "r_total_time_ms": 0.035966953
+      },
+      "query_block": {
+        "select_id": 1,
+        "cost": 3.6757036,
+        "r_loops": 1,
+        "r_total_time_ms": 0.390638846,
+        "nested_loop": [
+          {
+            "table": {
+              "table_name": "e",
+              "access_type": "ALL",
+              "possible_keys": ["PRIMARY"],
+              "loops": 1,
+              "r_loops": 1,
+              "rows": 3465,
+              "r_rows": 1001,
+              "cost": 0.5756498,
+              "r_table_time_ms": 0.119331206,
+              "r_other_time_ms": 0.091412661,
+              "r_engine_stats": {
+                "pages_accessed": 4
+              },
+              "filtered": 100,
+              "r_filtered": 100
+            }
+          },
+          {
+            "table": {
+              "table_name": "s",
+              "access_type": "eq_ref",
+              "possible_keys": ["PRIMARY"],
+              "key": "PRIMARY",
+              "key_length": "4",
+              "used_key_parts": ["student_id"],
+              "ref": ["ws_abcdef012345.e.student_id"],
+              "loops": 3465,
+              "r_loops": 1001,
+              "r_table_loops": 289,
+              "rows": 1,
+              "r_rows": 1,
+              "cost": 3.1000538,
+              "r_table_time_ms": 0.158077971,
+              "r_other_time_ms": 0.019498825,
+              "r_engine_stats": {
+                "pages_accessed": 580
+              },
+              "filtered": 100,
+              "r_filtered": 100
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "delete with sort",
+    "sql": "DELETE FROM Enrolments ORDER BY score LIMIT 5",
+    "rowsRead": null,
+    "returned": null,
+    "plan": {
+      "query_block": {
+        "select_id": 1,
+        "filesort": {
+          "table": {
+            "delete": 1,
+            "table_name": "Enrolments",
+            "access_type": "ALL",
+            "rows": 3465
+          }
+        }
+      }
+    }
+  }
+]

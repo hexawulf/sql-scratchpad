@@ -131,6 +131,7 @@ test.describe('Two windows', () => {
     await expect(second.getByTestId('tx-badge').first()).toBeVisible();
 
     await page.getByTestId('dataset-select').selectOption('empty');
+    await page.getByTestId('confirm-delete-btn').click();
     await expect(tree).toContainText('Tables (0)');
     await expect(second.getByTestId('dataset-select')).toHaveValue('empty');
     await expect(second.getByTestId('tx-badge')).toHaveCount(0);

@@ -50,6 +50,7 @@ test.describe('Export .sql', () => {
     await expect(page.getByTestId('expired-banner')).toHaveCount(0);
 
     await page.getByTestId('reset-btn').click();
+    await page.getByTestId('confirm-delete-btn').click();
     await expect(page.getByTestId('schema-tree')).not.toContainText('my_work');
     await page
       .locator('input[type="file"]')

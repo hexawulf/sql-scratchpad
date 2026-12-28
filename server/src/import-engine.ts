@@ -10,7 +10,7 @@ import type {
 import type { FastifyBaseLogger } from 'fastify';
 import type { AppConfig } from './config.js';
 import { dropFinishedColumns } from './db.js';
-import { ApiError } from './errors.js';
+import { ApiError, dbRestartingError, isDbRestartError } from './errors.js';
 import {
   checkDenylistDetail,
   isConnectionLostError,
@@ -781,8 +781,16 @@ export class ImportEngine {
             fatal?: boolean;
           };
 
-          if (isConnectionLostError(mysqlErr)) {
+          if (isConnectionLostError(mysqlErr) || isDbRestartError(mysqlErr)) {
             connectionBroken = true;
+            if (
+              isDbRestartError(mysqlErr) &&
+              mysqlErr.errno !== 1153 &&
+              Buffer.byteLength(stmt.sql, 'utf8') < 2 * 1024 * 1024 &&
+              !this.workspaceManager.isSessionAbortRequested(ws, 'A')
+            ) {
+              throw dbRestartingError(true);
+            }
           }
 
           const alreadyApplied = statementsOk > 0;

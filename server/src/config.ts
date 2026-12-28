@@ -102,7 +102,7 @@ const EnvSchema = z
       .default(10 * 60 * 1000),
     JANITOR_INTERVAL_MS: timerMs().default(5 * 60 * 1000),
     MAX_WORKSPACES: z.coerce.number().int().positive().default(50),
-    MAX_WORKSPACES_PER_IP: z.coerce.number().int().positive().default(6),
+    MAX_WORKSPACES_PER_IP: z.coerce.number().int().positive().default(40),
     IPV6_PREFIX_BITS: z.coerce.number().int().min(1).max(128).default(64),
     LOADTEST_ALLOW_IPS: z
       .string()
@@ -149,7 +149,7 @@ const EnvSchema = z
       .number()
       .int()
       .positive()
-      .default(30 * 1024 * 1024),
+      .default(150 * 1024 * 1024),
   })
   .superRefine((data, ctx) => {
     if (data.NODE_ENV === 'production' && parseIpAllowList(data.LOADTEST_ALLOW_IPS).size > 0) {

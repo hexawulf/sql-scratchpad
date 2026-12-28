@@ -344,7 +344,7 @@ export class WorkspaceManager {
         const error = new ApiError(
           429,
           'PER_IP_WORKSPACE_LIMIT',
-          `You have reached the maximum of ${this.config.MAX_WORKSPACES_PER_IP} active workspaces per IP. Close a workspace or wait for it to expire.`,
+          `${this.config.MAX_WORKSPACES_PER_IP} people on your network are already using SQL Scratchpad. A place becomes free about 2 minutes after someone closes the page.`,
           Math.max(1, Math.ceil((earliestExpiresAt - now) / 1000)),
         );
         return { scope: 'owner', error };
@@ -407,7 +407,7 @@ export class WorkspaceManager {
         throw new ApiError(
           503,
           'STORAGE_BUDGET_EXCEEDED',
-          'Total workspace storage budget exceeded',
+          'Workspace storage is full right now. Existing workspaces keep working; try again in a few minutes.',
         );
       }
 

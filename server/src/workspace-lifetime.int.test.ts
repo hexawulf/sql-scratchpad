@@ -212,17 +212,17 @@ describe('workspace lifetime across reloads and tabs (real MariaDB 11.4)', () =>
     expect((await schema(ws, page(1))).status, 'page 1 was open all the time').toBe(200);
   });
 
-  it('visitor number 7 gets the slot of the workspace that was left first, never one in use', async () => {
+  it('visitor number 41 gets the slot of the workspace that was left first, never one in use', async () => {
     const mine: Ws[] = [];
-    for (let i = 0; i < 6; i += 1) mine.push((await create(page(i + 1))).ws);
-    expect((await create(page(7))).status, 'all six are in use').toBe(429);
+    for (let i = 0; i < 40; i += 1) mine.push((await create(page(i + 1))).ws);
+    expect((await create(page(41))).status, 'all forty are in use').toBe(429);
 
     await leave(mine[3]!, page(4));
     await leave(mine[1]!, page(2));
-    expect((await create(page(7))).status, 'a slot in grace is free to take').toBe(201);
+    expect((await create(page(41))).status, 'a slot in grace is free to take').toBe(201);
     expect((await schema(mine[3]!, page(4))).status, 'left first, so it went first').toBe(404);
     expect((await schema(mine[1]!, page(2))).status, 'left later, so it stayed').toBe(200);
-    expect((await create(page(8))).status, 'nothing is in grace any more').toBe(429);
+    expect((await create(page(42))).status, 'nothing is in grace any more').toBe(429);
   });
 
   it('another visitor cannot take a per-visitor slot, and the server-wide cap frees grace slots too', async () => {

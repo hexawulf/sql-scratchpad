@@ -10,6 +10,7 @@ import {
   watch,
 } from 'vue';
 import { Pane, Splitpanes } from 'splitpanes';
+import type { ImportMode } from '@sql-scratchpad/shared';
 import type { AppSettings } from './types/state';
 import {
   buildAutocommitSql,
@@ -48,12 +49,14 @@ const loadShare = createLazyLoader(() => import('./components/share'));
 const loadAbout = createLazyLoader(() => import('./components/AboutModal.vue'));
 const loadSettings = createLazyLoader(() => import('./components/SettingsDrawer.vue'));
 const loadImport = createLazyLoader(() => import('./components/ImportModal.vue'));
+const loadConfirmDelete = createLazyLoader(() => import('./components/ConfirmDeleteModal.vue'));
 
 const ShareModal = defineAsyncComponent(async () => (await loadShare()).ShareModal);
 const SharedQueryModal = defineAsyncComponent(async () => (await loadShare()).SharedQueryModal);
 const AboutModal = defineAsyncComponent(loadAbout);
 const SettingsDrawer = defineAsyncComponent(loadSettings);
 const ImportModal = defineAsyncComponent(loadImport);
+const ConfirmDeleteModal = defineAsyncComponent(loadConfirmDelete);
 
 const persisted = loadPersistedState();
 const settings = reactive<AppSettings>(persisted?.settings ?? createDefaultSettings());
@@ -118,6 +121,7 @@ const {
   schemaLoading,
   showWelcome,
   dbChanged,
+  dbEdited,
   statusEntries,
   importing,
   exporting,
@@ -149,6 +153,52 @@ const {
   noteClosed,
   clearHistory,
 } = workspace;
+
+interface PendingDeleteAction {
+  onConfirm: () => Promise<void>;
+  onCancel?: () => void;
+}
+const pendingDelete = ref<PendingDeleteAction | null>(null);
+const confirmExported = ref(false);
+
+async function confirmOrRun(onConfirm: () => Promise<void>, onCancel?: () => void): Promise<void> {
+  if (!dbChanged.value) {
+    void onConfirm();
+    return;
+  }
+  const loaded = await loadChunk(loadConfirmDelete, reportLoadError);
+  if (!loaded) {
+    onCancel?.();
+    return;
+  }
+  confirmExported.value = false;
+  pendingDelete.value = { onConfirm, ...(onCancel ? { onCancel } : {}) };
+}
+
+function handleCancelDelete(): void {
+  const action = pendingDelete.value;
+  pendingDelete.value = null;
+  confirmExported.value = false;
+  action?.onCancel?.();
+}
+
+async function handleConfirmDelete(): Promise<void> {
+  const action = pendingDelete.value;
+  pendingDelete.value = null;
+  confirmExported.value = false;
+  if (action) await action.onConfirm();
+}
+
+async function handleConfirmExport(): Promise<void> {
+  const ok = await handleExport();
+  if (ok) confirmExported.value = true;
+}
+
+// If another window changes the database while the confirmation dialog is open, close it so the
+// user sees the new tables before deciding.
+watch(dbEdited, () => {
+  if (pendingDelete.value) handleCancelDelete();
+});
 
 function reportLoadError(message: string): void {
   errorBanner.value = message;
@@ -227,25 +277,52 @@ function handleRunStatementClick(): void {
 }
 
 async function handleDatasetChange(newDataset: string): Promise<void> {
-  currentDataset.value = newDataset;
-  showWelcome.value = false;
-  await resetWorkspaceTo(newDataset);
+  confirmOrRun(
+    async () => {
+      currentDataset.value = newDataset;
+      showWelcome.value = false;
+      await resetWorkspaceTo(newDataset);
+    },
+    () => toolbarRef.value?.syncDatasetSelect(currentDataset.value),
+  );
 }
 
 async function handleWelcomePickEmpty(): Promise<void> {
-  showWelcome.value = false;
-  currentDataset.value = 'empty';
-  await resetWorkspaceTo('empty');
+  confirmOrRun(async () => {
+    showWelcome.value = false;
+    currentDataset.value = 'empty';
+    await resetWorkspaceTo('empty');
+  });
 }
 
 async function handleWelcomePickSample(): Promise<void> {
-  showWelcome.value = false;
-  currentDataset.value = 'sample-library';
-  if (activeTab.value.sql.trim() === '' || activeTab.value.sql === DEFAULT_STARTER_SQL) {
-    activeTab.value.sql = SAMPLE_SQL;
-    touchTab(activeTab.value);
+  confirmOrRun(async () => {
+    showWelcome.value = false;
+    currentDataset.value = 'sample-library';
+    if (activeTab.value.sql.trim() === '' || activeTab.value.sql === DEFAULT_STARTER_SQL) {
+      activeTab.value.sql = SAMPLE_SQL;
+      touchTab(activeTab.value);
+    }
+    await resetWorkspaceTo('sample-library');
+  });
+}
+
+function handleImportConfirm(mode: ImportMode): void {
+  if (mode === 'fresh' && dbChanged.value) {
+    const file = importFile.value;
+    if (!file) return;
+    importDialog.close();
+    confirmOrRun(async () => {
+      try {
+        const text = await file.text();
+        await importScript(file.name, text, 'fresh');
+      } catch (err) {
+        reportLoadError((err as Error).message || `Failed to read ${file.name}`);
+      }
+    });
+    return;
   }
-  await resetWorkspaceTo('sample-library');
+  void importDialog.confirm(mode);
 }
 
 function handleUpdateSql(nextSql: string): void {
@@ -325,7 +402,7 @@ const actionGroups = computed<ActionGroup[]>(() => {
           menuLabel: 'Reset DB',
           title: 'Reset workspace database',
           disabled: running.value,
-          run: () => resetWorkspaceTo(currentDataset.value),
+          run: () => confirmOrRun(() => resetWorkspaceTo(currentDataset.value).then(() => {})),
         },
       ],
     },
@@ -597,8 +674,18 @@ onBeforeUnmount(() => {
       :is-query-only="importDialog.isQueryOnly.value"
       :can-open-in-editor="importDialog.canOpenInEditor.value"
       @close="importDialog.close"
-      @confirm="importDialog.confirm"
+      @confirm="handleImportConfirm"
       @open-in-editor="importDialog.openInEditor"
+    />
+
+    <ConfirmDeleteModal
+      v-if="pendingDelete !== null"
+      :exporting="exporting"
+      :exported="confirmExported"
+      :busy="running"
+      @cancel="handleCancelDelete"
+      @confirm="handleConfirmDelete"
+      @export="handleConfirmExport"
     />
 
     <ShareModal

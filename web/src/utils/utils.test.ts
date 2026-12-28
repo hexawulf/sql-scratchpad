@@ -173,16 +173,27 @@ describe('status-format (status log wording)', () => {
     expect(lines[1]?.message).toBe('[09:05:01] Warning 1265: Data truncated');
   });
 
-  it('formats 429 and 503 ApiHttpError messages with Retry-After in seconds or minutes', () => {
+  it('formats 429 and 503 ApiHttpError messages cleanly without appending minutes to PER_IP_WORKSPACE_LIMIT or DB_RESTARTING', () => {
     const capErr = new ApiHttpError(
       429,
       'PER_IP_WORKSPACE_LIMIT',
-      'You have reached the maximum of 6 active workspaces per IP. Close a workspace or wait for it to expire.',
+      '40 people on your network are already using SQL Scratchpad. A place becomes free about 2 minutes after someone closes the page.',
       7200,
     );
     expect(formatApiErrorForUser(capErr)).toEqual({
       message:
-        'You have reached the maximum of 6 active workspaces per IP. Close a workspace or wait for it to expire. Please try again in 120 minutes.',
+        '40 people on your network are already using SQL Scratchpad. A place becomes free about 2 minutes after someone closes the page.',
+      isRateLimitOrCapacity: true,
+    });
+
+    const restartErr = new ApiHttpError(
+      503,
+      'DB_RESTARTING',
+      'The database is restarting. Your tables are kept. Try again in a few seconds.',
+      3,
+    );
+    expect(formatApiErrorForUser(restartErr)).toEqual({
+      message: 'The database is restarting. Your tables are kept. Try again in a few seconds.',
       isRateLimitOrCapacity: true,
     });
 

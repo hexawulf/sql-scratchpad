@@ -18,7 +18,7 @@ import type { FastifyBaseLogger } from 'fastify';
 import { AnswerMemory, jsonBytes, type Answer } from './answer-memory.js';
 import type { AppConfig } from './config.js';
 import { dropFinishedColumns, isRowTooLarge } from './db.js';
-import { ApiError } from './errors.js';
+import { ApiError, dbRestartingError, isDbRestartError } from './errors.js';
 import type { IpHasher } from './logger.js';
 import type { WorkspaceManager } from './workspace-manager.js';
 
@@ -983,8 +983,14 @@ export class ExecEngine {
             fatal?: boolean;
           };
 
-          if (isConnectionLostError(mysqlErr)) {
+          if (isConnectionLostError(mysqlErr) || isDbRestartError(mysqlErr)) {
             connectionBroken = true;
+            if (
+              isDbRestartError(mysqlErr) &&
+              !this.workspaceManager.isSessionAbortRequested(ws, req.session)
+            ) {
+              throw dbRestartingError(true);
+            }
           }
 
           fail(

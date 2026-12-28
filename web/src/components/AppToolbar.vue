@@ -22,9 +22,13 @@ const emit = defineEmits<{
 }>();
 
 const schemaBtnRef = ref<HTMLButtonElement | null>(null);
+const datasetSelectRef = ref<HTMLSelectElement | null>(null);
 
 defineExpose({
   focusSchemaBtn: () => schemaBtnRef.value?.focus(),
+  syncDatasetSelect: (value: string) => {
+    if (datasetSelectRef.value) datasetSelectRef.value.value = value;
+  },
 });
 </script>
 
@@ -36,6 +40,7 @@ defineExpose({
       <label class="select-wrap" title="Dataset">
         <span class="sr-only">Dataset</span>
         <select
+          ref="datasetSelectRef"
           aria-label="Dataset"
           class="tb-select"
           data-testid="dataset-select"

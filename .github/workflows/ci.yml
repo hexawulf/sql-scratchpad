@@ -190,9 +190,9 @@ jobs:
           SQLSCRATCHPAD_ADMIN_PASSWORD: ci-admin-password
           LOG_LEVEL: warn
           SQLSCRATCHPAD_BASE_URL: http://127.0.0.1:5050
-        # The suite creates ~30 workspaces from one IP, more than the real 20/h create budget.
-        # Pass 1 exempts 127.0.0.1 (test server only, see AGENTS.md); pass 2 runs the per-IP
-        # cap test alone on a fresh server with the real limits.
+        # Pass 1 exempts 127.0.0.1 (test server only, see AGENTS.md) so repeated E2E runs stay
+        # independent of per-IP limits (40 live, 200 creates/h); pass 2 runs the per-IP cap test
+        # alone on a fresh server with MAX_WORKSPACES_PER_IP=6 and real limits enabled.
         run: |
           start_app() {
             node server/dist/server.js &
@@ -211,7 +211,7 @@ jobs:
           node scripts/assert-results.ts e2e.json 65
           kill "${APP_PID}"
           wait "${APP_PID}" 2>/dev/null || true
-          start_app
+          MAX_WORKSPACES_PER_IP=6 start_app
           PLAYWRIGHT_JSON_OUTPUT_FILE=e2e-cap.json pnpm exec playwright test --project=chromium --workers=1 --reporter=list,json --grep "per-IP workspace cap"
           node scripts/assert-results.ts e2e-cap.json 1
 

@@ -248,8 +248,8 @@ describe('SQL Scratchpad M8-lite hostile corpus & hardening integration (real Ma
     const localCookies = new Map<string, string>();
 
     try {
-      // Create 6 workspaces from same IP (even while spoofing different X-Forwarded-For values)
-      for (let i = 0; i < 6; i += 1) {
+      // Create 40 workspaces from same IP (even while spoofing different X-Forwarded-For values)
+      for (let i = 0; i < 40; i += 1) {
         const res = await rlCtx.app.inject({
           method: 'POST',
           url: '/api/workspaces',
@@ -264,7 +264,7 @@ describe('SQL Scratchpad M8-lite hostile corpus & hardening integration (real Ma
         if (c) localCookies.set(id, c);
       }
 
-      // 7th create from same IP (with spoofed X-Forwarded-For) -> 429 with friendly message + Retry-After
+      // 41st create from same IP (with spoofed X-Forwarded-For) -> 429 with friendly message + Retry-After
       const seventh = await rlCtx.app.inject({
         method: 'POST',
         url: '/api/workspaces',
@@ -276,8 +276,8 @@ describe('SQL Scratchpad M8-lite hostile corpus & hardening integration (real Ma
       expect(Number(seventh.headers['retry-after'])).toBeGreaterThan(0);
       const seventhBody = JSON.parse(seventh.body) as { error: { code: string; message: string } };
       expect(seventhBody.error.code).toBe('PER_IP_WORKSPACE_LIMIT');
-      expect(seventhBody.error.message.toLowerCase()).toContain(
-        'close a workspace or wait for it to expire',
+      expect(seventhBody.error.message).toBe(
+        '40 people on your network are already using SQL Scratchpad. A place becomes free about 2 minutes after someone closes the page.',
       );
 
       // Verify ownership stored only as hash, never raw IP
@@ -309,12 +309,12 @@ describe('SQL Scratchpad M8-lite hostile corpus & hardening integration (real Ma
         if (c) localCookies.set(id, c);
       }
 
-      // Verify schema 120/min rate limit returns 429 + Retry-After on 121st call
+      // Verify schema 1200/min rate limit returns 429 + Retry-After on 1201st call
       const targetWs = localWsIds[0]!;
       const targetCookie = localCookies.get(targetWs)
         ? { cookie: localCookies.get(targetWs)! }
         : {};
-      for (let i = 0; i < 120; i += 1) {
+      for (let i = 0; i < 1200; i += 1) {
         const s = await rlCtx.app.inject({
           method: 'GET',
           url: `/api/workspaces/${targetWs}/schema`,
@@ -611,7 +611,7 @@ describe('SQL Scratchpad M8-lite hostile corpus & hardening integration (real Ma
     await assertCanaryHealthy(bystander.wsId);
   });
 
-  it('F1: shares 6-workspace cap within same IPv6 /64 and between plain IPv4 and IPv4-mapped IPv6, but isolates different /64s', async () => {
+  it('F1: shares 40-workspace cap within same IPv6 /64 and between plain IPv4 and IPv4-mapped IPv6, but isolates different /64s', async () => {
     const rlCfg = loadConfig({
       ...process.env,
       LOG_LEVEL: 'silent',
@@ -625,19 +625,12 @@ describe('SQL Scratchpad M8-lite hostile corpus & hardening integration (real Ma
     const localWsIds: Array<{ id: string; cookie?: string }> = [];
 
     try {
-      for (const addr of [
-        '2001:db8:abcd:1234::1',
-        '2001:db8:abcd:1234::2',
-        '2001:db8:abcd:1234::3',
-        '2001:db8:abcd:1234::4',
-        '2001:db8:abcd:1234::5',
-        '2001:db8:abcd:1234::6',
-      ]) {
+      for (let i = 1; i <= 40; i += 1) {
         const res = await rlCtx.app.inject({
           method: 'POST',
           url: '/api/workspaces',
           remoteAddress: '10.0.0.1',
-          headers: { 'x-forwarded-for': addr },
+          headers: { 'x-forwarded-for': `2001:db8:abcd:1234::${i.toString(16)}` },
           payload: { dataset: 'empty' },
         });
         expect(res.statusCode).toBe(201);
@@ -647,7 +640,7 @@ describe('SQL Scratchpad M8-lite hostile corpus & hardening integration (real Ma
         });
       }
 
-      // 7th create from another host in the SAME /64 must hit 429 PER_IP_WORKSPACE_LIMIT
+      // 41st create from another host in the SAME /64 must hit 429 PER_IP_WORKSPACE_LIMIT
       const same64Blocked = await rlCtx.app.inject({
         method: 'POST',
         url: '/api/workspaces',
@@ -675,15 +668,19 @@ describe('SQL Scratchpad M8-lite hostile corpus & hardening integration (real Ma
         cookie: cookieOf(diff64Ok),
       });
 
-      // Plain IPv4 + IPv4-mapped IPv6 share one 6-workspace cap
-      for (const addr of [
-        '203.0.113.88',
-        '::ffff:203.0.113.88',
-        '203.0.113.88',
-        '::ffff:203.0.113.88',
-        '203.0.113.88',
-        '::ffff:203.0.113.88',
-      ]) {
+      // Clean up IPv6 workspaces before testing IPv4+mapped against the 50 global cap
+      for (const { id, cookie } of localWsIds.splice(0)) {
+        await rlCtx.app.inject({
+          method: 'DELETE',
+          url: `/api/workspaces/${id}`,
+          remoteAddress: '10.0.0.1',
+          headers: cookie ? { cookie } : {},
+        });
+      }
+
+      // Plain IPv4 + IPv4-mapped IPv6 share one 40-workspace cap
+      for (let i = 0; i < 40; i += 1) {
+        const addr = i % 2 === 0 ? '203.0.113.88' : '::ffff:203.0.113.88';
         const res = await rlCtx.app.inject({
           method: 'POST',
           url: '/api/workspaces',
@@ -722,7 +719,7 @@ describe('SQL Scratchpad M8-lite hostile corpus & hardening integration (real Ma
     }
   });
 
-  it('F2: rate-limits /reset (10/h), /kill (60/min), and DELETE (60/min) with Retry-After on 429', async () => {
+  it('F2: rate-limits /reset (200/h), /kill (600/min), and DELETE (600/min) with Retry-After on 429', async () => {
     const rlCfg = loadConfig({
       ...process.env,
       LOG_LEVEL: 'silent',
@@ -748,8 +745,8 @@ describe('SQL Scratchpad M8-lite hostile corpus & hardening integration (real Ma
       const f2Cookie = cookieOf(created);
       f2Header = f2Cookie ? { cookie: f2Cookie } : {};
 
-      // /reset: 10 allowed per hour, 11th -> 429 + Retry-After
-      for (let i = 0; i < 10; i += 1) {
+      // /reset: 200 allowed per hour, 201st -> 429 + Retry-After
+      for (let i = 0; i < 200; i += 1) {
         const res = await rlCtx.app.inject({
           method: 'POST',
           url: `/api/workspaces/${wsId}/reset`,
@@ -759,18 +756,18 @@ describe('SQL Scratchpad M8-lite hostile corpus & hardening integration (real Ma
         });
         expect(res.statusCode, `reset #${i + 1}`).toBe(200);
       }
-      const reset11 = await rlCtx.app.inject({
+      const reset201 = await rlCtx.app.inject({
         method: 'POST',
         url: `/api/workspaces/${wsId}/reset`,
         remoteAddress: '198.51.100.60',
         headers: f2Header,
         payload: { dataset: 'empty' },
       });
-      expect(reset11.statusCode).toBe(429);
-      expect(Number(reset11.headers['retry-after'])).toBeGreaterThan(0);
+      expect(reset201.statusCode).toBe(429);
+      expect(Number(reset201.headers['retry-after'])).toBeGreaterThan(0);
 
-      // /kill: 60 allowed per minute, 61st -> 429 + Retry-After
-      for (let i = 0; i < 60; i += 1) {
+      // /kill: 600 allowed per minute, 601st -> 429 + Retry-After
+      for (let i = 0; i < 600; i += 1) {
         const res = await rlCtx.app.inject({
           method: 'POST',
           url: `/api/workspaces/${wsId}/sessions/A/kill`,
@@ -779,17 +776,17 @@ describe('SQL Scratchpad M8-lite hostile corpus & hardening integration (real Ma
         });
         expect(res.statusCode).toBe(200);
       }
-      const kill61 = await rlCtx.app.inject({
+      const kill601 = await rlCtx.app.inject({
         method: 'POST',
         url: `/api/workspaces/${wsId}/sessions/A/kill`,
         remoteAddress: '198.51.100.61',
         headers: f2Header,
       });
-      expect(kill61.statusCode).toBe(429);
-      expect(Number(kill61.headers['retry-after'])).toBeGreaterThan(0);
+      expect(kill601.statusCode).toBe(429);
+      expect(Number(kill601.headers['retry-after'])).toBeGreaterThan(0);
 
-      // DELETE: 60 allowed per minute, 61st -> 429 + Retry-After
-      for (let i = 0; i < 60; i += 1) {
+      // DELETE: 600 allowed per minute, 601st -> 429 + Retry-After
+      for (let i = 0; i < 600; i += 1) {
         const res = await rlCtx.app.inject({
           method: 'DELETE',
           url: '/api/workspaces/aaaaaaaaaaaaaaaaaaaaaaaaaa',
@@ -797,13 +794,13 @@ describe('SQL Scratchpad M8-lite hostile corpus & hardening integration (real Ma
         });
         expect(res.statusCode).toBe(404);
       }
-      const del61 = await rlCtx.app.inject({
+      const del601 = await rlCtx.app.inject({
         method: 'DELETE',
         url: '/api/workspaces/aaaaaaaaaaaaaaaaaaaaaaaaaa',
         remoteAddress: '198.51.100.62',
       });
-      expect(del61.statusCode).toBe(429);
-      expect(Number(del61.headers['retry-after'])).toBeGreaterThan(0);
+      expect(del601.statusCode).toBe(429);
+      expect(Number(del601.headers['retry-after'])).toBeGreaterThan(0);
     } finally {
       if (wsId) {
         await rlCtx.app.inject({
@@ -817,7 +814,7 @@ describe('SQL Scratchpad M8-lite hostile corpus & hardening integration (real Ma
     }
   });
 
-  it('F3: rotating the daily log salt does not reset the 6-workspace per-IP cap', async () => {
+  it('F3: rotating the daily log salt does not reset the 40-workspace per-IP cap', async () => {
     const day1 = new Date('2026-11-19T23:59:00Z');
     const day2 = new Date('2026-11-20T00:01:00Z');
     const ipHasher = new IpHasher(day1);
@@ -837,7 +834,7 @@ describe('SQL Scratchpad M8-lite hostile corpus & hardening integration (real Ma
     try {
       const logHashBefore = ipHasher.hash('198.51.100.70', day1);
 
-      for (let i = 0; i < 6; i += 1) {
+      for (let i = 0; i < 40; i += 1) {
         const res = await rlCtx.app.inject({
           method: 'POST',
           url: '/api/workspaces',
@@ -855,16 +852,16 @@ describe('SQL Scratchpad M8-lite hostile corpus & hardening integration (real Ma
       const logHashAfter = ipHasher.hash('198.51.100.70', day2);
       expect(logHashAfter).not.toBe(logHashBefore);
 
-      // 7th create from the SAME IP must still hit the 6-workspace cap
-      const seventhAfterRotation = await rlCtx.app.inject({
+      // 41st create from the SAME IP must still hit the 40-workspace cap
+      const fortyFirstAfterRotation = await rlCtx.app.inject({
         method: 'POST',
         url: '/api/workspaces',
         remoteAddress: '198.51.100.70',
         payload: { dataset: 'empty' },
       });
-      expect(seventhAfterRotation.statusCode).toBe(429);
-      expect(Number(seventhAfterRotation.headers['retry-after'])).toBeGreaterThan(0);
-      expect(JSON.parse(seventhAfterRotation.body)).toMatchObject({
+      expect(fortyFirstAfterRotation.statusCode).toBe(429);
+      expect(Number(fortyFirstAfterRotation.headers['retry-after'])).toBeGreaterThan(0);
+      expect(JSON.parse(fortyFirstAfterRotation.body)).toMatchObject({
         error: { code: 'PER_IP_WORKSPACE_LIMIT' },
       });
     } finally {
@@ -1074,7 +1071,7 @@ describe('SQL Scratchpad M8-lite hostile corpus & hardening integration (real Ma
     }
   });
 
-  it('POST /api/workspaces/:wsId/close is authorized by the ownership cookie (not IP), accepts beacon-style empty/text POST, frees cap slots, and rate-limits at 60/min', async () => {
+  it('POST /api/workspaces/:wsId/close is authorized by the ownership cookie (not IP), accepts beacon-style empty/text POST, frees cap slots, and rate-limits at 600/min', async () => {
     const rlCfg = loadConfig({
       ...process.env,
       LOG_LEVEL: 'silent',
@@ -1089,8 +1086,8 @@ describe('SQL Scratchpad M8-lite hostile corpus & hardening integration (real Ma
     const localCookies = new Map<string, string>();
 
     try {
-      // Fill all 6 slots for owner IP 198.51.100.90
-      for (let i = 0; i < 6; i += 1) {
+      // Fill all 40 slots for owner IP 198.51.100.90
+      for (let i = 0; i < 40; i += 1) {
         const res = await rlCtx.app.inject({
           method: 'POST',
           url: '/api/workspaces',
@@ -1177,12 +1174,12 @@ describe('SQL Scratchpad M8-lite hostile corpus & hardening integration (real Ma
         const c = cookieOf(replacement);
         if (c) localCookies.set(id, c);
       }
-      expect(rlCtx.workspaceManager.getWorkspaceCount()).toBe(6);
+      expect(rlCtx.workspaceManager.getWorkspaceCount()).toBe(40);
       expect(() => rlCtx.workspaceManager.getWorkspace(targetWsId)).toThrow(/not found/);
       expect(rlCtx.workspaceManager.getWorkspace(secondWsId).wsId).toBe(secondWsId);
 
-      // Rate-limited at 60/min like DELETE (unknown wsId -> 404 until the limiter trips at 61)
-      for (let i = 0; i < 60; i += 1) {
+      // Rate-limited at 600/min like DELETE (unknown wsId -> 404 until the limiter trips at 601)
+      for (let i = 0; i < 600; i += 1) {
         const res = await rlCtx.app.inject({
           method: 'POST',
           url: '/api/workspaces/aaaaaaaaaaaaaaaaaaaaaaaaaa/close',
@@ -1191,14 +1188,14 @@ describe('SQL Scratchpad M8-lite hostile corpus & hardening integration (real Ma
         });
         expect(res.statusCode).toBe(404);
       }
-      const close61 = await rlCtx.app.inject({
+      const close601 = await rlCtx.app.inject({
         method: 'POST',
         url: '/api/workspaces/aaaaaaaaaaaaaaaaaaaaaaaaaa/close',
         remoteAddress: '10.0.0.1',
         headers: { 'x-forwarded-for': '198.51.100.95' },
       });
-      expect(close61.statusCode).toBe(429);
-      expect(Number(close61.headers['retry-after'])).toBeGreaterThan(0);
+      expect(close601.statusCode).toBe(429);
+      expect(Number(close601.headers['retry-after'])).toBeGreaterThan(0);
     } finally {
       for (const id of localWsIds) {
         await rlCtx.app.inject({

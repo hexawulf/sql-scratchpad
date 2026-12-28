@@ -58,11 +58,27 @@ export const BODY_LIMIT_BYTES = 256 * 1024;
 const IMPORT_SQL_MAX_BYTES = 6 * 1024 * 1024;
 const IMPORT_BODY_LIMIT_BYTES = 7 * 1024 * 1024;
 const MAX_CONCURRENT_IMPORTS_GLOBAL = 2;
-const MAX_CONCURRENT_EXECS_PER_IP = 4;
+export const MAX_CONCURRENT_EXECS_PER_IP = 4;
 /** A query that has to wait for others of the same address gives up after this time. */
 const EXEC_SLOT_WAIT_MS = 5000;
-const MAX_CONCURRENT_IMPORTS_PER_IP = 1;
+export const MAX_CONCURRENT_IMPORTS_PER_IP = 1;
 const HEALTH_CACHE_TTL_MS = 2_000;
+
+/** Per-IP route rate limits, sized so a classroom behind one campus NAT works without extra setup. */
+export const ROUTE_RATE_LIMITS = {
+  createWorkspace: { max: 200, timeWindow: '1 hour' },
+  resetWorkspace: { max: 200, timeWindow: '1 hour' },
+  exec: { max: 600, timeWindow: '1 minute' },
+  schema: { max: 1200, timeWindow: '1 minute' },
+  import: { max: 200, timeWindow: '1 hour' },
+  export: { max: 200, timeWindow: '1 hour' },
+  health: { max: 600, timeWindow: '1 minute' },
+  datasets: { max: 600, timeWindow: '1 minute' },
+  kill: { max: 600, timeWindow: '1 minute' },
+  close: { max: 600, timeWindow: '1 minute' },
+  deleteWorkspace: { max: 600, timeWindow: '1 minute' },
+  pages: { max: 6000, timeWindow: '1 minute' },
+} as const;
 
 export interface BuildAppOptions {
   config: AppConfig;
@@ -333,7 +349,7 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
 
   // One visit loads about ten files.
   const pageLimit = rateLimitEnabled
-    ? { preHandler: app.rateLimit({ max: 600, timeWindow: '1 minute' }) }
+    ? { preHandler: app.rateLimit({ ...ROUTE_RATE_LIMITS.pages }) }
     : {};
   const staticDir = options.staticDir ?? resolve(__dirname, '..', '..', 'web', 'dist');
   const staticRegistered = registerStaticSpa(app, staticDir, pageLimit);
@@ -436,8 +452,7 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
       config: rateLimitEnabled
         ? {
             rateLimit: {
-              max: 60,
-              timeWindow: '1 minute',
+              ...ROUTE_RATE_LIMITS.health,
               allowList: (req) =>
                 isLoopbackIp(req.ip) || loadtestAllowIps.has(unwrapMappedIpv4(req.ip || '')),
             },
@@ -466,7 +481,7 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
   app.get(
     '/api/datasets',
     {
-      config: rateLimitEnabled ? { rateLimit: { max: 60, timeWindow: '1 minute' } } : undefined,
+      config: rateLimitEnabled ? { rateLimit: { ...ROUTE_RATE_LIMITS.datasets } } : undefined,
     },
     async () => {
       return datasets;
@@ -477,7 +492,9 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
     '/api/workspaces',
     {
       schema: { body: datasetBodySchema },
-      config: rateLimitEnabled ? { rateLimit: { max: 20, timeWindow: '1 hour' } } : undefined,
+      config: rateLimitEnabled
+        ? { rateLimit: { ...ROUTE_RATE_LIMITS.createWorkspace } }
+        : undefined,
     },
     async (req, reply): Promise<CreateWorkspaceResponse> => {
       const ownerIpHash = ipHasher.key(req.ip || 'unknown');
@@ -518,7 +535,7 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
     '/api/workspaces/:wsId/reset',
     {
       schema: { params: wsIdParamsSchema, body: datasetBodySchema },
-      config: rateLimitEnabled ? { rateLimit: { max: 10, timeWindow: '1 hour' } } : undefined,
+      config: rateLimitEnabled ? { rateLimit: { ...ROUTE_RATE_LIMITS.resetWorkspace } } : undefined,
       preHandler: requireWorkspacePage,
     },
     async (req): Promise<ResetWorkspaceResponse> => {
@@ -539,7 +556,7 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
     '/api/workspaces/:wsId/exec',
     {
       schema: { params: wsIdParamsSchema, body: execBodySchema },
-      config: rateLimitEnabled ? { rateLimit: { max: 60, timeWindow: '1 minute' } } : undefined,
+      config: rateLimitEnabled ? { rateLimit: { ...ROUTE_RATE_LIMITS.exec } } : undefined,
       preHandler: async (req) => {
         await requireWorkspacePage(req);
         if (answers.isFull(limitedClient(req))) {
@@ -592,7 +609,7 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
     {
       bodyLimit: IMPORT_BODY_LIMIT_BYTES,
       schema: { params: wsIdParamsSchema, body: importBodySchema },
-      config: rateLimitEnabled ? { rateLimit: { max: 20, timeWindow: '1 hour' } } : undefined,
+      config: rateLimitEnabled ? { rateLimit: { ...ROUTE_RATE_LIMITS.import } } : undefined,
       onRequest: async (req, reply) => {
         // Reject oversized Content-Length and nonexistent workspaces before buffering 7 MB body
         const rawContentLength = req.headers['content-length'];
@@ -720,7 +737,7 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
     '/api/workspaces/:wsId/export',
     {
       schema: { params: wsIdParamsSchema },
-      config: rateLimitEnabled ? { rateLimit: { max: 20, timeWindow: '1 hour' } } : undefined,
+      config: rateLimitEnabled ? { rateLimit: { ...ROUTE_RATE_LIMITS.export } } : undefined,
       preHandler: requireWorkspacePage,
     },
     async (req, reply) => {
@@ -739,7 +756,7 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
     '/api/workspaces/:wsId/schema',
     {
       schema: { params: wsIdParamsSchema },
-      config: rateLimitEnabled ? { rateLimit: { max: 120, timeWindow: '1 minute' } } : undefined,
+      config: rateLimitEnabled ? { rateLimit: { ...ROUTE_RATE_LIMITS.schema } } : undefined,
       preHandler: requireWorkspacePage,
     },
     async (req, reply): Promise<SchemaTree> => {
@@ -761,7 +778,7 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
     '/api/workspaces/:wsId/sessions/:session/kill',
     {
       schema: { params: killParamsSchema },
-      config: rateLimitEnabled ? { rateLimit: { max: 60, timeWindow: '1 minute' } } : undefined,
+      config: rateLimitEnabled ? { rateLimit: { ...ROUTE_RATE_LIMITS.kill } } : undefined,
       preHandler: requireWorkspacePage,
     },
     async (req): Promise<OkResponse> => {
@@ -774,7 +791,7 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
     '/api/workspaces/:wsId/close',
     {
       schema: { params: wsIdParamsSchema },
-      config: rateLimitEnabled ? { rateLimit: { max: 60, timeWindow: '1 minute' } } : undefined,
+      config: rateLimitEnabled ? { rateLimit: { ...ROUTE_RATE_LIMITS.close } } : undefined,
       preHandler: requireWorkspaceCookie,
     },
     async (req): Promise<OkResponse> => {
@@ -798,7 +815,9 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
     '/api/workspaces/:wsId',
     {
       schema: { params: wsIdParamsSchema },
-      config: rateLimitEnabled ? { rateLimit: { max: 60, timeWindow: '1 minute' } } : undefined,
+      config: rateLimitEnabled
+        ? { rateLimit: { ...ROUTE_RATE_LIMITS.deleteWorkspace } }
+        : undefined,
       preHandler: requireWorkspacePage,
     },
     async (req, reply): Promise<OkResponse> => {

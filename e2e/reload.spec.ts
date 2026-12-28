@@ -52,7 +52,7 @@ test.describe('reload keeps the database', () => {
 
     await run(page, 'ROLLBACK; SELECT * FROM my_work;');
     await expect(page.getByTestId('tx-badge')).toHaveCount(0);
-    await expect(page.getByTestId('row-count-summary')).toContainText('Total rows loaded: 1');
+    await expect(page.getByTestId('row-count-summary')).toContainText('1 row');
     expect(created()).toBe(1);
   });
 
@@ -71,7 +71,7 @@ test.describe('reload keeps the database', () => {
     await page.waitForTimeout(500);
 
     await run(page, 'SELECT * FROM my_work;');
-    await expect(page.getByTestId('row-count-summary')).toContainText('Total rows loaded: 1');
+    await expect(page.getByTestId('row-count-summary')).toContainText('1 row');
     expect(created()).toBe(1);
   });
 

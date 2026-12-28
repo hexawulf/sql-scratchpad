@@ -14,6 +14,19 @@ export function formatDurationSeconds(durationMs: number): string {
   return seconds.toFixed(5);
 }
 
+/** Human-friendly execution time: up to 999 ms in ms, then seconds with 1 decimal. */
+export function formatDurationHuman(durationMs: number): string {
+  const ms = Math.max(0, durationMs);
+  if (ms >= 1000) return `${(ms / 1000).toFixed(1)} s`;
+  if (ms < 10) return `${Number(ms.toFixed(1))} ms`;
+  return `${Math.round(ms)} ms`;
+}
+
+export function formatRowCount(count: number): string {
+  const n = Math.max(0, Math.trunc(count));
+  return n === 1 ? '1 row' : `${n.toLocaleString('en-US')} rows`;
+}
+
 export function formatStatementStatusLines(
   result: StatementResult,
   date: Date = new Date(),
@@ -31,17 +44,22 @@ export function formatStatementStatusLines(
       level: 'error',
       message: `[${ts}] ERROR${errnoPart}${statePart}: ${msg}`,
     });
-  } else {
-    const sec = formatDurationSeconds(result.durationMs);
-    const count =
-      result.kind === 'rows'
-        ? (result.rowCount ?? result.rows?.length ?? 0)
-        : (result.affectedRows ?? 0);
-    const truncNote = result.truncated ? ` (truncated at ${count})` : '';
+  } else if (result.kind === 'rows') {
+    const dur = formatDurationHuman(result.durationMs);
+    const count = result.rowCount ?? result.rows?.length ?? 0;
+    const truncNote = result.truncated ? ` (first ${count.toLocaleString('en-US')} rows)` : '';
     lines.push({
       timestamp: ts,
       level: 'info',
-      message: `[${ts}] Query finished in ${sec} second(s). Rows affected: ${count}${truncNote}`,
+      message: `[${ts}] ${formatRowCount(count)} in ${dur}${truncNote}`,
+    });
+  } else {
+    const dur = formatDurationHuman(result.durationMs);
+    const count = result.affectedRows ?? 0;
+    lines.push({
+      timestamp: ts,
+      level: 'info',
+      message: `[${ts}] ${formatRowCount(count)} changed in ${dur}`,
     });
   }
 

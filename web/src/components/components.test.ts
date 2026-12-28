@@ -80,10 +80,8 @@ describe('Vue components', () => {
         truncated: true,
       },
     });
-    expect(wrapper.get('[data-testid="row-count-summary"]').text()).toContain(
-      'Total rows loaded: 2',
-    );
-    expect(wrapper.get('[data-testid="truncated-notice"]').text()).toContain('truncated at 2');
+    expect(wrapper.get('[data-testid="row-count-summary"]').text()).toContain('first 2 rows');
+    expect(wrapper.get('[data-testid="truncated-notice"]').text()).toContain('first 2 rows');
     expect(wrapper.find('script').exists()).toBe(false);
   });
 

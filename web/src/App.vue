@@ -24,7 +24,6 @@ import {
 import { formatNoticeLine } from './utils/status-format';
 import { syncSplitterAria } from './utils/splitter-aria';
 import { createLazyLoader, loadChunk } from './utils/lazy-load';
-import { adaptShortcuts } from './utils/platform';
 import { buildTourTab } from './utils/tour';
 import { extractStatementAtCursor } from './utils/sql-statement';
 import SchemaTree from './components/SchemaTree.vue';
@@ -35,8 +34,8 @@ import AppToolbar from './components/AppToolbar.vue';
 import AppBanners from './components/AppBanners.vue';
 import ResultPane from './components/ResultPane.vue';
 import StatusPane from './components/StatusPane.vue';
-import type { ActionGroup, AppAction } from './components/MobileMenu.vue';
 import SchemaDrawer from './components/SchemaDrawer.vue';
+import { useAppMenus } from './composables/use-app-menus';
 import { useImportDialog } from './composables/use-import-dialog';
 import { useWorkspace } from './composables/use-workspace';
 import { useSharedQuery } from './composables/use-shared-query';
@@ -90,7 +89,6 @@ const importModalLoaded = ref(false);
 
 const isMobile = ref(false);
 const schemaDrawerOpen = ref(false);
-const statusLogExpanded = ref(false);
 let mobileMediaQuery: MediaQueryList | null = null;
 const handleMobileMediaChange = (e: MediaQueryListEvent | MediaQueryList): void => {
   isMobile.value = e.matches;
@@ -383,95 +381,23 @@ async function applySessionToggle(sqlText: string, change: Partial<AppSettings>)
   if (res && !res.results.some((r) => r.kind === 'error')) Object.assign(settings, change);
 }
 
-const formatAction: AppAction = {
-  id: 'format',
-  label: 'Format',
-  title: adaptShortcuts('Format SQL (Ctrl+Shift+F)'),
-  run: () => editorRef.value?.formatDocument(),
-};
-
-const topMobileActions = computed<AppAction[]>(() => [
-  {
-    id: 'explain',
-    label: 'Explain',
-    title: 'Show execution plan for current statement',
-    disabled: running.value,
-    run: runExplain,
-  },
-  formatAction,
-]);
-
-const actionGroups = computed<ActionGroup[]>(() => {
-  const dark = settings.theme === 'dark';
-  return [
-    {
-      id: 'query',
-      label: 'Query',
-      actions: [
-        {
-          id: 'open',
-          label: 'Open',
-          title: 'Open .sql file in editor tab',
-          run: () => openLocalFile(openSqlInEditorTab),
-        },
-        {
-          id: 'save',
-          label: 'Save',
-          title: 'Save .sql file',
-          run: () => saveLocalFile(pushStatus),
-        },
-        {
-          id: 'share',
-          label: 'Share',
-          title: 'Make a link to this query',
-          disabled: !activeTab.value.sql.trim(),
-          run: handleShare,
-        },
-      ],
-    },
-    {
-      id: 'database',
-      label: 'Database',
-      actions: [
-        {
-          id: 'import',
-          label: 'Import .sql…',
-          title: 'Import .sql file into workspace database',
-          disabled: running.value || importing.value,
-          run: importDialog.pick,
-        },
-        {
-          id: 'export',
-          label: exporting.value ? 'Exporting…' : 'Export .sql',
-          title: 'Download the whole workspace database as a .sql file',
-          disabled: exporting.value || importing.value,
-          run: handleExport,
-        },
-        {
-          id: 'reset',
-          label: '↺ Reset DB',
-          menuLabel: 'Reset DB',
-          title: 'Reset workspace database',
-          disabled: running.value,
-          run: () => confirmOrRun(() => resetWorkspaceTo(currentDataset.value).then(() => {})),
-        },
-      ],
-    },
-    {
-      id: 'app',
-      actions: [
-        {
-          id: 'theme',
-          label: dark ? '☀ Light' : '☾ Dark',
-          menuLabel: dark ? '☀ Light theme' : '☾ Dark theme',
-          title: 'Toggle light/dark theme',
-          run: () => (settings.theme = dark ? 'light' : 'dark'),
-        },
-        { id: 'settings', label: '⚙ Session', title: 'Session settings', run: handleOpenSettings },
-        { id: 'about', label: 'About', title: 'About SQL Scratchpad', run: handleOpenAbout },
-      ],
-    },
-  ];
+const { formatAction, topMobileActions, fileMenuGroups, mobileMenuGroups } = useAppMenus({
+  running,
+  importing,
+  exporting,
+  theme: () => settings.theme,
+  shareDisabled: () => !activeTab.value.sql.trim(),
+  onFormat: () => editorRef.value?.formatDocument(),
+  onExplain: runExplain,
+  onOpenLocal: () => openLocalFile(openSqlInEditorTab),
+  onSaveLocal: () => saveLocalFile(pushStatus),
+  onImportPick: importDialog.pick,
+  onExport: handleExport,
+  onReset: () => confirmOrRun(() => resetWorkspaceTo(currentDataset.value).then(() => {})),
+  onShare: handleShare,
+  onToggleTheme: () => (settings.theme = settings.theme === 'dark' ? 'light' : 'dark'),
+  onOpenSettings: handleOpenSettings,
+  onOpenAbout: handleOpenAbout,
 });
 
 function handlePageHide(event: PageTransitionEvent): void {
@@ -524,16 +450,24 @@ onBeforeUnmount(() => {
       :datasets="datasets"
       :current-dataset="currentDataset"
       :running="running"
+      :exporting="exporting"
+      :theme="settings.theme"
       :is-mobile="isMobile"
       :schema-drawer-open="schemaDrawerOpen"
-      :top-mobile-actions="topMobileActions"
+      :share-disabled="!activeTab.sql.trim()"
       :format-action="formatAction"
-      :action-groups="actionGroups"
+      :file-menu-groups="fileMenuGroups"
+      :top-mobile-actions="topMobileActions"
+      :mobile-menu-groups="mobileMenuGroups"
       @change-dataset="handleDatasetChange"
       @run-script="handleRunScriptClick"
       @run-statement="handleRunStatementClick"
       @explain="runExplain"
       @stop="handleStopClick"
+      @share="handleShare"
+      @toggle-theme="settings.theme = settings.theme === 'dark' ? 'light' : 'dark'"
+      @open-settings="handleOpenSettings"
+      @open-about="handleOpenAbout"
       @open-schema-drawer="schemaDrawerOpen = true"
     />
 
@@ -551,6 +485,7 @@ onBeforeUnmount(() => {
           <div class="sidebar-pane">
             <SchemaTree
               :schema="schema"
+              :dataset-title="datasetTitle(currentDataset)"
               :loading="schemaLoading"
               :error="workspaceError"
               @refresh="refreshSchema(true, true)"
@@ -562,101 +497,101 @@ onBeforeUnmount(() => {
         </Pane>
 
         <Pane :size="80" :min-size="50">
-          <Splitpanes
-            horizontal
-            @ready="syncPaneAria"
-            @resize="syncPaneAria"
-            @resized="syncPaneAria"
-          >
-            <Pane :size="44" :min-size="20">
-              <div class="pane-shell">
-                <div class="pane-tabs result-header-bar">
-                  <div class="tab-group" role="tablist">
-                    <button
-                      type="button"
-                      class="sub-tab"
-                      :class="{ active: editorTab === 'query' }"
-                      role="tab"
-                      :aria-selected="editorTab === 'query'"
-                      @click="editorTab = 'query'"
-                    >
-                      Query
-                    </button>
-                    <button
-                      type="button"
-                      class="sub-tab"
-                      :class="{ active: editorTab === 'history' }"
-                      role="tab"
-                      :aria-selected="editorTab === 'history'"
-                      data-testid="history-tab-btn"
-                      @click="editorTab = 'history'"
-                    >
-                      History ({{ historyEntries.length }})
-                    </button>
+          <div class="right-stack">
+            <div class="right-split">
+              <Splitpanes
+                horizontal
+                @ready="syncPaneAria"
+                @resize="syncPaneAria"
+                @resized="syncPaneAria"
+              >
+                <Pane :size="52" :min-size="20">
+                  <div class="pane-shell">
+                    <div class="pane-tabs result-header-bar">
+                      <div class="tab-group" role="tablist">
+                        <button
+                          type="button"
+                          class="sub-tab"
+                          :class="{ active: editorTab === 'query' }"
+                          role="tab"
+                          :aria-selected="editorTab === 'query'"
+                          @click="editorTab = 'query'"
+                        >
+                          Query
+                        </button>
+                        <button
+                          type="button"
+                          class="sub-tab"
+                          :class="{ active: editorTab === 'history' }"
+                          role="tab"
+                          :aria-selected="editorTab === 'history'"
+                          data-testid="history-tab-btn"
+                          @click="editorTab = 'history'"
+                        >
+                          History ({{ historyEntries.length }})
+                        </button>
+                      </div>
+                      <span v-if="txOpen" class="tx-badge" data-testid="tx-badge" role="status">
+                        ● Transaction open (session A)
+                      </span>
+                    </div>
+                    <div class="pane-body">
+                      <SqlEditor
+                        v-show="editorTab === 'query'"
+                        ref="editorRef"
+                        :tab-id="activeTabId"
+                        :model-value="activeTab.sql"
+                        :cursor="activeTab.cursor"
+                        :schema="schema"
+                        :error-line="errorLine"
+                        :theme="settings.theme"
+                        :running="running"
+                        @update:model-value="handleUpdateSql"
+                        @update:cursor="(off) => (activeTab.cursor = off)"
+                        @run-script="(s, off) => executeSql(s, { lineOffset: off })"
+                        @run-statement="(s, line) => executeSql(s, { lineOffset: line - 1 })"
+                        @stop="handleStopClick"
+                        @load-error="reportLoadError"
+                      />
+                      <HistoryPanel
+                        v-if="editorTab === 'history'"
+                        :entries="historyEntries"
+                        @load="loadHistory"
+                        @clear="clearHistory"
+                      />
+                    </div>
                   </div>
-                  <span v-if="txOpen" class="tx-badge" data-testid="tx-badge" role="status">
-                    ● Transaction open (session A)
-                  </span>
-                </div>
-                <div class="pane-body">
-                  <SqlEditor
-                    v-show="editorTab === 'query'"
-                    ref="editorRef"
-                    :tab-id="activeTabId"
-                    :model-value="activeTab.sql"
-                    :cursor="activeTab.cursor"
-                    :schema="schema"
-                    :error-line="errorLine"
-                    :theme="settings.theme"
+                </Pane>
+
+                <Pane :size="48" :min-size="18">
+                  <ResultPane
+                    v-model:result-tab="resultTab"
+                    v-model:selected-result-idx="selectedResultIdx"
+                    :show-welcome="showWelcome"
                     :running="running"
-                    @update:model-value="handleUpdateSql"
-                    @update:cursor="(off) => (activeTab.cursor = off)"
-                    @run-script="(s, off) => executeSql(s, { lineOffset: off })"
-                    @run-statement="(s, line) => executeSql(s, { lineOffset: line - 1 })"
-                    @stop="handleStopClick"
-                    @load-error="reportLoadError"
+                    :importing="importing"
+                    :last-results="lastResults"
+                    :last-import-summary="lastImportSummary"
+                    :row-result-sets="rowResultSets"
+                    :active-result="activeResult"
+                    :active-plan="activePlan"
+                    :plan-component="planComponent"
+                    @run-first="handleWelcomeRunFirst"
+                    @pick-empty="handleWelcomePickEmpty"
+                    @pick-sample="handleWelcomePickSample"
+                    @pick-import="importDialog.pick"
+                    @open-in-editor="openSqlInEditorTab"
                   />
-                  <HistoryPanel
-                    v-if="editorTab === 'history'"
-                    :entries="historyEntries"
-                    @load="loadHistory"
-                    @clear="clearHistory"
-                  />
-                </div>
-              </div>
-            </Pane>
-
-            <Pane :size="38" :min-size="18">
-              <ResultPane
-                v-model:result-tab="resultTab"
-                v-model:selected-result-idx="selectedResultIdx"
-                :show-welcome="showWelcome"
-                :running="running"
-                :importing="importing"
-                :last-results="lastResults"
-                :last-import-summary="lastImportSummary"
-                :row-result-sets="rowResultSets"
-                :active-result="activeResult"
-                :active-plan="activePlan"
-                :plan-component="planComponent"
-                @run-first="handleWelcomeRunFirst"
-                @pick-empty="handleWelcomePickEmpty"
-                @pick-sample="handleWelcomePickSample"
-                @pick-import="importDialog.pick"
-                @open-in-editor="openSqlInEditorTab"
-              />
-            </Pane>
-
-            <Pane :size="18" :min-size="10">
-              <StatusPane
-                :entries="statusEntries"
-                :is-mobile="isMobile"
-                :expanded="statusLogExpanded"
-                @clear="statusEntries = []"
-                @toggle-expanded="statusLogExpanded = !statusLogExpanded"
-              />
-            </Pane>
-          </Splitpanes>
+                </Pane>
+              </Splitpanes>
+            </div>
+            <StatusPane
+              :entries="statusEntries"
+              :expanded="Boolean(settings.statusExpanded)"
+              @clear="statusEntries = []"
+              @toggle-expanded="settings.statusExpanded = !settings.statusExpanded"
+            />
+          </div>
         </Pane>
       </Splitpanes>
     </main>
@@ -664,6 +599,7 @@ onBeforeUnmount(() => {
     <SchemaDrawer v-if="isMobile" :open="schemaDrawerOpen" @close="closeSchemaDrawer">
       <SchemaTree
         :schema="schema"
+        :dataset-title="datasetTitle(currentDataset)"
         :loading="schemaLoading"
         :error="workspaceError"
         @refresh="refreshSchema(true, true)"
@@ -800,6 +736,19 @@ onBeforeUnmount(() => {
 
 .sidebar-pane {
   height: 100%;
+  overflow: hidden;
+}
+
+.right-stack {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.right-split {
+  flex: 1;
+  min-height: 0;
   overflow: hidden;
 }
 

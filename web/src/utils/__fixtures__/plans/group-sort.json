@@ -1,0 +1,69 @@
+{
+  "query_optimization": {
+    "r_total_time_ms": 0.054266448
+  },
+  "query_block": {
+    "select_id": 1,
+    "cost": 0.054614,
+    "r_loops": 1,
+    "r_total_time_ms": 2.132176967,
+    "filesort": {
+      "sort_key": "avg(e.score) desc",
+      "r_loops": 1,
+      "r_total_time_ms": 0.009557554,
+      "r_limit": 1001,
+      "r_used_priority_queue": true,
+      "r_output_rows": 20,
+      "r_sort_mode": "sort_key,rowid",
+      "temporary_table": {
+        "nested_loop": [
+          {
+            "table": {
+              "table_name": "c",
+              "access_type": "index",
+              "possible_keys": ["PRIMARY"],
+              "key": "PRIMARY",
+              "key_length": "4",
+              "used_key_parts": ["course_id"],
+              "loops": 1,
+              "r_loops": 1,
+              "rows": 20,
+              "r_rows": 20,
+              "cost": 0.0141148,
+              "r_table_time_ms": 0.006528822,
+              "r_other_time_ms": 0.005786683,
+              "r_engine_stats": {
+                "pages_accessed": 1
+              },
+              "filtered": 100,
+              "r_filtered": 100
+            }
+          },
+          {
+            "table": {
+              "table_name": "e",
+              "access_type": "ref",
+              "possible_keys": ["fk_enrolments_course"],
+              "key": "fk_enrolments_course",
+              "key_length": "4",
+              "used_key_parts": ["course_id"],
+              "ref": ["ws_485e45c9dfbd.c.course_id"],
+              "loops": 20,
+              "r_loops": 20,
+              "rows": 1,
+              "r_rows": 173.25,
+              "cost": 0.0404992,
+              "r_table_time_ms": 1.896276878,
+              "r_other_time_ms": 0.208350665,
+              "r_engine_stats": {
+                "pages_accessed": 6973
+              },
+              "filtered": 100,
+              "r_filtered": 100
+            }
+          }
+        ]
+      }
+    }
+  }
+}

@@ -18,7 +18,7 @@ interface ImportExportDeps {
   txOpen: Ref<boolean>;
   running: Ref<boolean>;
   showWelcome: Ref<boolean>;
-  resultTab: Ref<'grid' | 'messages'>;
+  resultTab: Ref<'grid' | 'messages' | 'plan'>;
   errorLine: Ref<number | null>;
   bannerNotice: Ref<string | null>;
   errorBanner: Ref<string | null>;

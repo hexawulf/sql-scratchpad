@@ -32,7 +32,7 @@ interface WorkspaceDeps {
   tabs: Ref<EditorTab[]>;
   activeTabId: Ref<string>;
   historyEntries: Ref<HistoryEntry[]>;
-  resultTab: Ref<'grid' | 'messages'>;
+  resultTab: Ref<'grid' | 'messages' | 'plan'>;
   makeTabId: () => string;
   renameShownTab: (id: string) => void;
 }
@@ -73,6 +73,7 @@ export function useWorkspace(deps: WorkspaceDeps) {
   let bootstrapPromise: Promise<void> | null = null;
   const lastResults = ref<StatementResult[]>([]);
   const selectedResultIdx = ref(0);
+  const resetGeneration = ref(0);
 
   const rowResultSets = computed(() =>
     lastResults.value.map((res, idx) => ({ res, idx })).filter((item) => item.res.kind === 'rows'),
@@ -283,7 +284,13 @@ export function useWorkspace(deps: WorkspaceDeps) {
 
   async function executeSql(
     sqlText: string,
-    options: { lineOffset?: number; recordHistory?: boolean; echoSqlInStatus?: boolean } = {},
+    options: {
+      lineOffset?: number;
+      recordHistory?: boolean;
+      echoSqlInStatus?: boolean;
+      markDbChanged?: boolean;
+      keepResultTab?: boolean;
+    } = {},
   ): Promise<ExecResponse | null> {
     const trimmed = sqlText.trim();
     if (!trimmed) return null;
@@ -291,6 +298,7 @@ export function useWorkspace(deps: WorkspaceDeps) {
     if (running.value) return null;
 
     const lineOffset = options.lineOffset ?? 0;
+    const trackChange = options.markDbChanged !== false;
     const tabId = activeTabId.value;
     running.value = true;
     errorLine.value = null;
@@ -305,7 +313,9 @@ export function useWorkspace(deps: WorkspaceDeps) {
         await refreshSchema(false);
       }
 
-      if (!dbChanged.value && mayChangeDatabase(trimmed)) noteDatabase({ dbChanged: true }, false);
+      if (trackChange && !dbChanged.value && mayChangeDatabase(trimmed)) {
+        noteDatabase({ dbChanged: true }, false);
+      }
       const response = await orRecreate(() =>
         adapter.exec({
           sql: trimmed,
@@ -318,8 +328,8 @@ export function useWorkspace(deps: WorkspaceDeps) {
       errorBanner.value = null;
       workspaceError.value = null;
 
-      const changed = changesDatabase(response.results);
-      const tablesChanged = containsDdlStatement(response.results);
+      const changed = trackChange && changesDatabase(response.results);
+      const tablesChanged = trackChange && containsDdlStatement(response.results);
       if (tablesChanged || (changed && !dbChanged.value) || txOpen.value !== response.txOpen) {
         noteDatabase(
           { txOpen: response.txOpen, ...(changed ? { dbChanged: true } : {}) },
@@ -349,11 +359,11 @@ export function useWorkspace(deps: WorkspaceDeps) {
       }
 
       const lastRowSet = rowResultSets.value.at(-1);
-      if (lastRowSet) {
+      if (firstErr) {
+        resultTab.value = 'messages';
+      } else if (!options.keepResultTab && lastRowSet) {
         selectedResultIdx.value = lastRowSet.idx;
         resultTab.value = 'grid';
-      } else if (firstErr) {
-        resultTab.value = 'messages';
       }
 
       if (options.recordHistory !== false) {
@@ -402,6 +412,7 @@ export function useWorkspace(deps: WorkspaceDeps) {
       errorBanner.value = null;
       workspaceError.value = null;
       noteDatabase({ dataset: datasetId, dbChanged: false, txOpen: false }, true);
+      resetGeneration.value += 1;
       lastResults.value = [];
       importExport.lastImportSummary.value = null;
       await refreshSchema(false);
@@ -443,6 +454,7 @@ export function useWorkspace(deps: WorkspaceDeps) {
     maintenanceMode,
     lastResults,
     selectedResultIdx,
+    resetGeneration,
     rowResultSets,
     activeResult,
     pushStatus,

@@ -40,6 +40,7 @@ import SchemaDrawer from './components/SchemaDrawer.vue';
 import { useImportDialog } from './composables/use-import-dialog';
 import { useWorkspace } from './composables/use-workspace';
 import { useSharedQuery } from './composables/use-shared-query';
+import { useExplain } from './composables/use-explain';
 import {
   DEFAULT_STARTER_SQL,
   SAMPLE_SQL,
@@ -82,7 +83,7 @@ const {
   saveLocalFile,
 } = useTabs(persisted);
 
-const resultTab = ref<'grid' | 'messages'>('grid');
+const resultTab = ref<'grid' | 'messages' | 'plan'>('grid');
 const settingsOpen = ref(false);
 const aboutOpen = ref(false);
 const importModalLoaded = ref(false);
@@ -150,6 +151,7 @@ const {
   maintenanceMode,
   lastResults,
   selectedResultIdx,
+  resetGeneration,
   rowResultSets,
   activeResult,
   pushStatus,
@@ -219,6 +221,16 @@ function reportLoadError(message: string): void {
   errorBanner.value = message;
   pushStatus(formatNoticeLine(message, 'error'));
 }
+
+const { activePlan, planComponent, runExplain } = useExplain({
+  running,
+  activeTabId,
+  resetGeneration,
+  resultTab,
+  getPayload: () => editorRef.value?.getExplainPayload() ?? null,
+  executeSql,
+  reportError: reportLoadError,
+});
 
 function openSqlInEditorTab(fileName: string, content: string): void {
   openTab(fileName, content);
@@ -378,6 +390,17 @@ const formatAction: AppAction = {
   run: () => editorRef.value?.formatDocument(),
 };
 
+const topMobileActions = computed<AppAction[]>(() => [
+  {
+    id: 'explain',
+    label: 'Explain',
+    title: 'Show execution plan for current statement',
+    disabled: running.value,
+    run: runExplain,
+  },
+  formatAction,
+]);
+
 const actionGroups = computed<ActionGroup[]>(() => {
   const dark = settings.theme === 'dark';
   return [
@@ -503,11 +526,13 @@ onBeforeUnmount(() => {
       :running="running"
       :is-mobile="isMobile"
       :schema-drawer-open="schemaDrawerOpen"
+      :top-mobile-actions="topMobileActions"
       :format-action="formatAction"
       :action-groups="actionGroups"
       @change-dataset="handleDatasetChange"
       @run-script="handleRunScriptClick"
       @run-statement="handleRunStatementClick"
+      @explain="runExplain"
       @stop="handleStopClick"
       @open-schema-drawer="schemaDrawerOpen = true"
     />
@@ -612,6 +637,8 @@ onBeforeUnmount(() => {
                 :last-import-summary="lastImportSummary"
                 :row-result-sets="rowResultSets"
                 :active-result="activeResult"
+                :active-plan="activePlan"
+                :plan-component="planComponent"
                 @run-first="handleWelcomeRunFirst"
                 @pick-empty="handleWelcomePickEmpty"
                 @pick-sample="handleWelcomePickSample"

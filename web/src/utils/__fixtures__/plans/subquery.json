@@ -1,0 +1,57 @@
+{
+  "query_optimization": {
+    "r_total_time_ms": 0.045150166
+  },
+  "query_block": {
+    "select_id": 1,
+    "cost": 1.1426632,
+    "r_loops": 1,
+    "r_total_time_ms": 1.136145455,
+    "nested_loop": [
+      {
+        "table": {
+          "table_name": "Students",
+          "access_type": "ALL",
+          "possible_keys": ["PRIMARY"],
+          "loops": 1,
+          "r_loops": 1,
+          "rows": 1000,
+          "r_rows": 1000,
+          "cost": 0.177274,
+          "r_table_time_ms": 0.13211087,
+          "r_other_time_ms": 0.049733379,
+          "r_engine_stats": {
+            "pages_accessed": 5
+          },
+          "filtered": 100,
+          "r_filtered": 100
+        }
+      },
+      {
+        "table": {
+          "table_name": "Enrolments",
+          "access_type": "ref",
+          "possible_keys": ["PRIMARY"],
+          "key": "PRIMARY",
+          "key_length": "4",
+          "used_key_parts": ["student_id"],
+          "ref": ["ws_485e45c9dfbd.Students.student_id"],
+          "loops": 1000,
+          "r_loops": 1000,
+          "rows": 1,
+          "r_rows": 3.442,
+          "cost": 0.9653892,
+          "r_table_time_ms": 0.844785477,
+          "r_other_time_ms": 0.107680438,
+          "r_engine_stats": {
+            "pages_accessed": 2016
+          },
+          "filtered": 100,
+          "r_filtered": 0.581057525,
+          "attached_condition": "Enrolments.score > 95",
+          "first_match": "Students"
+        }
+      }
+    ]
+  }
+}

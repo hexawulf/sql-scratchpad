@@ -1,0 +1,12 @@
+{
+  "query_block": {
+    "select_id": 1,
+    "table": {
+      "delete": 1,
+      "table_name": "Enrolments",
+      "access_type": "ALL",
+      "rows": 3465,
+      "attached_condition": "Enrolments.score < 40"
+    }
+  }
+}

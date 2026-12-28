@@ -255,6 +255,19 @@ function getStatementPayload(): { sql: string; startLine: number } | null {
   return stmt ? { sql: stmt.sql, startLine: stmt.startLine } : null;
 }
 
+function getExplainPayload(): { sql: string; startLine: number } | null {
+  if (view) {
+    const sel = view.state.selection.main;
+    if (!sel.empty) {
+      return {
+        sql: view.state.sliceDoc(sel.from, sel.to),
+        startLine: view.state.doc.lineAt(sel.from).number,
+      };
+    }
+  }
+  return getStatementPayload();
+}
+
 /** The shown tab gets another id. It is the same text, so the cursor and undo history stay. */
 function renameShownTab(id: string): void {
   newNameOfTab = id;
@@ -266,6 +279,7 @@ defineExpose({
   insertText,
   getRunPayload,
   getStatementPayload,
+  getExplainPayload,
   focus: () => view?.focus(),
 });
 

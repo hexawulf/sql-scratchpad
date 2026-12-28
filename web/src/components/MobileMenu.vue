@@ -19,7 +19,7 @@ export interface ActionGroup {
 <script setup lang="ts">
 import { nextTick, ref } from 'vue';
 
-defineProps<{ first: AppAction; groups: ActionGroup[] }>();
+defineProps<{ top: AppAction[]; groups: ActionGroup[] }>();
 
 const open = ref(false);
 const button = ref<HTMLButtonElement | null>(null);
@@ -87,8 +87,17 @@ function onKeydown(e: KeyboardEvent): void {
       data-testid="mobile-menu"
       @keydown="onKeydown"
     >
-      <button type="button" role="menuitem" class="menu-item" @click="runAction(first)">
-        {{ first.label }}
+      <button
+        v-for="action in top"
+        :key="action.id"
+        type="button"
+        role="menuitem"
+        class="menu-item"
+        :data-testid="`mobile-menu-${action.id}`"
+        :disabled="action.disabled"
+        @click="runAction(action)"
+      >
+        {{ action.menuLabel ?? action.label }}
       </button>
       <template v-for="group in groups" :key="group.id">
         <div v-if="!group.label" class="menu-separator" role="separator"></div>

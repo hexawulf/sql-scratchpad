@@ -294,7 +294,10 @@ export function useWorkspace(deps: WorkspaceDeps) {
   ): Promise<ExecResponse | null> {
     const trimmed = sqlText.trim();
     if (!trimmed) return null;
+    // Run pressed right after a dataset was picked: wait for that dataset, do not drop the run.
+    const earlierReset = pendingReset;
     await waitForBootstrap();
+    await earlierReset;
     if (running.value) return null;
 
     const lineOffset = options.lineOffset ?? 0;
@@ -397,8 +400,19 @@ export function useWorkspace(deps: WorkspaceDeps) {
     }
   }
 
-  async function resetWorkspaceTo(datasetId: string): Promise<boolean> {
+  let pendingReset: Promise<boolean> | null = null;
+
+  function resetWorkspaceTo(datasetId: string): Promise<boolean> {
+    const reset = resetNow(datasetId, pendingReset).finally(() => {
+      if (pendingReset === reset) pendingReset = null;
+    });
+    pendingReset = reset;
+    return reset;
+  }
+
+  async function resetNow(datasetId: string, earlier: Promise<boolean> | null): Promise<boolean> {
     await waitForBootstrap();
+    await earlier;
     if (running.value) return false;
     running.value = true;
     errorLine.value = null;

@@ -224,6 +224,22 @@ test.describe('Safe to use in a lesson', () => {
     await expect(page.getByTestId('cell-viewer-content')).toContainText('12345678901234567890');
   });
 
+  test('clicks while the page still loads are not lost', async ({ page }) => {
+    await page.route('**/api/datasets', async (route) => {
+      await new Promise((done) => setTimeout(done, 500));
+      await route.continue();
+    });
+    await page.goto('/');
+    await page.getByTestId('welcome-empty-btn').click();
+    await page
+      .getByTestId('welcome-sample-btn')
+      .click({ timeout: 300 })
+      .catch(() => null);
+    await write(page, 'CREATE TABLE mine (id INT);');
+    await page.getByTestId('run-btn').click();
+    await expect(page.getByTestId('schema-tree')).toContainText('mine');
+  });
+
   test('a visit through a link does not offer a tour that is not there', async ({ page }) => {
     const link = await makeExercise(page, 'SELECT title FROM Courses WHERE credits > 3');
     const visitor = await page.context().browser()!.newContext();

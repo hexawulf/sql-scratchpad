@@ -412,7 +412,6 @@ async function handleWelcomePickSample(): Promise<void> {
     const cur = activeTab.value.sql.trim();
     const untouchedTour = datasets.value.some((d) => buildTourTab(d.id)?.sql.trim() === cur);
     if (cur === '' || cur === DEFAULT_STARTER_SQL.trim() || untouchedTour) {
-      if (untouchedTour) activeTab.value.title = 'query_1.sql';
       activeTab.value.sql = SAMPLE_SQL;
       touchTab(activeTab.value);
     }

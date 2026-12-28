@@ -283,6 +283,8 @@ defineExpose({
   focus: () => view?.focus(),
 });
 
+let staleSelection = false;
+
 function createState(): EditorState {
   const customKeymap = keymap.of([
     { key: 'F9', run: () => runSelectionOrScript() },
@@ -351,6 +353,13 @@ onMounted(() => {
     parent: hostEl.value,
   });
 
+  // The browser keeps the selection of the tab that was shown before. Without this, the first
+  // focus with the keyboard would move the cursor there.
+  view.contentDOM.addEventListener('focus', () => {
+    if (staleSelection) view?.focus();
+    staleSelection = false;
+  });
+
   if (props.errorLine !== null) {
     view.dispatch({ effects: setErrorLineEffect.of(props.errorLine) });
   }
@@ -367,6 +376,7 @@ watch(
       const hidden = hiddenTabs.get(tabId);
       hiddenTabs.delete(tabId);
       view.setState(hidden?.state ?? createState());
+      staleSelection = true;
       if (hidden) {
         view.dispatch({
           effects: [

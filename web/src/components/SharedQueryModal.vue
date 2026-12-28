@@ -21,32 +21,60 @@ const emit = defineEmits<{ close: []; open: []; export: [] }>();
 const canOpen = ref(!props.replaced);
 onMounted(() => setTimeout(() => (canOpen.value = true), 1000));
 
+const isExercise = computed(
+  () => props.query.check !== undefined && props.query.task !== undefined,
+);
 const plural = (n: number): string => `${n} statement${n === 1 ? '' : 's'}`;
 const statements = computed(() => plural(countStatements(props.query.sql)));
 const setupStatements = computed(() => plural(countStatements(props.query.setup ?? '')));
+const expectedColumns = computed(() => props.query.check?.columns.join(', ') ?? '');
 </script>
 
 <template>
   <ModalDialog
-    title="Someone shared a query with you"
+    :title="isExercise ? 'Someone shared an exercise with you' : 'Someone shared a query with you'"
     data-testid="shared-query-modal"
     @close="!opening && emit('close')"
   >
-    <dl>
-      <dt>Title</dt>
-      <dd>{{ query.title }}</dd>
-      <dt>Dataset</dt>
-      <dd>
-        {{ datasetTitle }}{{ query.setup === undefined ? '' : ', with tables of the sender' }}
-      </dd>
-      <dt>Query</dt>
-      <dd>{{ statements }}. It runs only when you press Run.</dd>
-    </dl>
-    <pre
-      tabindex="0"
-      aria-label="Shared query"
-      data-testid="shared-sql"
-    ><span v-for="(block, i) in previewBlocks(query.sql)" :key="i">{{ block }}</span></pre>
+    <template v-if="isExercise && query.check">
+      <p class="exercise-task" data-testid="shared-exercise-task">{{ query.task }}</p>
+      <dl>
+        <dt>Dataset</dt>
+        <dd>
+          {{ datasetTitle }}{{ query.setup === undefined ? '' : ', with tables of the sender' }}
+        </dd>
+        <dt>Expected</dt>
+        <dd>
+          {{ query.check.rows }} {{ query.check.rows === 1 ? 'row' : 'rows' }}, columns
+          {{ expectedColumns }}{{ query.check.ordered ? ' (order matters)' : '' }}
+        </dd>
+      </dl>
+      <pre
+        v-if="query.sql.trim().length > 0"
+        tabindex="0"
+        aria-label="Starter SQL"
+        data-testid="shared-sql"
+      ><span v-for="(block, i) in previewBlocks(query.sql)" :key="i">{{ block }}</span></pre>
+    </template>
+
+    <template v-else>
+      <dl>
+        <dt>Title</dt>
+        <dd>{{ query.title }}</dd>
+        <dt>Dataset</dt>
+        <dd>
+          {{ datasetTitle }}{{ query.setup === undefined ? '' : ', with tables of the sender' }}
+        </dd>
+        <dt>Query</dt>
+        <dd>{{ statements }}. It runs only when you press Run.</dd>
+      </dl>
+      <pre
+        tabindex="0"
+        aria-label="Shared query"
+        data-testid="shared-sql"
+      ><span v-for="(block, i) in previewBlocks(query.sql)" :key="i">{{ block }}</span></pre>
+    </template>
+
     <details v-if="query.setup !== undefined">
       <summary>Tables and data ({{ setupStatements }}, loaded when you press Open)</summary>
       <pre
@@ -76,6 +104,18 @@ const setupStatements = computed(() => plural(countStatements(props.query.setup 
 </template>
 
 <style scoped>
+.exercise-task {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 28dvh;
+  overflow-y: auto;
+}
+
 dl {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);

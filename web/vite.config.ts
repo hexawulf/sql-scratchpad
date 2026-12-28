@@ -77,6 +77,10 @@ export default defineConfig({
               name: 'editor',
               test: /node_modules[\\/](?:@codemirror|@lezer|style-mod|w3c-keyname|crelt)[\\/]/,
             },
+            {
+              name: 'sql-prefix',
+              test: /explain-prefix\.ts$/,
+            },
           ],
         },
       },

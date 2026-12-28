@@ -11,6 +11,8 @@ export interface EditorTab {
   edited: number;
   /** The app wrote this text and nobody has changed it, so the app may replace it. */
   origin?: 'preview' | 'history';
+  /** Raw `#q=2.…` exercise fragment (<= 8,000 chars); re-validated on every read. */
+  exercise?: string;
 }
 
 export interface HistoryEntry {

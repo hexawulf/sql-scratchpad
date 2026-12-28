@@ -22,7 +22,7 @@ interface SharedQueryDeps {
   importScript: (name: string, sql: string, mode: ImportMode) => Promise<string | null>;
   resetWorkspaceTo: (datasetId: string) => Promise<boolean>;
   noteDatabase: (change: { dataset: string }, tablesChanged: boolean) => void;
-  openSqlInEditorTab: (fileName: string, content: string) => void;
+  openSqlInEditorTab: (fileName: string, content: string, exercise?: string) => void;
   reportLoadError: (message: string) => void;
 }
 
@@ -30,6 +30,7 @@ interface SharedQueryDeps {
 export function useSharedQuery(deps: SharedQueryDeps) {
   const shareOpen = ref(false);
   const sharedQuery = ref<SharedQuery | null>(null);
+  const sharedRawHash = ref<string | null>(null);
   const openingShared = ref(false);
   const sharedCount = ref(0);
   /** Another link came while the dialog was open. */
@@ -60,6 +61,7 @@ export function useSharedQuery(deps: SharedQueryDeps) {
       sharedReplaced.value = sharedQuery.value !== null;
       sharedError.value = null;
       sharedQuery.value = query;
+      sharedRawHash.value = query.check ? hash : null;
       sharedCount.value += 1;
     } catch (err) {
       const msg =
@@ -97,8 +99,12 @@ export function useSharedQuery(deps: SharedQueryDeps) {
           return;
         }
       }
-      deps.openSqlInEditorTab(query.title.trim() || 'shared.sql', query.sql);
-      if (sharedQuery.value === query) sharedQuery.value = null;
+      const rawExercise = sharedRawHash.value ?? undefined;
+      deps.openSqlInEditorTab(query.title.trim() || 'shared.sql', query.sql, rawExercise);
+      if (sharedQuery.value === query) {
+        sharedQuery.value = null;
+        sharedRawHash.value = null;
+      }
     } finally {
       openingShared.value = false;
       void readSharedLink();

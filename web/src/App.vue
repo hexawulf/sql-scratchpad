@@ -41,6 +41,7 @@ import { useImportDialog } from './composables/use-import-dialog';
 import { useWorkspace } from './composables/use-workspace';
 import { useSharedQuery } from './composables/use-shared-query';
 import { useExplain } from './composables/use-explain';
+import { useExercise } from './composables/use-exercise';
 import {
   DEFAULT_STARTER_SQL,
   SAMPLE_SQL,
@@ -233,10 +234,58 @@ const { activePlan, planComponent, runExplain } = useExplain({
   reportError: reportLoadError,
 });
 
-function openSqlInEditorTab(fileName: string, content: string): void {
-  openTab(fileName, content);
+function openSqlInEditorTab(fileName: string, content: string, exercise?: string): void {
+  openTab(fileName, content, undefined, exercise);
   showWelcome.value = false;
   pushStatus(formatNoticeLine(`Opened ${fileName}.`, 'notice'));
+}
+
+const exercise = useExercise({
+  loadShare,
+  datasets,
+  tabs,
+  activeTabId,
+  activeTab,
+  resetGeneration,
+  currentDataset,
+  reportLoadError,
+  importScript,
+  resetWorkspaceTo,
+  noteDatabase,
+  confirmOrRun,
+});
+const {
+  exerciseBarComponent,
+  activeExercise,
+  activeVerdict,
+  canCheck: exerciseCanCheck,
+  beginTabRun,
+  finishTabRun,
+  clearTabVerdict,
+  handleExerciseRestart,
+} = exercise;
+
+async function runUserQuery(sql: string, lineOffset = 0): Promise<void> {
+  const tabId = activeTabId.value;
+  const token = beginTabRun(tabId);
+  const res = await executeSql(sql, { lineOffset });
+  await finishTabRun(tabId, token, res);
+}
+
+async function runSolutionCheck(sql: string) {
+  await waitForBootstrap();
+  return adapter.exec({
+    sql,
+    session: 'A',
+    stopOnError: true,
+    settings: {
+      safeUpdates: settings.safeUpdates,
+      onlyFullGroupBy: settings.onlyFullGroupBy,
+      strict: settings.strict,
+      isolation: settings.isolation,
+      autocommit: settings.autocommit,
+    },
+  });
 }
 
 const shared = useSharedQuery({
@@ -296,12 +345,12 @@ async function handleOpenSettings(): Promise<void> {
 
 function handleRunScriptClick(): void {
   const payload = editorRef.value?.getRunPayload() ?? { sql: activeTab.value.sql, lineOffset: 0 };
-  void executeSql(payload.sql, { lineOffset: payload.lineOffset });
+  void runUserQuery(payload.sql, payload.lineOffset);
 }
 
 function handleRunStatementClick(): void {
   const payload = editorRef.value?.getStatementPayload();
-  if (payload) void executeSql(payload.sql, { lineOffset: payload.startLine - 1 });
+  if (payload) void runUserQuery(payload.sql, payload.startLine - 1);
 }
 
 async function handleDatasetChange(newDataset: string): Promise<void> {
@@ -558,23 +607,39 @@ onBeforeUnmount(() => {
                       </span>
                     </div>
                     <div class="pane-body">
-                      <SqlEditor
-                        v-show="editorTab === 'query'"
-                        ref="editorRef"
-                        :tab-id="activeTabId"
-                        :model-value="activeTab.sql"
-                        :cursor="activeTab.cursor"
-                        :schema="schema"
-                        :error-line="errorLine"
-                        :theme="settings.theme"
-                        :running="running"
-                        @update:model-value="handleUpdateSql"
-                        @update:cursor="(off) => (activeTab.cursor = off)"
-                        @run-script="(s, off) => executeSql(s, { lineOffset: off })"
-                        @run-statement="(s, line) => executeSql(s, { lineOffset: line - 1 })"
-                        @stop="handleStopClick"
-                        @load-error="reportLoadError"
-                      />
+                      <div v-show="editorTab === 'query'" class="query-stack">
+                        <component
+                          :is="exerciseBarComponent"
+                          v-if="
+                            activeExercise?.check && activeExercise.task && exerciseBarComponent
+                          "
+                          :task="activeExercise.task"
+                          :check="activeExercise.check"
+                          :verdict="activeVerdict"
+                          :db-changed="dbChanged"
+                          :can-check="exerciseCanCheck"
+                          :busy="running || importing"
+                          @restart="handleExerciseRestart"
+                        />
+                        <div class="query-editor-slot">
+                          <SqlEditor
+                            ref="editorRef"
+                            :tab-id="activeTabId"
+                            :model-value="activeTab.sql"
+                            :cursor="activeTab.cursor"
+                            :schema="schema"
+                            :error-line="errorLine"
+                            :theme="settings.theme"
+                            :running="running"
+                            @update:model-value="handleUpdateSql"
+                            @update:cursor="(off) => (activeTab.cursor = off)"
+                            @run-script="(s, off) => runUserQuery(s, off)"
+                            @run-statement="(s, line) => runUserQuery(s, line - 1)"
+                            @stop="handleStopClick"
+                            @load-error="reportLoadError"
+                          />
+                        </div>
+                      </div>
                       <HistoryPanel
                         v-if="editorTab === 'history'"
                         :entries="historyEntries"
@@ -652,7 +717,12 @@ onBeforeUnmount(() => {
       :active-tab-id="activeTabId"
       @select="(id) => (activeTabId = id)"
       @add="addTab"
-      @close="(id) => closeTab(id, noteClosed)"
+      @close="
+        (id) => {
+          clearTabVerdict(id);
+          closeTab(id, noteClosed);
+        }
+      "
       @rename="renameTab"
     />
 
@@ -715,6 +785,7 @@ onBeforeUnmount(() => {
       :db-changed="dbChanged"
       :tx-open="txOpen"
       :export-sql="exportForShare"
+      :run-solution-check="runSolutionCheck"
       @close="shareOpen = false"
       @export="handleExport"
     />
@@ -829,6 +900,19 @@ onBeforeUnmount(() => {
 }
 
 .pane-body {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.query-stack {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.query-editor-slot {
   flex: 1;
   min-height: 0;
   overflow: hidden;

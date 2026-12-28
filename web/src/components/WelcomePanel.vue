@@ -2,6 +2,7 @@
 defineProps<{
   running: boolean;
   importing: boolean;
+  hasTour?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -14,9 +15,13 @@ const emit = defineEmits<{
 
 <template>
   <div class="welcome-empty-state" data-testid="welcome-empty-state">
-    <p>Real MariaDB, only for you. Press <strong>Run</strong> or work through the tour.</p>
+    <p v-if="hasTour">
+      Real MariaDB, only for you. Press <strong>Run</strong> or work through the tour.
+    </p>
+    <p v-else>Real MariaDB, only for you. Write a query and press <strong>Run</strong>.</p>
     <div class="welcome-actions">
       <button
+        v-if="hasTour"
         type="button"
         class="tb-btn primary"
         data-testid="welcome-run-first-btn"

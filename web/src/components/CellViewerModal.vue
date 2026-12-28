@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import ModalDialog from './ModalDialog.vue';
+import { indentJson } from '../utils/indent-json';
 
 const props = defineProps<{
   columnName: string;
@@ -19,21 +20,7 @@ const formatted = computed(() => {
   if (isNull.value) return 'NULL';
   if (isEmptyString.value) return '';
   const raw = typeof props.value === 'object' ? JSON.stringify(props.value) : String(props.value);
-  const trimmed = raw.trim();
-  if (
-    (trimmed.startsWith('{') && trimmed.endsWith('}')) ||
-    (trimmed.startsWith('[') && trimmed.endsWith(']'))
-  ) {
-    try {
-      const parsed: unknown = JSON.parse(trimmed);
-      if (parsed && typeof parsed === 'object') {
-        return JSON.stringify(parsed, null, 2);
-      }
-    } catch {
-      // Not valid JSON; show original text.
-    }
-  }
-  return raw;
+  return indentJson(raw) ?? raw;
 });
 
 async function copyValue(): Promise<void> {

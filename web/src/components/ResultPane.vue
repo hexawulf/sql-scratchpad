@@ -1,13 +1,11 @@
 <script setup lang="ts">
-import { defineAsyncComponent, type Component } from 'vue';
+import { defineAsyncComponent, onMounted, type Component } from 'vue';
 import type { SchemaTree, StatementResult } from '@sql-scratchpad/shared';
 import type { TextSize } from '../types/state';
 import type { ParsedPlan } from '../utils/explain-plan';
 import WelcomePanel from './WelcomePanel.vue';
+import { CHUNK_LOAD_ERROR, createLazyLoader } from '../utils/lazy-load';
 import type { ImportSummaryRecord } from './MessagesPanel.vue';
-
-const ResultGrid = defineAsyncComponent(() => import('./ResultGrid.vue'));
-const MessagesPanel = defineAsyncComponent(() => import('./MessagesPanel.vue'));
 
 export interface ActivePlanState {
   tabId: string;
@@ -29,6 +27,7 @@ defineProps<{
   planComponent: Component | null;
   schema?: SchemaTree | null;
   textSize?: TextSize;
+  hasTour?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -40,8 +39,26 @@ const emit = defineEmits<{
   'pick-import': [];
   'open-in-editor': [fileName: string, sqlText: string];
   'inspect-cell': [payload: { columnName: string; columnType: string; value: unknown }];
-  'apply-suggestion': [typo: string, suggestion: string];
+  'apply-suggestion': [typo: string, suggestion: string, statement: string];
+  'load-error': [message: string];
 }>();
+
+const loadGrid = createLazyLoader(() => import('./ResultGrid.vue'));
+const loadMessages = createLazyLoader(() => import('./MessagesPanel.vue'));
+const onError = (_err: Error, _retry: () => void, fail: () => void): void => {
+  emit('load-error', CHUNK_LOAD_ERROR);
+  fail();
+};
+const ResultGrid = defineAsyncComponent({ loader: loadGrid, onError });
+const MessagesPanel = defineAsyncComponent({ loader: loadMessages, onError });
+
+// Every run needs one of them. Get them while the page is idle, so that the first run shows its
+// result at once, also when a new version was deployed after the page was opened.
+onMounted(() => {
+  window.setTimeout(() => {
+    void Promise.allSettled([loadGrid(), loadMessages()]);
+  }, 1500);
+});
 
 function formatResultLabel(res: StatementResult, pos: number, total: number): string {
   const firstLine = res.sql.replace(/\s+/g, ' ').trim();
@@ -109,6 +126,7 @@ function formatResultLabel(res: StatementResult, pos: number, total: number): st
         v-if="showWelcome && resultTab === 'grid' && lastResults.length === 0 && !lastImportSummary"
         :running="running"
         :importing="importing"
+        :has-tour="hasTour"
         @run-first="emit('run-first')"
         @pick-empty="emit('pick-empty')"
         @pick-sample="emit('pick-sample')"
@@ -134,7 +152,7 @@ function formatResultLabel(res: StatementResult, pos: number, total: number): st
         :import-summary="lastImportSummary"
         :schema="schema"
         @open-in-editor="(name, sql) => emit('open-in-editor', name, sql)"
-        @apply-suggestion="(typo, sug) => emit('apply-suggestion', typo, sug)"
+        @apply-suggestion="(typo, sug, sql) => emit('apply-suggestion', typo, sug, sql)"
       />
     </div>
   </div>

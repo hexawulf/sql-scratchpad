@@ -1,13 +1,20 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { SchemaTree } from '@sql-scratchpad/shared';
+import type { TextSize } from '../types/state';
 import { buildDiagramLayout } from '../utils/diagram-layout';
 
+/** Size of the diagram text, relative to the 12 px that the layout measures with. */
+const TEXT_SCALE: Record<TextSize, number> = { normal: 1, large: 14 / 12, presentation: 17 / 12 };
 const MIN_SCALE = 11 / 12;
 
-const props = defineProps<{
-  schema: SchemaTree | null;
-}>();
+const props = withDefaults(
+  defineProps<{
+    schema: SchemaTree | null;
+    textSize?: TextSize;
+  }>(),
+  { textSize: 'normal' },
+);
 
 const emit = defineEmits<{
   (e: 'preview-table', tableName: string): void;
@@ -74,15 +81,18 @@ function handleKeydown(event: KeyboardEvent): void {
   }
 }
 
-// Fit pane unless text would shrink below 11 px; below that, hold MIN_SCALE and scroll.
+// Fit the pane, but do not shrink the text by more than 1/12. A bigger diagram scrolls.
 const svgDisplaySize = computed(() => {
   const { width, height } = layout.value;
   if (width <= 0 || height <= 0) return { width: 0, height: 0 };
-  if (containerW.value <= 0 || containerH.value <= 0) return { width, height };
+  const full = TEXT_SCALE[props.textSize];
+  if (containerW.value <= 0 || containerH.value <= 0) {
+    return { width: width * full, height: height * full };
+  }
   const padW = Math.max(0, containerW.value - 8);
   const padH = Math.max(0, containerH.value - 8);
-  const fitScale = Math.min(1, padW / width, padH / height);
-  const scale = Math.max(MIN_SCALE, fitScale);
+  const fitScale = Math.min(full, padW / width, padH / height);
+  const scale = Math.max(MIN_SCALE * full, fitScale);
   return {
     width: Math.round(width * scale),
     height: Math.round(height * scale),
@@ -271,7 +281,7 @@ onBeforeUnmount(() => {
   display: block;
   flex-shrink: 0;
   font-family: var(--font-mono);
-  font-size: var(--diagram-font-size, 12px);
+  font-size: 12px;
 }
 .diagram-edge {
   transition: opacity 0.12s ease;

@@ -160,6 +160,9 @@ function keywordAfterWith(sql: string): string | null {
     if (sql[i] !== '(') return false;
     let depth = 0;
     while (i < n) {
+      // A comment can hold a quote or a bracket.
+      skipWsAndComments();
+      if (i >= n) break;
       const ch = sql[i]!;
       if (ch === "'" || ch === '"' || ch === '`') {
         const q = ch;
@@ -281,27 +284,33 @@ export function classifyForExplain(rawSql: string): ExplainDecision {
   }
 
   // Skip leading opening parentheses (e.g. `(SELECT 1) UNION (SELECT 2)`)
-  let idx = 0;
-  while (idx < cleaned.length) {
-    while (idx < cleaned.length && /\s/.test(cleaned[idx]!)) idx += 1;
-    if (cleaned[idx] === '(') {
-      idx += 1;
-      continue;
-    }
-    break;
-  }
-  const kwMatch = /^([A-Za-z]+)/.exec(cleaned.slice(idx));
+  let inner = cleaned;
+  while (inner.startsWith('(')) inner = stripLeadingComments(inner.slice(1));
+  const kwMatch = /^([A-Za-z]+)/.exec(inner);
   const keyword = kwMatch?.[1]?.toUpperCase() ?? '';
   const normalized = cleaned.replace(/\s+/g, ' ').trim();
 
-  if (keyword === 'EXPLAIN' || keyword === 'ANALYZE') {
-    return { kind: 'passthrough', sql: cleaned };
+  if (keyword === 'EXPLAIN') return { kind: 'passthrough', sql: cleaned };
+  if (keyword === 'ANALYZE') {
+    // ANALYZE runs the statement. Explain must never change data.
+    let rest = stripLeadingComments(inner.slice(keyword.length));
+    if (/^(?:(?:LOCAL|NO_WRITE_TO_BINLOG)\s+)?TABLE\b/i.test(rest)) {
+      return { kind: 'passthrough', sql: cleaned };
+    }
+    const format = /^FORMAT\s*=\s*\w+/i.exec(rest);
+    if (format) rest = rest.slice(format[0].length);
+    return classifyForExplain(rest).kind === 'analyze'
+      ? { kind: 'passthrough', sql: cleaned }
+      : {
+          kind: 'refused',
+          reason: 'ANALYZE runs the statement. Remove ANALYZE to see the plan, or press Run.',
+        };
   }
   if (keyword === 'SELECT') {
     return { kind: 'analyze', sql: `ANALYZE FORMAT=JSON ${cleaned}`, normalized };
   }
   if (keyword === 'WITH') {
-    const mainKw = keywordAfterWith(cleaned.slice(idx));
+    const mainKw = keywordAfterWith(inner);
     if (mainKw === 'INSERT' || mainKw === 'UPDATE' || mainKw === 'DELETE' || mainKw === 'REPLACE') {
       return { kind: 'explain', sql: `EXPLAIN FORMAT=JSON ${cleaned}`, normalized };
     }

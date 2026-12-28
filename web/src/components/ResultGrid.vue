@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { useVirtualizer } from '@tanstack/vue-virtual';
 import type { ColumnMeta } from '@sql-scratchpad/shared';
 import type { TextSize } from '../types/state';
@@ -43,8 +43,9 @@ const activeCell = ref<{ row: number; col: number } | null>(null);
 const copyFeedback = ref<string>('');
 
 let resizeObserver: ResizeObserver | null = null;
-onMounted(() => {
-  const el = scrollEl.value;
+// The grid element comes and goes with the columns: it is not there before the first result.
+watch(scrollEl, (el) => {
+  resizeObserver?.disconnect();
   if (!el) return;
   containerW.value = el.clientWidth || 900;
   if (typeof ResizeObserver !== 'undefined') {
@@ -101,6 +102,8 @@ const rowVirtualizer = useVirtualizer(
   })),
 );
 
+watch(rowHeight, () => rowVirtualizer.value.measure(), { flush: 'post' });
+
 const virtualItems = computed(() => rowVirtualizer.value.getVirtualItems());
 const totalSize = computed(() => rowVirtualizer.value.getTotalSize());
 
@@ -148,13 +151,16 @@ function handleGridKeydown(event: KeyboardEvent): void {
   const colCount = props.columns.length;
   if (rowCount === 0 || colCount === 0) return;
 
+  // Enter on a column title sorts.
+  if (event.key === 'Enter' && event.target !== scrollEl.value) return;
   if (event.key === 'Enter' && activeCell.value) {
     event.preventDefault();
     openCell(activeCell.value.row, activeCell.value.col);
     return;
   }
 
-  const cur = activeCell.value ?? { row: 0, col: 0 };
+  // The first arrow key selects the first cell.
+  const cur = activeCell.value ?? { row: event.key === 'ArrowDown' ? -1 : 0, col: 0 };
   let nextRow = cur.row;
   let nextCol = cur.col;
   if (event.key === 'ArrowDown') nextRow = Math.min(rowCount - 1, cur.row + 1);
@@ -168,6 +174,17 @@ function handleGridKeydown(event: KeyboardEvent): void {
   if (nextRow !== cur.row) {
     rowVirtualizer.value.scrollToIndex(nextRow, { align: 'auto' });
   }
+  if (nextCol !== cur.col) void nextTick(() => scrollToColumn(nextCol));
+}
+
+function scrollToColumn(col: number): void {
+  const el = scrollEl.value;
+  if (!el) return;
+  // Column 0 also shows the row numbers.
+  const left = col === 0 ? 0 : colWidths.value.slice(0, col).reduce((sum, w) => sum + w, 48);
+  const right = colWidths.value.slice(0, col + 1).reduce((sum, w) => sum + w, 48);
+  if (left < el.scrollLeft || right - left > el.clientWidth) el.scrollLeft = left;
+  else if (right > el.scrollLeft + el.clientWidth) el.scrollLeft = right - el.clientWidth;
 }
 
 async function copyAs(format: 'tsv' | 'md'): Promise<void> {

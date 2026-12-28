@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import type { ColumnMeta, SchemaTree } from '@sql-scratchpad/shared';
 import { computeColumnWidths, MAX_COL_CHARS, MIN_COL_CHARS } from './column-widths';
-import { findDidYouMean, replaceTypoOnce, stripWorkspacePrefix } from './did-you-mean';
+import {
+  findDidYouMean,
+  replaceTypoInStatement,
+  replaceTypoOnce,
+  stripWorkspacePrefix,
+} from './did-you-mean';
 
 describe('WP7 column widths', () => {
   const cols: ColumnMeta[] = [
@@ -146,5 +151,23 @@ describe('WP7 did-you-mean and workspace prefix stripping', () => {
       schema,
     );
     expect(none).toBeNull();
+  });
+});
+
+describe('replaceTypoInStatement', () => {
+  const failed = 'SELECT * FROM Studnets';
+
+  it('fixes the statement that failed and leaves the rest of the tab', () => {
+    const text = '-- Studnets\nSELECT 1 AS Studnets;\nSELECT * FROM Studnets;\n';
+    expect(replaceTypoInStatement(text, failed, 'Studnets', 'Students')).toBe(
+      '-- Studnets\nSELECT 1 AS Studnets;\nSELECT * FROM Students;\n',
+    );
+  });
+
+  it('returns null when the statement is not in the text', () => {
+    expect(
+      replaceTypoInStatement('SELECT 1 AS Studnets', failed, 'Studnets', 'Students'),
+    ).toBeNull();
+    expect(replaceTypoInStatement('SELECT 1', '', 'Studnets', 'Students')).toBeNull();
   });
 });

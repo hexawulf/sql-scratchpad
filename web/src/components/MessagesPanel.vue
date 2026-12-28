@@ -21,7 +21,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   'open-in-editor': [fileName: string, sqlText: string];
-  'apply-suggestion': [typo: string, suggestion: string];
+  'apply-suggestion': [typo: string, suggestion: string, statement: string];
 }>();
 
 function suggestionFor(res: StatementResult): DidYouMeanSuggestion | null {
@@ -161,7 +161,12 @@ function suggestionFor(res: StatementResult): DidYouMeanSuggestion | null {
           class="mini-action-btn"
           data-testid="did-you-mean-btn"
           @click="
-            emit('apply-suggestion', suggestionFor(res)!.typo, suggestionFor(res)!.suggestion)
+            emit(
+              'apply-suggestion',
+              suggestionFor(res)!.typo,
+              suggestionFor(res)!.suggestion,
+              res.sql,
+            )
           "
         >
           Use {{ suggestionFor(res)!.suggestion }}

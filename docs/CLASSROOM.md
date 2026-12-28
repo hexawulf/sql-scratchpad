@@ -27,6 +27,7 @@ Everything lives in the link after `#`. The server stores nothing, and **your so
 
 1. Pick a dataset (for example **Sample: Campus**) or create your own small tables on **Empty**.
 2. Write and test your reference `SELECT` or `WITH` query in the active tab.
+   - Give every calculated column a name with `AS`. Students see the column names, and without `AS` the name is the expression itself, for example `COUNT(*)`.
 3. Click **Share** and tick **Make this an exercise**.
    - If you created custom tables, leave **Include my tables and data** ticked.
 4. Write the task in plain text (up to 2,000 characters).

@@ -3,6 +3,7 @@ import type { DatasetMeta, ExecResponse, ImportMode } from '@sql-scratchpad/shar
 import type { EditorTab } from '../types/state';
 import type { SharedQuery } from '../utils/share-link';
 import type { ExerciseVerdict } from '../utils/exercise-check';
+import type { ImportSummaryRecord } from '../components/MessagesPanel.vue';
 import { loadChunk } from '../utils/lazy-load';
 
 type ShareModule = typeof import('../components/share');
@@ -19,6 +20,7 @@ interface ExerciseDeps {
   importScript: (name: string, sql: string, mode: ImportMode) => Promise<string | null>;
   resetWorkspaceTo: (datasetId: string) => Promise<boolean>;
   noteDatabase: (change: { dataset: string }, tablesChanged: boolean) => void;
+  lastImportSummary: Ref<ImportSummaryRecord | null>;
   confirmOrRun: (action: () => Promise<void>) => void;
 }
 
@@ -72,6 +74,11 @@ export function useExercise(deps: ExerciseDeps) {
     return verdicts.value[id] ?? null;
   });
 
+  // A verdict is about tables that are gone after a reset or an import.
+  watch(deps.resetGeneration, () => {
+    verdicts.value = {};
+  });
+
   function beginTabRun(tabId: string): {
     seq: number;
     resetGen: number;
@@ -92,7 +99,6 @@ export function useExercise(deps: ExerciseDeps) {
     token: { seq: number; resetGen: number; exerciseRaw: string | undefined },
     res: ExecResponse | null,
   ): Promise<void> {
-    if (!token.exerciseRaw || !res) return;
     const isStillValid = (): boolean => {
       if (runSeqByTab.get(tabId) !== token.seq) return false;
       if (deps.resetGeneration.value !== token.resetGen) return false;
@@ -101,7 +107,12 @@ export function useExercise(deps: ExerciseDeps) {
       if (!tab || tab.exercise !== token.exerciseRaw || tab.origin === 'preview') return false;
       return true;
     };
-    if (!isStillValid()) return;
+    if (!token.exerciseRaw || !isStillValid()) return;
+    if (!res) {
+      // The run failed: an older verdict says nothing about this query.
+      verdicts.value = { ...verdicts.value, [tabId]: null };
+      return;
+    }
 
     const mod = shareMod.value ?? (await loadChunk(deps.loadShare, deps.reportLoadError));
     if (!mod || !isStillValid()) return;
@@ -186,6 +197,9 @@ export function useExercise(deps: ExerciseDeps) {
       if (ex.setup !== undefined) {
         const err = await deps.importScript('shared tables', ex.setup, 'fresh');
         if (err !== null) return;
+        if (deps.lastImportSummary.value?.response.ok === false) {
+          deps.reportLoadError('The shared tables were not loaded completely. See Messages.');
+        }
         deps.noteDatabase({ dataset: ex.dataset }, false);
       } else {
         deps.currentDataset.value = ex.dataset;

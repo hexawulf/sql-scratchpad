@@ -24,7 +24,7 @@ import {
 } from './utils/storage';
 import { formatNoticeLine } from './utils/status-format';
 import { syncSplitterAria } from './utils/splitter-aria';
-import { createLazyLoader, loadChunk } from './utils/lazy-load';
+import { CHUNK_LOAD_ERROR, createLazyLoader, loadChunk } from './utils/lazy-load';
 import { buildTourTab } from './utils/tour';
 import { extractStatementAtCursor } from './utils/sql-statement';
 import SchemaTree from './components/SchemaTree.vue';
@@ -66,7 +66,14 @@ const SettingsDrawer = defineAsyncComponent(loadSettings);
 const ImportModal = defineAsyncComponent(loadImport);
 const ConfirmDeleteModal = defineAsyncComponent(loadConfirmDelete);
 const CellViewerModal = defineAsyncComponent(loadCellViewer);
-const HistoryPanel = defineAsyncComponent(() => import('./components/HistoryPanel.vue'));
+const loadDidYouMean = createLazyLoader(() => import('./utils/did-you-mean'));
+const HistoryPanel = defineAsyncComponent({
+  loader: () => import('./components/HistoryPanel.vue'),
+  onError: (_err, _retry, fail) => {
+    reportLoadError(CHUNK_LOAD_ERROR);
+    fail();
+  },
+});
 
 const persisted = loadPersistedState();
 const startsWithShareHash = typeof window !== 'undefined' && window.location.hash.startsWith('#q=');
@@ -261,6 +268,7 @@ const exercise = useExercise({
   currentDataset,
   reportLoadError,
   importScript,
+  lastImportSummary,
   resetWorkspaceTo,
   noteDatabase,
   confirmOrRun,
@@ -277,6 +285,7 @@ const {
 } = exercise;
 
 async function runUserQuery(sql: string, lineOffset = 0): Promise<void> {
+  if (running.value) return;
   const tabId = activeTabId.value;
   const token = beginTabRun(tabId);
   const res = await executeSql(sql, { lineOffset });
@@ -399,8 +408,11 @@ async function handleWelcomePickSample(): Promise<void> {
   confirmOrRun(async () => {
     showWelcome.value = false;
     currentDataset.value = 'sample-library';
+    // Replace the tour or an empty tab, but never text that the user typed.
     const cur = activeTab.value.sql.trim();
-    if (cur === '' || cur === DEFAULT_STARTER_SQL.trim() || activeTab.value.title === 'tour.sql') {
+    const untouchedTour = datasets.value.some((d) => buildTourTab(d.id)?.sql.trim() === cur);
+    if (cur === '' || cur === DEFAULT_STARTER_SQL.trim() || untouchedTour) {
+      if (untouchedTour) activeTab.value.title = 'query_1.sql';
       activeTab.value.sql = SAMPLE_SQL;
       touchTab(activeTab.value);
     }
@@ -452,14 +464,21 @@ function handleInspectCell(payload: {
   });
 }
 
-function handleApplySuggestion(typo: string, suggestion: string): void {
-  void import('./utils/did-you-mean').then(({ replaceTypoOnce }) => {
-    const nextSql = replaceTypoOnce(activeTab.value.sql, typo, suggestion);
-    if (nextSql !== null) {
-      handleUpdateSql(nextSql);
-      editorTab.value = 'query';
-    }
-  });
+async function handleApplySuggestion(
+  typo: string,
+  suggestion: string,
+  statement: string,
+): Promise<void> {
+  const mod = await loadChunk(loadDidYouMean, reportLoadError);
+  if (!mod) return;
+  const { sql } = activeTab.value;
+  const nextSql = mod.replaceTypoInStatement(sql, statement, typo, suggestion);
+  if (nextSql === null) {
+    reportLoadError('This tab does not have the query with the wrong name. Open its tab first.');
+    return;
+  }
+  handleUpdateSql(nextSql);
+  editorTab.value = 'query';
 }
 
 function handlePreviewTable(tableName: string): void {
@@ -648,6 +667,7 @@ onBeforeUnmount(() => {
                           :check="activeExercise.check"
                           :verdict="activeVerdict"
                           :db-changed="dbChanged"
+                          :own-tables="activeExercise.setup !== undefined"
                           :can-check="exerciseCanCheck"
                           :busy="running || importing"
                           @restart="handleExerciseRestart"
@@ -681,6 +701,7 @@ onBeforeUnmount(() => {
                         :is="diagramComponent"
                         v-if="editorTab === 'diagram' && diagramComponent"
                         :schema="schema"
+                        :text-size="settings.textSize ?? 'normal'"
                         @preview-table="handlePreviewTable"
                       />
                     </div>
@@ -702,6 +723,8 @@ onBeforeUnmount(() => {
                     :plan-component="planComponent"
                     :schema="schema"
                     :text-size="settings.textSize ?? 'normal'"
+                    :has-tour="activeTab.title === 'tour.sql'"
+                    @load-error="reportLoadError"
                     @run-first="handleWelcomeRunFirst"
                     @pick-empty="handleWelcomePickEmpty"
                     @pick-sample="handleWelcomePickSample"

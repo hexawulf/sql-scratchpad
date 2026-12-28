@@ -167,6 +167,18 @@ export function replaceTypoOnce(sql: string, typo: string, suggestion: string): 
   return `${sql.slice(0, span.start)}${formatReplacement(suggestion, span.quoted)}${sql.slice(span.end)}`;
 }
 
+/** Replaces the typo in the statement that failed. Returns null if the text does not hold it. */
+export function replaceTypoInStatement(
+  text: string,
+  statement: string,
+  typo: string,
+  suggestion: string,
+): string | null {
+  const at = statement ? text.indexOf(statement) : -1;
+  const fixed = at < 0 ? null : replaceTypoOnce(statement, typo, suggestion);
+  return fixed === null ? null : text.slice(0, at) + fixed + text.slice(at + statement.length);
+}
+
 /** Finds the closest matching table or column name for MariaDB errors 1146 / 1054. */
 export function findDidYouMean(
   errno: number | undefined,

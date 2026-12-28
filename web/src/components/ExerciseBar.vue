@@ -8,6 +8,8 @@ const props = defineProps<{
   check: ExerciseCheck;
   verdict: ExerciseVerdict | null;
   dbChanged: boolean;
+  /** The link brought its own tables: loading them already counts as a change. */
+  ownTables: boolean;
   canCheck: boolean;
   busy: boolean;
 }>();
@@ -30,7 +32,10 @@ const verdictText = computed(() => {
   }
   if (!props.verdict) return 'Press Run to check your query.';
   if (props.verdict.status === 'wrong' && props.dbChanged) {
-    return `${props.verdict.message} You have changed the tables. Start again loads them as they were.`;
+    const lead = props.ownTables
+      ? 'If you changed the tables, Start again'
+      : 'You have changed the tables. Start again';
+    return `${props.verdict.message} ${lead} loads them as they were.`;
   }
   return props.verdict.message;
 });

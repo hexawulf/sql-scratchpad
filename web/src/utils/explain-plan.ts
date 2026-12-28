@@ -29,7 +29,10 @@ export interface ParsedPlan {
   stoppedAtRowCap: boolean;
   message?: string;
   totalRowsRead: number;
-  returnedRows: number;
+  /** MariaDB did lookups that it does not count, so the total is a lower limit. */
+  uncounted: boolean;
+  /** Rows of the result, or null when the plan does not tell them. */
+  returnedRows: number | null;
   totalTimeMs: number | null;
   maxStepRows: number;
   steps: PlanStep[];
@@ -56,6 +59,9 @@ function accessSentence(accessType: string, key?: string): string {
       return 'reads the whole index';
     case 'ALL':
       return 'reads the whole table';
+    case 'index_subquery':
+    case 'unique_subquery':
+      return key ? `looks up values in index ${key}` : 'looks up values in an index';
     default:
       return accessType || 'reads rows';
   }
@@ -70,12 +76,62 @@ function isObj(v: unknown): v is Obj {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
-/** Parses MariaDB 11.4 ANALYZE/EXPLAIN FORMAT=JSON output into readable plan steps. */
-export function parseMariaDbPlan(rawJson: string): ParsedPlan {
+const LITERAL_OR_COMMENT_RE =
+  /'(?:[^'\\]|\\.|'')*'|"(?:[^"\\]|\\.|"")*"|`(?:[^`]|``)*`|\/\*.*?\*\/|(?:--\s|#)[^\n]*/gs;
+const CHANGES_ROW_COUNT_RE =
+  /\b(?:GROUP|DISTINCT|DISTINCTROW|HAVING|LIMIT|FETCH|UNION|EXCEPT|INTERSECT|OVER|LEFT|RIGHT|WITH)\b|\b(?:COUNT|SUM|AVG|MIN|MAX|GROUP_CONCAT|STD\w*|VAR\w*|BIT_\w+|JSON_ARRAYAGG|JSON_OBJECTAGG)\s*\(/i;
+
+/** True if the rows that leave the last join step are the rows of the result. */
+function isPlainQuery(sql: string): boolean {
+  const code = sql.replace(LITERAL_OR_COMMENT_RE, ' ');
+  return !CHANGES_ROW_COUNT_RE.test(code) && (code.match(/\bSELECT\b/gi) ?? []).length === 1;
+}
+
+/** Run stops after this many rows. MariaDB reads one more to know that there are more. */
+const ROW_CAP = 1000;
+
+/** Rows of the result, only where the plan is sure to tell them. */
+function resultRows(block: unknown, sql: string, tables: PlanTableStep[]): number | null {
+  if (!isObj(block)) return null;
+  if (isObj(block.filesort)) {
+    const { r_limit: limit, r_output_rows: out } = block.filesort;
+    return asNum(limit) === ROW_CAP + 1 && asNum(out) !== null
+      ? Math.min(ROW_CAP, Math.round(asNum(out)!))
+      : null;
+  }
+  if (!isPlainQuery(sql) || !Array.isArray(block.nested_loop)) return null;
+  const last: unknown = block.nested_loop.at(-1);
+  if (!isObj(last)) return null;
+  const sorted = isObj(last.read_sorted_file) ? asNum(last.read_sorted_file.r_rows) : null;
+  if (sorted !== null) return Math.min(ROW_CAP, Math.round(sorted));
+  const lastTable = tables.at(-1);
+  if (!lastTable || !isObj(last.table) || last.table.table_name !== lastTable.table) return null;
+  return Math.min(ROW_CAP, lastTable.rowsReturned);
+}
+
+const OP_LABELS: Record<string, { label: string; detail?: string }> = {
+  window_functions_computation: { label: 'Computes window function' },
+  temporary_table: { label: 'Uses temporary table' },
+  'block-nl-join': { label: 'Joins without an index', detail: 'block nested loop' },
+  duplicates_removal: { label: 'Removes duplicates' },
+};
+const SUBQUERY_KEYS = new Set([
+  'subqueries',
+  'select_list_subqueries',
+  'having_subqueries',
+  'attached_subqueries',
+]);
+
+/**
+ * Parses MariaDB 11.4 ANALYZE/EXPLAIN FORMAT=JSON output into readable plan steps.
+ * It visits every node, also of a kind that it does not know, so that no table is left out.
+ */
+export function parseMariaDbPlan(rawJson: string, sql = ''): ParsedPlan {
   const root = JSON.parse(rawJson) as Obj;
   const steps: PlanStep[] = [];
-  let hasRealMetrics = false;
+  const hasRealMetrics = /"r_(?:rows|loops)":/.test(rawJson);
   let stoppedAtRowCap = false;
+  let uncounted = false;
   let message: string | undefined;
 
   function addTable(t: Obj): void {
@@ -92,17 +148,24 @@ export function parseMariaDbPlan(rawJson: string): ParsedPlan {
     const rRows = asNum(t.r_rows);
     const rLoops = asNum(t.r_loops);
     const hasReal = 'r_rows' in t || 'r_loops' in t;
-    if (hasReal) hasRealMetrics = true;
 
+    let sentence = accessSentence(accessType, key);
     let rowsRead: number;
-    if (hasReal) {
-      if (rRows === null && (rLoops === 0 || rLoops === null)) {
-        rowsRead = accessType === 'const' || accessType === 'system' ? 1 : Math.round(estRows);
-      } else {
-        rowsRead = Math.round((rRows ?? 0) * Math.max(1, rLoops ?? 1));
+    if (!hasReal) {
+      rowsRead = Math.round(estRows * Math.max(1, estLoops));
+    } else if (rRows === null || rLoops === 0) {
+      // A const table is read before the query runs. MariaDB does not count subquery lookups.
+      // All other tables without a loop were not read.
+      const isConst = accessType === 'const' || accessType === 'system';
+      rowsRead = isConst ? 1 : 0;
+      if (accessType.endsWith('_subquery')) {
+        uncounted = true;
+        sentence += ' (not counted)';
+      } else if (!isConst) {
+        sentence = 'not read, no row got this far';
       }
     } else {
-      rowsRead = Math.round(estRows * Math.max(1, estLoops));
+      rowsRead = Math.round(rRows * Math.max(1, rLoops ?? 1));
     }
 
     const rFiltered = asNum(t.r_filtered);
@@ -113,7 +176,7 @@ export function parseMariaDbPlan(rawJson: string): ParsedPlan {
     const rowsReturned =
       filteredPct !== null ? Math.round((rowsRead * filteredPct) / 100) : rowsRead;
 
-    const hitCap = hasReal && rRows === 1001 && estRows > 1001;
+    const hitCap = hasReal && rRows === ROW_CAP + 1 && estRows > ROW_CAP + 1;
     if (hitCap) stoppedAtRowCap = true;
 
     const condition =
@@ -134,7 +197,7 @@ export function parseMariaDbPlan(rawJson: string): ParsedPlan {
       kind: 'table',
       table: t.table_name,
       accessType,
-      sentence: accessSentence(accessType, key),
+      sentence,
       rowsRead,
       rowsReturned,
       estimated: !hasReal,
@@ -145,110 +208,54 @@ export function parseMariaDbPlan(rawJson: string): ParsedPlan {
       ...(ref && ref.length > 0 ? { ref } : {}),
       ...(hint ? { hint } : {}),
     });
-
-    if (isObj(t.materialized)) walk(t.materialized);
-    if (Array.isArray(t.attached_subqueries)) {
-      for (const sub of t.attached_subqueries) walkSubquery(sub);
-    }
   }
 
-  function walkSubquery(node: unknown): void {
-    if (!isObj(node)) return;
-    const detail = isObj(node.subquery_cache) ? 'cached subquery' : 'subquery';
-    steps.push({ kind: 'op', label: 'Runs subquery', detail, estimated: !hasRealMetrics });
-    walk(node);
+  function addSort(fs: Obj): void {
+    const sortKey = typeof fs.sort_key === 'string' ? stripWsPrefix(fs.sort_key) : undefined;
+    const outRows = asNum(fs.r_output_rows);
+    const limit = asNum(fs.r_limit);
+    if (limit === ROW_CAP + 1 && outRows !== null && outRows > ROW_CAP) stoppedAtRowCap = true;
+    const shown =
+      outRows === null
+        ? null
+        : Math.min(outRows, limit === ROW_CAP + 1 ? ROW_CAP : (limit ?? outRows));
+    steps.push({
+      kind: 'op',
+      label: 'Sorts rows',
+      ...(sortKey ? { detail: sortKey } : {}),
+      ...(shown !== null ? { rows: Math.round(shown) } : {}),
+      estimated: outRows === null,
+    });
   }
 
-  function walk(node: unknown): void {
+  function walk(node: unknown, parentKey = ''): void {
+    if (Array.isArray(node)) {
+      for (const item of node) {
+        if (SUBQUERY_KEYS.has(parentKey) && isObj(item)) {
+          const detail = isObj(item.subquery_cache) ? 'cached subquery' : 'subquery';
+          steps.push({ kind: 'op', label: 'Runs subquery', detail, estimated: !hasRealMetrics });
+        }
+        walk(item);
+      }
+      return;
+    }
     if (!isObj(node)) return;
+    if (parentKey === 'table' || typeof node.table_name === 'string') addTable(node);
 
-    if (isObj(node.query_block)) {
-      walk(node.query_block);
-      return;
-    }
-    if (isObj(node.subquery_cache)) {
-      walk(node.subquery_cache);
-      return;
-    }
-
-    if (isObj(node.window_functions_computation)) {
-      const wf = node.window_functions_computation;
-      if (isObj(wf.temporary_table)) walk(wf.temporary_table);
-      if (Array.isArray(wf.sorts)) {
-        for (const s of wf.sorts) walk(s);
-      }
-      steps.push({
-        kind: 'op',
-        label: 'Computes window function',
-        estimated: !hasRealMetrics,
-      });
-    }
-
-    if (isObj(node.temporary_table)) {
-      walk(node.temporary_table);
-      steps.push({
-        kind: 'op',
-        label: 'Uses temporary table',
-        estimated: !hasRealMetrics,
-      });
-    }
-
-    if (isObj(node.filesort)) {
-      const fs = node.filesort;
-      if (isObj(fs.temporary_table)) walk(fs.temporary_table);
-      if (Array.isArray(fs.nested_loop)) {
-        for (const item of fs.nested_loop) walk(item);
-      }
-      const sortKey = typeof fs.sort_key === 'string' ? stripWsPrefix(fs.sort_key) : undefined;
-      const outRows = asNum(fs.r_output_rows);
-      if (asNum(fs.r_limit) === 1001 && outRows !== null && outRows >= 1001) {
-        stoppedAtRowCap = true;
-      }
-      steps.push({
-        kind: 'op',
-        label: 'Sorts rows',
-        ...(sortKey ? { detail: sortKey } : {}),
-        ...(outRows !== null ? { rows: Math.round(outRows) } : {}),
-        estimated: outRows === null,
-      });
-    }
-
-    if (isObj(node['block-nl-join'])) {
-      const bnj = node['block-nl-join'];
-      if (isObj(bnj.table)) addTable(bnj.table);
-      steps.push({
-        kind: 'op',
-        label: 'Joins without an index',
-        detail: 'block nested loop',
-        estimated: !hasRealMetrics,
-      });
-    }
-
-    if (isObj(node.table)) addTable(node.table);
-
-    if (Array.isArray(node.nested_loop)) {
-      for (const item of node.nested_loop) walk(item);
-    }
-
-    if (isObj(node.union_result)) {
-      addTable(node.union_result);
-      if (Array.isArray(node.union_result.query_specifications)) {
-        for (const q of node.union_result.query_specifications) walk(q);
-      }
-    }
-
-    if (isObj(node.recursive_union)) {
-      addTable(node.recursive_union);
-      if (Array.isArray(node.recursive_union.query_specifications)) {
-        for (const q of node.recursive_union.query_specifications) walk(q);
-      }
-    }
-
-    for (const key of ['subqueries', 'select_list_subqueries', 'having_subqueries'] as const) {
-      const arr = node[key];
-      if (Array.isArray(arr)) {
-        for (const sub of arr) walkSubquery(sub);
-      }
+    // The rows of a temporary table are there before they are sorted. Subqueries come last.
+    const rank = (k: string): number =>
+      k === 'temporary_table' ? 0 : SUBQUERY_KEYS.has(k) ? 2 : 1;
+    for (const key of Object.keys(node).sort((a, b) => rank(a) - rank(b))) {
+      const child = node[key];
+      if (typeof child !== 'object' || child === null) continue;
+      walk(child, key);
+      if (key === 'filesort' && isObj(child)) addSort(child);
+      const op = OP_LABELS[key];
+      // Sorting and window functions always use one: it says nothing there.
+      const implied =
+        key === 'temporary_table' &&
+        (parentKey === 'filesort' || parentKey === 'window_functions_computation');
+      if (op && !implied) steps.push({ kind: 'op', ...op, estimated: !hasRealMetrics });
     }
   }
 
@@ -257,11 +264,6 @@ export function parseMariaDbPlan(rawJson: string): ParsedPlan {
   const tableSteps = steps.filter((s): s is PlanTableStep => s.kind === 'table');
   const totalRowsRead = tableSteps.reduce((sum, s) => sum + s.rowsRead, 0);
   const maxStepRows = Math.max(1, ...tableSteps.map((s) => s.rowsRead));
-  const lastTable = tableSteps.at(-1);
-  const sortStep = [...steps]
-    .reverse()
-    .find((s): s is PlanOpStep => s.kind === 'op' && s.rows !== undefined);
-  const returnedRows = sortStep?.rows ?? lastTable?.rowsReturned ?? 0;
 
   const optMs = isObj(root.query_optimization)
     ? asNum(root.query_optimization.r_total_time_ms)
@@ -274,7 +276,8 @@ export function parseMariaDbPlan(rawJson: string): ParsedPlan {
     stoppedAtRowCap,
     ...(message ? { message } : {}),
     totalRowsRead,
-    returnedRows,
+    uncounted,
+    returnedRows: hasRealMetrics ? resultRows(root.query_block, sql, tableSteps) : null,
     totalTimeMs,
     maxStepRows,
     steps,
@@ -293,12 +296,11 @@ export function formatPlanSummary(plan: ParsedPlan): string {
       ? `${plan.message} · ${formatPlanTime(plan.totalTimeMs)}`
       : plan.message;
   }
-  const readStr = plan.totalRowsRead.toLocaleString('en-US');
-  const retStr = plan.returnedRows.toLocaleString('en-US');
-  if (plan.estimated) {
-    return `Estimated: reads ${readStr} rows (not executed)`;
-  }
-  const parts = [`Reads ${readStr} rows to return ${retStr}`];
+  const read = `${plan.totalRowsRead.toLocaleString('en-US')} ${plan.totalRowsRead === 1 ? 'row' : 'rows'}`;
+  if (plan.estimated) return `Estimated: reads ${read} (not executed)`;
+  const returned =
+    plan.returnedRows === null ? '' : ` to return ${plan.returnedRows.toLocaleString('en-US')}`;
+  const parts = [`Reads ${plan.uncounted ? 'at least ' : ''}${read}${returned}`];
   if (plan.totalTimeMs !== null) parts.push(formatPlanTime(plan.totalTimeMs));
   if (plan.stoppedAtRowCap) parts.push('stopped after 1,000 rows, as Run does');
   return parts.join(' · ');

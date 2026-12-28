@@ -91,7 +91,7 @@ export function useExplain(deps: ExplainDeps) {
     }
 
     try {
-      const plan = mod.parseMariaDbPlan(rawJson);
+      const plan = mod.parseMariaDbPlan(rawJson, payload.sql);
       const key = `${startTabId}\0${decision.normalized}`;
       const previousRowsRead = lastRowsByKey.has(key) ? lastRowsByKey.get(key)! : null;
       lastRowsByKey.set(key, plan.totalRowsRead);

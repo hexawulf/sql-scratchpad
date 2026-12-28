@@ -439,7 +439,7 @@ describe('App workspace lifecycle and 429/503 error UX', () => {
             error: {
               code: 'PER_IP_WORKSPACE_LIMIT',
               message:
-                'You have reached the maximum of 6 active workspaces per IP. Close a workspace or wait for it to expire.',
+                '40 people on your network are already using SQL Scratchpad. A place becomes free about 2 minutes after someone closes the page.',
             },
           },
           { 'retry-after': '7200' },
@@ -458,20 +458,21 @@ describe('App workspace lifecycle and 429/503 error UX', () => {
 
     await flushPromises();
 
-    // Visible alert banner shows server message + Retry-After in minutes
+    // Visible alert banner shows server message without misleading 120-minute wait
     const banner = wrapper.get('[data-testid="error-banner"]');
-    expect(banner.text()).toContain('maximum of 6 active workspaces per IP');
-    expect(banner.text()).toContain('try again in 120 minutes');
+    expect(banner.text()).toContain('40 people on your network are already using SQL Scratchpad.');
+    expect(banner.text()).not.toContain('120 minutes');
 
-    // Status log shows the same error + Retry-After
+    // Status log shows the same error
     const statusLog = wrapper.get('[data-testid="status-log"]');
-    expect(statusLog.text()).toContain('maximum of 6 active workspaces per IP');
-    expect(statusLog.text()).toContain('try again in 120 minutes');
+    expect(statusLog.text()).toContain(
+      '40 people on your network are already using SQL Scratchpad.',
+    );
 
     // Schema tree shows the error rather than falling back silently to "No workspace connected."
     const tree = wrapper.get('[data-testid="schema-tree"]');
     expect(tree.get('[data-testid="schema-tree-error"]').text()).toContain(
-      'try again in 120 minutes',
+      'A place becomes free about 2 minutes after someone closes the page.',
     );
     expect(tree.text()).not.toContain('No workspace connected.');
 

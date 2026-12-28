@@ -82,7 +82,12 @@ export function formatApiErrorForUser(err: unknown): {
 } {
   if (err instanceof ApiHttpError && (err.status === 429 || err.status === 503)) {
     const base = err.message.trim() || `Request failed with status ${err.status}`;
-    if (err.retryAfterSec !== undefined && err.retryAfterSec > 0) {
+    if (
+      err.code !== 'PER_IP_WORKSPACE_LIMIT' &&
+      err.code !== 'DB_RESTARTING' &&
+      err.retryAfterSec !== undefined &&
+      err.retryAfterSec > 0
+    ) {
       const retryPhrase = formatRetryAfter(err.retryAfterSec);
       const separator = /[.!?]$/.test(base) ? ' ' : '. ';
       return {

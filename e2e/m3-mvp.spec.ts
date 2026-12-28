@@ -183,7 +183,7 @@ test.describe('SQL Scratchpad public app acceptance flows', () => {
     page,
     request,
   }) => {
-    // Fill all 6 default per-IP live workspace slots from this IP
+    // Pass 2 starts the server with MAX_WORKSPACES_PER_IP=6; fill all 6 slots from this IP
     for (let i = 0; i < 6; i += 1) {
       const res = await request.post('/api/workspaces', { data: { dataset: 'empty' } });
       expect(res.status()).toBe(201);
@@ -195,13 +195,17 @@ test.describe('SQL Scratchpad public app acceptance flows', () => {
 
     const banner = page.getByTestId('error-banner');
     await expect(banner).toBeVisible();
-    await expect(banner).toContainText('maximum of 6 active workspaces per IP');
-    await expect(banner).toContainText(/try again in \d+ minutes?/i);
+    await expect(banner).toContainText(
+      '6 people on your network are already using SQL Scratchpad.',
+    );
+    await expect(banner).toContainText(
+      'A place becomes free about 2 minutes after someone closes the page.',
+    );
+    await expect(banner).not.toContainText('120 minutes');
 
     await expect(page.getByTestId('status-log')).toContainText(
-      'maximum of 6 active workspaces per IP',
+      '6 people on your network are already using SQL Scratchpad.',
     );
-    await expect(page.getByTestId('status-log')).toContainText(/try again in \d+ minutes?/i);
 
     // Schema tree must show the error instead of silently falling back to "No workspace connected."
     await expect(page.getByTestId('schema-tree-error')).toBeVisible();

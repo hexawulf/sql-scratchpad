@@ -2,39 +2,130 @@
 import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 
 /** The native dialog keeps the focus inside, makes the page inert and gives the focus back. */
-defineProps<{ title: string }>();
+const props = withDefaults(
+  defineProps<{
+    title: string;
+    closeLabel?: string;
+    closeTestId?: string;
+    closable?: boolean;
+    width?: string;
+  }>(),
+  {
+    closeLabel: 'Close dialog',
+    closeTestId: undefined,
+    closable: true,
+    width: undefined,
+  },
+);
 const emit = defineEmits<{ close: [] }>();
 
 const dialog = ref<HTMLDialogElement | null>(null);
-onMounted(() => dialog.value?.showModal());
+const closeBtn = ref<HTMLButtonElement | null>(null);
+let previouslyFocused: HTMLElement | null = null;
+let usesFallback = false;
+
+function getFocusable(): HTMLElement[] {
+  const container = dialog.value;
+  if (!container) return [];
+  return Array.from(
+    container.querySelectorAll<HTMLElement>(
+      'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+    ),
+  );
+}
+
+function handleFallbackKeydown(event: KeyboardEvent): void {
+  if (event.key === 'Escape') {
+    if (!props.closable) return;
+    event.preventDefault();
+    emit('close');
+    return;
+  }
+  if (event.key !== 'Tab') return;
+  const focusable = getFocusable();
+  if (focusable.length === 0) {
+    event.preventDefault();
+    return;
+  }
+  const first = focusable[0]!;
+  const last = focusable[focusable.length - 1]!;
+  const active = document.activeElement as HTMLElement | null;
+  if (event.shiftKey) {
+    if (!active || active === first || !dialog.value?.contains(active)) {
+      event.preventDefault();
+      last.focus();
+    }
+  } else if (!active || active === last || !dialog.value?.contains(active)) {
+    event.preventDefault();
+    first.focus();
+  }
+}
+
+function requestClose(): void {
+  if (props.closable) emit('close');
+}
+
+onMounted(() => {
+  const el = dialog.value;
+  if (!el) return;
+  if (typeof el.showModal === 'function') {
+    el.showModal();
+  } else {
+    usesFallback = true;
+    previouslyFocused = document.activeElement as HTMLElement | null;
+    el.setAttribute('open', '');
+    document.addEventListener('keydown', handleFallbackKeydown);
+    void nextTick(() => closeBtn.value?.focus());
+  }
+});
 
 /** A browser closes it in spite of `prevent` when Escape is pressed again and again. */
 async function stayOrClose(): Promise<void> {
-  emit('close');
+  if (props.closable) emit('close');
   await nextTick();
-  if (dialog.value && !dialog.value.open) dialog.value.showModal();
+  if (dialog.value && !dialog.value.open && typeof dialog.value.showModal === 'function') {
+    dialog.value.showModal();
+  }
 }
-onBeforeUnmount(() => dialog.value?.close()); // or the focus would not go back
+
+onBeforeUnmount(() => {
+  if (usesFallback) {
+    document.removeEventListener('keydown', handleFallbackKeydown);
+    previouslyFocused?.focus();
+    previouslyFocused = null;
+  } else {
+    dialog.value?.close();
+  }
+});
 </script>
 
 <template>
   <dialog
     ref="dialog"
     class="dialog"
+    :style="width ? { width } : undefined"
     aria-labelledby="dialog-title"
-    @cancel.prevent="emit('close')"
+    @cancel.prevent="requestClose"
     @close="stayOrClose"
-    @click.self="emit('close')"
+    @click.self="requestClose"
   >
     <div class="card">
       <header>
         <h2 id="dialog-title">{{ title }}</h2>
-        <button type="button" class="close-btn" aria-label="Close dialog" @click="emit('close')">
+        <button
+          ref="closeBtn"
+          type="button"
+          class="close-btn"
+          :aria-label="closeLabel"
+          :data-testid="closeTestId"
+          :disabled="!closable"
+          @click="requestClose"
+        >
           ×
         </button>
       </header>
       <div class="body"><slot /></div>
-      <footer><slot name="footer" /></footer>
+      <footer v-if="$slots.footer"><slot name="footer" /></footer>
     </div>
   </dialog>
 </template>
@@ -96,6 +187,11 @@ h2 {
   cursor: pointer;
   font-size: 16px;
   line-height: 1;
+}
+
+.close-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .body {

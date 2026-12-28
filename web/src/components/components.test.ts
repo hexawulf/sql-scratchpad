@@ -217,8 +217,8 @@ describe('Vue components', () => {
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }));
     expect(wrapper.emitted('close')).toHaveLength(1);
 
-    // Click outside (backdrop) closes modal
-    await wrapper.get('[data-testid="about-backdrop"]').trigger('click');
+    // Click outside (backdrop on native <dialog>) closes modal
+    await wrapper.get('[data-testid="about-modal"]').trigger('click');
     expect(wrapper.emitted('close')).toHaveLength(2);
 
     wrapper.unmount();

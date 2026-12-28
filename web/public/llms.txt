@@ -1,12 +1,13 @@
 # SQL Scratchpad
 
-> SQL Scratchpad is a SQL playground in the browser backed by real MariaDB 11.4 workspaces: a schema tree, a multi-tab SQL editor with autocomplete, and a result grid. Use the sample library dataset, start empty, or import your own .sql file. Export the whole workspace as a .sql file, or share a query as a link.
+> SQL Scratchpad is a SQL playground in the browser backed by real MariaDB 11.4 workspaces: a schema tree, a multi-tab SQL editor with autocomplete, a result grid, Explain plans, a live SVG schema diagram, and self-checked exercise links. Start on the Campus or Library dataset, start empty, or import your own .sql file.
 
-There are no accounts and no analytics, and nothing is kept: each workspace is its own database with its own least-privilege user. It survives a reload and is deleted 2 minutes after its last page was closed, or after 2 hours idle. A shared query is only in its link, not on the server.
+There are no accounts and no analytics, and nothing is kept: each workspace is its own database with its own least-privilege user. It survives a reload and is deleted 2 minutes after its last page closes, or after 2 hours idle. Shared queries and exercise links live only in the URL fragment, never on the server.
 
 ## Docs
 - [Home](https://sql-scratchpad.com/): open a workspace, no sign-in
-- [Architecture](https://github.com/hexawulf/sql-scratchpad/blob/main/docs/ARCHITECTURE.md): workspace isolation and limits
+- [Classroom guide](https://github.com/hexawulf/sql-scratchpad/blob/main/docs/CLASSROOM.md): teaching a room, exercise links, and limits
+- [Architecture](https://github.com/hexawulf/sql-scratchpad/blob/main/docs/ARCHITECTURE.md): workspace isolation, Explain, Diagram, and limits
 - [Self-hosting](https://github.com/hexawulf/sql-scratchpad/blob/main/docs/SELF-HOSTING.md): run your own instance with Docker
 
 ## Source

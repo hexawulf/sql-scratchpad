@@ -4,6 +4,18 @@ All notable changes to SQL Scratchpad are documented in this file.
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-28
+
+Explain now answers for every common statement, not only for queries. No change to the database: an existing volume works as it is.
+
+### Added
+
+- **Explain works on all common statements:** MariaDB has query plans only for `SELECT`, `INSERT`, `REPLACE`, `UPDATE` and `DELETE`. For `CREATE`, `ALTER`, `DROP`, `TRUNCATE`, `RENAME`, `SHOW`, `SET` and transaction statements, Explain now says in words what the statement does, for example each column and key of a `CREATE TABLE`. `CREATE TABLE … AS SELECT` and `CREATE VIEW` also show the plan of their query. Explain does not run these statements.
+
+### Fixed
+
+- Explain on `INSERT … VALUES` says that it writes new rows, not that it reads 0 rows.
+
 ## [1.0.0] - 2026-12-28
 
 SQL Scratchpad is ready for a classroom: a university sample database with a tour, visual Explain, a schema diagram and exercise links that check themselves. Update both images together. An existing database volume gets the Campus dataset with one command, see [Self-hosting](https://github.com/hexawulf/sql-scratchpad/blob/main/docs/SELF-HOSTING.md#updating-an-existing-database-volume-campus-dataset).

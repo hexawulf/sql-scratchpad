@@ -4,9 +4,9 @@ import type { SchemaTree, StatementResult } from '@sql-scratchpad/shared';
 import type { TextSize } from '../types/state';
 import type { ParsedPlan } from '../utils/explain-plan';
 import WelcomePanel from './WelcomePanel.vue';
-import ResultGrid from './ResultGrid.vue';
 import type { ImportSummaryRecord } from './MessagesPanel.vue';
 
+const ResultGrid = defineAsyncComponent(() => import('./ResultGrid.vue'));
 const MessagesPanel = defineAsyncComponent(() => import('./MessagesPanel.vue'));
 
 export interface ActivePlanState {

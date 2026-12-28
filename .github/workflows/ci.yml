@@ -80,7 +80,7 @@ jobs:
       - name: Unit and component tests
         run: |
           pnpm exec vitest run --project unit --project web --reporter=default --reporter=json --outputFile.json=test-results/unit.json
-          node scripts/assert-results.ts test-results/unit.json 186
+          node scripts/assert-results.ts test-results/unit.json 230
 
       - name: Provision admin user and seed MariaDB template
         env:
@@ -117,7 +117,7 @@ jobs:
           SQLSCRATCHPAD_ADMIN_PASSWORD: ci-admin-password
         run: |
           pnpm test:int --reporter=default --reporter=json --outputFile.json=test-results/int.json
-          node scripts/assert-results.ts test-results/int.json 83
+          node scripts/assert-results.ts test-results/int.json 119
 
   e2e:
     name: E2E Tests (Playwright Chromium)
@@ -212,7 +212,7 @@ jobs:
           trap 'kill "${APP_PID:-}" 2>/dev/null || true' EXIT
           LOADTEST_ALLOW_IPS=127.0.0.1 start_app
           PLAYWRIGHT_JSON_OUTPUT_FILE=e2e.json pnpm exec playwright test --project=chromium --workers=1 --reporter=list,json --grep-invert "per-IP workspace cap"
-          node scripts/assert-results.ts e2e.json 65
+          node scripts/assert-results.ts e2e.json 87
           kill "${APP_PID}"
           wait "${APP_PID}" 2>/dev/null || true
           MAX_WORKSPACES_PER_IP=6 start_app

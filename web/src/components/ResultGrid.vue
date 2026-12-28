@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useVirtualizer } from '@tanstack/vue-virtual';
 import type { ColumnMeta } from '@sql-scratchpad/shared';
+import type { TextSize } from '../types/state';
+import { computeColumnWidths } from '../utils/column-widths';
 import {
   compareNumeric,
   formatCellText,
@@ -12,24 +14,60 @@ import {
 } from '../utils/export-grid';
 import { formatRowCount } from '../utils/status-format';
 
-const props = defineProps<{
-  columns: ColumnMeta[];
-  rows: unknown[][];
-  truncated?: boolean;
+const props = withDefaults(
+  defineProps<{
+    columns: ColumnMeta[];
+    rows: unknown[][];
+    truncated?: boolean;
+    textSize?: TextSize;
+  }>(),
+  { textSize: 'normal' },
+);
+
+const emit = defineEmits<{
+  'inspect-cell': [payload: { columnName: string; columnType: string; value: unknown }];
 }>();
 
-const ROW_HEIGHT = 28;
+const rowHeight = computed(() =>
+  props.textSize === 'presentation' ? 38 : props.textSize === 'large' ? 32 : 28,
+);
+const charWidth = computed(() =>
+  props.textSize === 'presentation' ? 12 : props.textSize === 'large' ? 9.6 : 7.6,
+);
 
 const scrollEl = ref<HTMLDivElement | null>(null);
+const containerW = ref(900);
 const sortCol = ref<number | null>(null);
 const sortDir = ref<'asc' | 'desc'>('asc');
+const activeCell = ref<{ row: number; col: number } | null>(null);
 const copyFeedback = ref<string>('');
+
+let resizeObserver: ResizeObserver | null = null;
+onMounted(() => {
+  const el = scrollEl.value;
+  if (!el) return;
+  containerW.value = el.clientWidth || 900;
+  if (typeof ResizeObserver !== 'undefined') {
+    resizeObserver = new ResizeObserver(() => {
+      if (scrollEl.value && scrollEl.value.clientWidth > 0) {
+        containerW.value = scrollEl.value.clientWidth;
+      }
+    });
+    resizeObserver.observe(el);
+  }
+});
+
+onBeforeUnmount(() => {
+  resizeObserver?.disconnect();
+  resizeObserver = null;
+});
 
 watch(
   () => [props.columns, props.rows],
   () => {
     sortCol.value = null;
     sortDir.value = 'asc';
+    activeCell.value = null;
   },
 );
 
@@ -58,7 +96,7 @@ const rowVirtualizer = useVirtualizer(
   computed(() => ({
     count: sortedRows.value.length,
     getScrollElement: () => scrollEl.value,
-    estimateSize: () => ROW_HEIGHT,
+    estimateSize: () => rowHeight.value,
     overscan: 12,
   })),
 );
@@ -66,11 +104,12 @@ const rowVirtualizer = useVirtualizer(
 const virtualItems = computed(() => rowVirtualizer.value.getVirtualItems());
 const totalSize = computed(() => rowVirtualizer.value.getTotalSize());
 
+const colWidths = computed(() =>
+  computeColumnWidths(props.columns, props.rows, containerW.value, charWidth.value),
+);
+
 const gridTemplateColumns = computed(() => {
-  // Numbers are short and right-aligned; give the spare width to text columns.
-  const cols = numericFlags.value.map((numeric) =>
-    numeric ? 'minmax(80px, 0.6fr)' : 'minmax(110px, 1.4fr)',
-  );
+  const cols = colWidths.value.map((w) => `${w}px`);
   return `48px ${cols.join(' ')}`;
 });
 
@@ -85,6 +124,49 @@ function toggleSort(colIdx: number): void {
   } else {
     sortCol.value = colIdx;
     sortDir.value = 'asc';
+  }
+}
+
+function selectCell(row: number, col: number): void {
+  activeCell.value = { row, col };
+  scrollEl.value?.focus({ preventScroll: true });
+}
+
+function openCell(row: number, col: number): void {
+  const column = props.columns[col];
+  if (!column) return;
+  activeCell.value = { row, col };
+  emit('inspect-cell', {
+    columnName: column.name,
+    columnType: column.type,
+    value: sortedRows.value[row]?.[col],
+  });
+}
+
+function handleGridKeydown(event: KeyboardEvent): void {
+  const rowCount = sortedRows.value.length;
+  const colCount = props.columns.length;
+  if (rowCount === 0 || colCount === 0) return;
+
+  if (event.key === 'Enter' && activeCell.value) {
+    event.preventDefault();
+    openCell(activeCell.value.row, activeCell.value.col);
+    return;
+  }
+
+  const cur = activeCell.value ?? { row: 0, col: 0 };
+  let nextRow = cur.row;
+  let nextCol = cur.col;
+  if (event.key === 'ArrowDown') nextRow = Math.min(rowCount - 1, cur.row + 1);
+  else if (event.key === 'ArrowUp') nextRow = Math.max(0, cur.row - 1);
+  else if (event.key === 'ArrowRight') nextCol = Math.min(colCount - 1, cur.col + 1);
+  else if (event.key === 'ArrowLeft') nextCol = Math.max(0, cur.col - 1);
+  else return;
+
+  event.preventDefault();
+  activeCell.value = { row: nextRow, col: nextCol };
+  if (nextRow !== cur.row) {
+    rowVirtualizer.value.scrollToIndex(nextRow, { align: 'auto' });
   }
 }
 
@@ -108,8 +190,16 @@ async function copyAs(format: 'tsv' | 'md'): Promise<void> {
 }
 
 function isCellNumeric(colIdx: number, val: unknown): boolean {
-  if (val === null || val === undefined) return false;
+  if (val === null || val === undefined || val === '') return false;
   return (numericFlags.value[colIdx] ?? false) || isNumericValue(val);
+}
+
+function isCellNull(val: unknown): boolean {
+  return val === null || val === undefined;
+}
+
+function isCellEmpty(val: unknown): boolean {
+  return val === '';
 }
 </script>
 
@@ -150,9 +240,12 @@ function isCellNumeric(colIdx: number, val: unknown): boolean {
       ref="scrollEl"
       class="grid-scroll"
       role="grid"
+      tabindex="0"
+      aria-label="Query results"
       :aria-rowcount="sortedRows.length + 1"
       :aria-colcount="columns.length + 1"
       data-testid="result-grid"
+      @keydown="handleGridKeydown"
     >
       <div class="grid-inner">
         <div
@@ -190,7 +283,7 @@ function isCellNumeric(colIdx: number, val: unknown): boolean {
             :aria-rowindex="vRow.index + 2"
             :style="{
               gridTemplateColumns,
-              height: `${ROW_HEIGHT}px`,
+              height: `${rowHeight}px`,
               transform: `translateY(${vRow.start}px)`,
             }"
           >
@@ -200,15 +293,25 @@ function isCellNumeric(colIdx: number, val: unknown): boolean {
               :key="`${vRow.index}-${cIdx}-${col.name}`"
               class="grid-cell"
               :class="{
-                'is-null':
-                  sortedRows[vRow.index]?.[cIdx] === null ||
-                  sortedRows[vRow.index]?.[cIdx] === undefined,
+                'is-null': isCellNull(sortedRows[vRow.index]?.[cIdx]),
+                'is-empty': isCellEmpty(sortedRows[vRow.index]?.[cIdx]),
                 'is-numeric': isCellNumeric(cIdx, sortedRows[vRow.index]?.[cIdx]),
+                'is-active': activeCell?.row === vRow.index && activeCell?.col === cIdx,
               }"
               role="gridcell"
-              :title="formatCellText(sortedRows[vRow.index]?.[cIdx])"
+              :data-testid="`grid-cell-${vRow.index}-${cIdx}`"
+              :title="
+                isCellEmpty(sortedRows[vRow.index]?.[cIdx])
+                  ? '(empty string)'
+                  : formatCellText(sortedRows[vRow.index]?.[cIdx])
+              "
+              @click="selectCell(vRow.index, cIdx)"
+              @dblclick="openCell(vRow.index, cIdx)"
             >
-              {{ formatCellText(sortedRows[vRow.index]?.[cIdx]) }}
+              <span v-if="isCellEmpty(sortedRows[vRow.index]?.[cIdx])" class="empty-pill">
+                empty
+              </span>
+              <template v-else>{{ formatCellText(sortedRows[vRow.index]?.[cIdx]) }}</template>
             </div>
           </div>
         </div>
@@ -287,7 +390,7 @@ function isCellNumeric(colIdx: number, val: unknown): boolean {
   min-height: 0;
   overflow: auto;
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: var(--code-font-size, 13px);
 }
 
 .grid-inner {
@@ -332,7 +435,14 @@ function isCellNumeric(colIdx: number, val: unknown): boolean {
   text-overflow: ellipsis;
   white-space: nowrap;
   border-right: 1px solid var(--border-subtle);
-  line-height: 20px;
+  line-height: 1.45;
+  cursor: default;
+}
+
+.grid-cell.is-active {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+  background: var(--bg-active);
 }
 
 .header-btn {
@@ -381,5 +491,15 @@ function isCellNumeric(colIdx: number, val: unknown): boolean {
 .is-null {
   color: var(--null-text);
   font-style: italic;
+}
+
+.empty-pill {
+  display: inline-block;
+  padding: 0 4px;
+  border: 1px dashed var(--border);
+  border-radius: 3px;
+  color: var(--text-muted);
+  font-size: 0.85em;
+  line-height: 1.2;
 }
 </style>

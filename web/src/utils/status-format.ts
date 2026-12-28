@@ -2,6 +2,13 @@ import type { StatementResult } from '@sql-scratchpad/shared';
 import { ApiHttpError } from '../engines/mariadb';
 import type { StatusLogEntry } from '../types/state';
 
+const WS_PREFIX_RE = /`?ws_[a-z0-9_]+`?\./gi;
+
+/** Removes internal workspace schema prefixes (`ws_….`) from displayed error text. */
+export function stripWorkspacePrefix(message: string): string {
+  return message.replace(WS_PREFIX_RE, '');
+}
+
 function formatTimeHHMMSS(date: Date = new Date()): string {
   const hh = String(date.getHours()).padStart(2, '0');
   const mm = String(date.getMinutes()).padStart(2, '0');
@@ -38,7 +45,7 @@ export function formatStatementStatusLines(
     const err = result.error;
     const errnoPart = err?.errno !== undefined ? ` ${err.errno}` : '';
     const statePart = err?.sqlState ? ` (${err.sqlState})` : '';
-    const msg = err?.message ?? 'Unknown SQL error';
+    const msg = stripWorkspacePrefix(err?.message ?? 'Unknown SQL error');
     lines.push({
       timestamp: ts,
       level: 'error',

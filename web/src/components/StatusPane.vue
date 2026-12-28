@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, defineAsyncComponent } from 'vue';
 import type { StatusLogEntry } from '../types/state';
 import AppIcon from './AppIcon.vue';
-import StatusLog from './StatusLog.vue';
+
+const StatusLog = defineAsyncComponent(() => import('./StatusLog.vue'));
 
 const props = defineProps<{
   entries: StatusLogEntry[];

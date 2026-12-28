@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, ref, watch } from 'vue';
-import type { AppSettings, IsolationLevel } from '../types/state';
+import type { AppSettings, IsolationLevel, TextSize } from '../types/state';
 
 const props = withDefaults(
   defineProps<{
@@ -20,6 +20,7 @@ const emit = defineEmits<{
   'change-isolation': [value: IsolationLevel];
   'toggle-autocommit': [value: boolean];
   'change-theme': [value: 'light' | 'dark'];
+  'change-text-size': [value: TextSize];
 }>();
 
 const ISOLATION_LEVELS: IsolationLevel[] = [
@@ -233,6 +234,20 @@ onBeforeUnmount(() => {
             >
               <option value="light">Light</option>
               <option value="dark">Dark</option>
+            </select>
+          </label>
+          <label class="setting-select">
+            <span><strong>Text size</strong></span>
+            <select
+              data-testid="text-size-select"
+              :value="settings.textSize ?? 'normal'"
+              @change="
+                emit('change-text-size', ($event.target as HTMLSelectElement).value as TextSize)
+              "
+            >
+              <option value="normal">Normal (13 px)</option>
+              <option value="large">Large (16 px)</option>
+              <option value="presentation">Presentation (20 px)</option>
             </select>
           </label>
         </section>

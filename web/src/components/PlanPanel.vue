@@ -118,7 +118,7 @@ function fmt(n: number): string {
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
-  font-size: 13px;
+  font-size: var(--code-font-size, 13px);
 }
 
 .plan-compare {
@@ -160,6 +160,7 @@ function fmt(n: number): string {
   grid-template-columns: minmax(90px, auto) 1fr auto;
   gap: 8px;
   align-items: baseline;
+  font-size: var(--code-font-size, 13px);
 }
 
 .plan-table {
@@ -173,7 +174,7 @@ function fmt(n: number): string {
 
 .plan-rows {
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: var(--code-font-size, 13px);
   color: var(--text-primary);
   white-space: nowrap;
 }

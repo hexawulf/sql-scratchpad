@@ -23,10 +23,13 @@ export interface HistoryEntry {
   summary: string;
 }
 
+export type TextSize = 'normal' | 'large' | 'presentation';
+
 export interface AppSettings extends SessionSettings {
   stopOnError: boolean;
   theme: 'light' | 'dark';
   statusExpanded?: boolean;
+  textSize?: TextSize;
 }
 
 export interface PersistedStateV1 {

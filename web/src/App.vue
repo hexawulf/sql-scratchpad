@@ -29,7 +29,6 @@ import { buildTourTab } from './utils/tour';
 import { extractStatementAtCursor } from './utils/sql-statement';
 import SchemaTree from './components/SchemaTree.vue';
 import SqlEditor from './components/SqlEditor.vue';
-import HistoryPanel from './components/HistoryPanel.vue';
 import TabBar from './components/TabBar.vue';
 import AppToolbar from './components/AppToolbar.vue';
 import AppBanners from './components/AppBanners.vue';
@@ -56,7 +55,9 @@ const loadSettings = createLazyLoader(() => import('./components/SettingsDrawer.
 const loadImport = createLazyLoader(() => import('./components/ImportModal.vue'));
 const loadConfirmDelete = createLazyLoader(() => import('./components/ConfirmDeleteModal.vue'));
 const loadDiagram = createLazyLoader(() => import('./components/diagram'));
+const loadCellViewer = createLazyLoader(() => import('./components/CellViewerModal.vue'));
 const diagramComponent = shallowRef<Component | null>(null);
+const inspectedCell = ref<{ columnName: string; columnType: string; value: unknown } | null>(null);
 
 const ShareModal = defineAsyncComponent(async () => (await loadShare()).ShareModal);
 const SharedQueryModal = defineAsyncComponent(async () => (await loadShare()).SharedQueryModal);
@@ -64,6 +65,8 @@ const AboutModal = defineAsyncComponent(loadAbout);
 const SettingsDrawer = defineAsyncComponent(loadSettings);
 const ImportModal = defineAsyncComponent(loadImport);
 const ConfirmDeleteModal = defineAsyncComponent(loadConfirmDelete);
+const CellViewerModal = defineAsyncComponent(loadCellViewer);
+const HistoryPanel = defineAsyncComponent(() => import('./components/HistoryPanel.vue'));
 
 const persisted = loadPersistedState();
 const startsWithShareHash = typeof window !== 'undefined' && window.location.hash.startsWith('#q=');
@@ -106,6 +109,14 @@ watch(
   () => settings.theme,
   (theme) => {
     if (typeof document !== 'undefined') document.documentElement.dataset.theme = theme;
+  },
+  { immediate: true },
+);
+
+watch(
+  () => settings.textSize ?? 'normal',
+  (size) => {
+    if (typeof document !== 'undefined') document.documentElement.dataset.textSize = size;
   },
   { immediate: true },
 );
@@ -431,6 +442,26 @@ function handleOpenDiagram(): void {
   });
 }
 
+function handleInspectCell(payload: {
+  columnName: string;
+  columnType: string;
+  value: unknown;
+}): void {
+  void loadChunk(loadCellViewer, reportLoadError).then((mod) => {
+    if (mod) inspectedCell.value = payload;
+  });
+}
+
+function handleApplySuggestion(typo: string, suggestion: string): void {
+  void import('./utils/did-you-mean').then(({ replaceTypoOnce }) => {
+    const nextSql = replaceTypoOnce(activeTab.value.sql, typo, suggestion);
+    if (nextSql !== null) {
+      handleUpdateSql(nextSql);
+      editorTab.value = 'query';
+    }
+  });
+}
+
 function handlePreviewTable(tableName: string): void {
   if (running.value) return;
   void executeSql(openPreviewTab(tableName));
@@ -669,11 +700,15 @@ onBeforeUnmount(() => {
                     :active-result="activeResult"
                     :active-plan="activePlan"
                     :plan-component="planComponent"
+                    :schema="schema"
+                    :text-size="settings.textSize ?? 'normal'"
                     @run-first="handleWelcomeRunFirst"
                     @pick-empty="handleWelcomePickEmpty"
                     @pick-sample="handleWelcomePickSample"
                     @pick-import="importDialog.pick"
                     @open-in-editor="openSqlInEditorTab"
+                    @inspect-cell="handleInspectCell"
+                    @apply-suggestion="handleApplySuggestion"
                   />
                 </Pane>
               </Splitpanes>
@@ -741,6 +776,15 @@ onBeforeUnmount(() => {
       @change-isolation="(v) => applySessionToggle(buildIsolationSql(v), { isolation: v })"
       @toggle-autocommit="(v) => applySessionToggle(buildAutocommitSql(v), { autocommit: v })"
       @change-theme="(t) => (settings.theme = t)"
+      @change-text-size="(s) => (settings.textSize = s)"
+    />
+
+    <CellViewerModal
+      v-if="inspectedCell !== null"
+      :column-name="inspectedCell.columnName"
+      :column-type="inspectedCell.columnType"
+      :value="inspectedCell.value"
+      @close="inspectedCell = null"
     />
 
     <AboutModal v-if="aboutOpen" :open="aboutOpen" @close="aboutOpen = false" />

@@ -14,6 +14,7 @@ export function createDefaultSettings(): AppSettings {
     autocommit: true,
     theme: 'light',
     statusExpanded: false,
+    textSize: 'normal',
   };
 }
 
@@ -52,6 +53,10 @@ export function loadPersistedState(
           : defaults.autocommit,
       theme: parsed.settings?.theme === 'dark' ? 'dark' : 'light',
       statusExpanded: parsed.settings?.statusExpanded === true,
+      textSize:
+        parsed.settings?.textSize === 'large' || parsed.settings?.textSize === 'presentation'
+          ? parsed.settings.textSize
+          : 'normal',
     };
 
     const tabs = Array.isArray(parsed.tabs)

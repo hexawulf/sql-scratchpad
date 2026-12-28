@@ -134,7 +134,7 @@ function buildThemeExtension(theme: 'light' | 'dark') {
       {
         '&': {
           height: '100%',
-          fontSize: '13px',
+          fontSize: 'var(--code-font-size, 13px)',
           fontFamily: 'var(--font-mono)',
           backgroundColor: 'var(--bg-surface)',
           color: 'var(--text-primary)',

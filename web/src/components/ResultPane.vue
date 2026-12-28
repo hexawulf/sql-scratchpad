@@ -1,10 +1,13 @@
 <script setup lang="ts">
-import type { Component } from 'vue';
-import type { StatementResult } from '@sql-scratchpad/shared';
+import { defineAsyncComponent, type Component } from 'vue';
+import type { SchemaTree, StatementResult } from '@sql-scratchpad/shared';
+import type { TextSize } from '../types/state';
 import type { ParsedPlan } from '../utils/explain-plan';
 import WelcomePanel from './WelcomePanel.vue';
 import ResultGrid from './ResultGrid.vue';
-import MessagesPanel, { type ImportSummaryRecord } from './MessagesPanel.vue';
+import type { ImportSummaryRecord } from './MessagesPanel.vue';
+
+const MessagesPanel = defineAsyncComponent(() => import('./MessagesPanel.vue'));
 
 export interface ActivePlanState {
   tabId: string;
@@ -24,6 +27,8 @@ defineProps<{
   activeResult: StatementResult | null;
   activePlan: ActivePlanState | null;
   planComponent: Component | null;
+  schema?: SchemaTree | null;
+  textSize?: TextSize;
 }>();
 
 const emit = defineEmits<{
@@ -34,6 +39,8 @@ const emit = defineEmits<{
   'pick-sample': [];
   'pick-import': [];
   'open-in-editor': [fileName: string, sqlText: string];
+  'inspect-cell': [payload: { columnName: string; columnType: string; value: unknown }];
+  'apply-suggestion': [typo: string, suggestion: string];
 }>();
 
 function formatResultLabel(res: StatementResult, pos: number, total: number): string {
@@ -112,6 +119,8 @@ function formatResultLabel(res: StatementResult, pos: number, total: number): st
         :columns="activeResult?.columns ?? []"
         :rows="activeResult?.rows ?? []"
         :truncated="activeResult?.truncated"
+        :text-size="textSize"
+        @inspect-cell="(p) => emit('inspect-cell', p)"
       />
       <component
         :is="planComponent"
@@ -123,7 +132,9 @@ function formatResultLabel(res: StatementResult, pos: number, total: number): st
         v-else
         :results="lastResults"
         :import-summary="lastImportSummary"
+        :schema="schema"
         @open-in-editor="(name, sql) => emit('open-in-editor', name, sql)"
+        @apply-suggestion="(typo, sug) => emit('apply-suggestion', typo, sug)"
       />
     </div>
   </div>

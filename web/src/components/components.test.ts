@@ -690,7 +690,8 @@ describe('App workspace lifecycle and 429/503 error UX', () => {
 
     let messagesPanel = wrapper.get('[data-testid="messages-panel"]');
     expect(messagesPanel.find('[data-testid="import-summary-card"]').exists()).toBe(false);
-    expect(messagesPanel.text()).toContain("Table 'ws_aabbccddeeff.Country' doesn't exist");
+    expect(messagesPanel.text()).toContain("Table 'Country' doesn't exist");
+    expect(messagesPanel.text()).not.toContain('ws_aabbccddeeff');
 
     // 3. Import a real DDL file -> Messages shows ONLY the Import summary card (previous Run card cleared)
     const ddlFile = new File(['CREATE TABLE notes (id INT PRIMARY KEY);\n'], 'schema.sql', {
@@ -713,7 +714,8 @@ describe('App workspace lifecycle and 429/503 error UX', () => {
 
     messagesPanel = wrapper.get('[data-testid="messages-panel"]');
     expect(messagesPanel.find('[data-testid="import-summary-card"]').exists()).toBe(false);
-    expect(messagesPanel.text()).toContain("Table 'ws_aabbccddeeff.Country' doesn't exist");
+    expect(messagesPanel.text()).toContain("Table 'Country' doesn't exist");
+    expect(messagesPanel.text()).not.toContain('ws_aabbccddeeff');
 
     wrapper.unmount();
   });

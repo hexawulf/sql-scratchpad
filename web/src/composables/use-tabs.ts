@@ -38,7 +38,7 @@ export function useTabs(persisted: PersistedStateV1 | null) {
       : initialTabs[0]!.id,
   );
   const historyEntries = ref<HistoryEntry[]>(persisted?.history ?? []);
-  const editorTab = ref<'query' | 'history'>('query');
+  const editorTab = ref<'query' | 'history' | 'diagram'>('query');
 
   const activeTab = computed<EditorTab>(
     () => tabs.value.find((t) => t.id === activeTabId.value) ?? tabs.value[0]!,

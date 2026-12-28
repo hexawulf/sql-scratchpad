@@ -107,6 +107,16 @@ docker compose -f deploy/docker-compose.build.yml up -d --build
 | `IMPORT_BYTE_BUDGET_PER_HOUR` | `157286400` | Per-IP rolling hourly import byte budget (150 MB). |
 | `MAINTENANCE` | `0` | Set to `1` to enable maintenance mode: all `/api/*` routes except `/api/health` return `503`, `/api/health` returns `{"status":"maintenance"}`, and the static UI displays a maintenance banner. |
 
+## Updating an Existing Database Volume (Campus Dataset)
+
+MariaDB runs `/docker-entrypoint-initdb.d/*.sh` only when initializing a brand-new data volume. After upgrading an existing deployment from `0.6.0` to a newer database image, seed `tpl_sample_campus` once in the running container:
+
+```bash
+docker compose exec db sh /docker-entrypoint-initdb.d/20-sample-campus.sh
+```
+
+The script builds in a staging database, verifies row counts and zero triggers, and swaps the template into place atomically. It is safe to run again if interrupted. While `tpl_sample_campus` is missing, the app hides Campus from the dataset list and opens Library on first visit; it re-checks template availability at most once per minute so Campus appears without restarting the app.
+
 ## Placing Behind a Reverse Proxy
 
 By default, `deploy/docker-compose.yml` binds `127.0.0.1:5050`. When exposing SQL Scratchpad over HTTPS behind nginx or Caddy:

@@ -26,6 +26,8 @@ import { useWindowSync } from './use-window-sync';
 
 interface WorkspaceDeps {
   persisted: PersistedStateV1 | null;
+  firstVisitDefault: boolean;
+  onFirstVisitDataset: (datasetId: string) => void;
   settings: AppSettings;
   tabs: Ref<EditorTab[]>;
   activeTabId: Ref<string>;
@@ -213,7 +215,18 @@ export function useWorkspace(deps: WorkspaceDeps) {
 
     try {
       datasets.value = await adapter.fetchDatasets();
-      if (datasets.value.length > 0 && !datasets.value.some((d) => d.id === currentDataset.value)) {
+      if (deps.firstVisitDefault && !wsId.value) {
+        const preferred = datasets.value.some((d) => d.id === 'sample-campus')
+          ? 'sample-campus'
+          : datasets.value.some((d) => d.id === 'sample-library')
+            ? 'sample-library'
+            : (datasets.value[0]?.id ?? 'empty');
+        currentDataset.value = preferred;
+        deps.onFirstVisitDataset(preferred);
+      } else if (
+        datasets.value.length > 0 &&
+        !datasets.value.some((d) => d.id === currentDataset.value)
+      ) {
         currentDataset.value = datasets.value.some((d) => d.id === 'empty')
           ? 'empty'
           : datasets.value[0]!.id;

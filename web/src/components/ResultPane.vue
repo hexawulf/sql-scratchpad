@@ -19,6 +19,7 @@ defineProps<{
 const emit = defineEmits<{
   'update:resultTab': [tab: 'grid' | 'messages'];
   'update:selectedResultIdx': [idx: number];
+  'run-first': [];
   'pick-empty': [];
   'pick-sample': [];
   'pick-import': [];
@@ -79,6 +80,7 @@ function formatResultLabel(res: StatementResult, pos: number, total: number): st
         v-if="showWelcome && resultTab === 'grid' && lastResults.length === 0 && !lastImportSummary"
         :running="running"
         :importing="importing"
+        @run-first="emit('run-first')"
         @pick-empty="emit('pick-empty')"
         @pick-sample="emit('pick-sample')"
         @pick-import="emit('pick-import')"

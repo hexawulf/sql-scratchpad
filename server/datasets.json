@@ -1,5 +1,12 @@
 [
   {
+    "id": "sample-campus",
+    "title": "Sample: Campus",
+    "description": "5-table university schema (Departments, Lecturers, Courses, Students, Enrolments; 4,502 rows, 6 foreign keys) for JOINs, recursive prerequisites, indexing, and execution plans.",
+    "tables": ["Departments", "Lecturers", "Courses", "Students", "Enrolments"],
+    "engines": ["mariadb"]
+  },
+  {
     "id": "sample-library",
     "title": "Sample: Library",
     "description": "Original 5-table library schema (Authors, Books, BookAuthors, Members, Loans; 60 rows, 5 foreign keys) for exploring JOINs, GROUP BY, HAVING, UNION, and transactions.",

@@ -15,6 +15,7 @@ import {
   checkDenylistDetail,
   isConnectionLostError,
   onRawConnectionFailure,
+  queryWorkspaceSizeBytes,
   splitMariaDbStatements,
   stripCommentsAndLiterals,
   type SplitStatement,
@@ -504,21 +505,6 @@ function executeImportStatementStreaming(
       finish();
     });
   });
-}
-
-interface SchemaBytesRow extends RowDataPacket {
-  bytes: number | string | null;
-}
-
-async function queryWorkspaceSizeBytes(conn: Connection): Promise<number> {
-  try {
-    const [rows] = await conn.query<SchemaBytesRow[]>(
-      'SELECT COALESCE(SUM(data_length + index_length), 0) AS bytes FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE()',
-    );
-    return Number(rows[0]?.bytes ?? 0) || 0;
-  } catch {
-    return 0;
-  }
 }
 
 async function listWorkspaceTables(conn: Connection): Promise<string[]> {

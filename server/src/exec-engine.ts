@@ -775,7 +775,7 @@ interface SchemaBytesRow extends RowDataPacket {
   bytes: number | string | null;
 }
 
-async function queryWorkspaceSizeBytes(conn: Connection): Promise<number> {
+export async function queryWorkspaceSizeBytes(conn: Connection): Promise<number> {
   try {
     const [rows] = await conn.query<SchemaBytesRow[]>(
       'SELECT COALESCE(SUM(data_length + index_length), 0) AS bytes FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE()',

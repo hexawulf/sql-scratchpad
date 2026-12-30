@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { nextTick, ref, type ComponentPublicInstance } from 'vue';
 import type { EditorTab } from '../types/state';
+import { toSqlFileName } from '../utils/sql-file';
 
-defineProps<{
+const props = defineProps<{
   tabs: EditorTab[];
   activeTabId: string;
 }>();
@@ -16,18 +17,55 @@ const emit = defineEmits<{
 
 const editingId = ref<string | null>(null);
 const draftTitle = ref('');
+const renameInput = ref<HTMLInputElement | null>(null);
+const tabButtonRefs = new Map<string, HTMLButtonElement>();
 
-function startRename(tab: EditorTab): void {
-  editingId.value = tab.id;
-  draftTitle.value = tab.title;
+function setTabButtonRef(
+  id: string,
+  element: Element | ComponentPublicInstance | null,
+): void {
+  if (element instanceof HTMLButtonElement) tabButtonRefs.set(id, element);
+  else tabButtonRefs.delete(id);
 }
 
-function commitRename(id: string): void {
-  const trimmed = draftTitle.value.trim();
-  if (trimmed) {
-    emit('rename', id, trimmed);
-  }
+function setRenameInputRef(element: Element | ComponentPublicInstance | null): void {
+  renameInput.value = element instanceof HTMLInputElement ? element : null;
+}
+
+function focusTab(id: string): void {
+  void nextTick(() => tabButtonRefs.get(id)?.focus());
+}
+
+function startRename(tab: EditorTab): void {
+  if (editingId.value && editingId.value !== tab.id) commitRename(editingId.value, false);
+  editingId.value = tab.id;
+  draftTitle.value = tab.title.replace(/\.sql$/i, '');
+  void nextTick(() => {
+    renameInput.value?.focus();
+    renameInput.value?.select();
+  });
+}
+
+function commitRename(id: string, restoreFocus = true): void {
+  if (editingId.value !== id) return;
+  const tab = props.tabs.find((item) => item.id === id);
   editingId.value = null;
+  if (tab) {
+    const title = toSqlFileName(draftTitle.value, tab.title);
+    if (title !== tab.title) emit('rename', id, title);
+  }
+  if (restoreFocus) focusTab(id);
+}
+
+function cancelRename(id: string): void {
+  if (editingId.value !== id) return;
+  editingId.value = null;
+  focusTab(id);
+}
+
+function handleContextMenu(tab: EditorTab): void {
+  emit('select', tab.id);
+  startRename(tab);
 }
 </script>
 
@@ -37,6 +75,8 @@ function commitRename(id: string): void {
       <button
         v-for="(tab, idx) in tabs"
         :key="tab.id"
+        :ref="(element) => setTabButtonRef(tab.id, element)"
+        v-show="editingId !== tab.id"
         type="button"
         class="file-tab"
         :class="{
@@ -47,13 +87,15 @@ function commitRename(id: string): void {
         :style="{ order: idx * 2 }"
         :title="
           tab.origin === 'preview'
-            ? 'Preview: the next table opens in this tab, until you edit it'
-            : undefined
+            ? 'Preview: the next table opens in this tab, until you edit it. Right-click to rename'
+            : 'Right-click to rename'
         "
         role="tab"
         :aria-selected="tab.id === activeTabId"
         @click="emit('select', tab.id)"
         @dblclick="startRename(tab)"
+        @contextmenu.prevent="handleContextMenu(tab)"
+        @keydown.f2.prevent="startRename(tab)"
       >
         <span class="tab-title">{{ tab.title }}</span>
       </button>
@@ -62,17 +104,18 @@ function commitRename(id: string): void {
     <template v-for="(tab, idx) in tabs" :key="`ctl-${tab.id}`">
       <input
         v-if="editingId === tab.id"
+        :ref="setRenameInputRef"
         v-model="draftTitle"
         class="tab-rename-input"
         :style="{ order: idx * 2 }"
         aria-label="Tab name"
         @click.stop
         @keydown.enter.prevent="commitRename(tab.id)"
-        @keydown.escape.prevent="editingId = null"
-        @blur="commitRename(tab.id)"
+        @keydown.escape.prevent="cancelRename(tab.id)"
+        @blur="commitRename(tab.id, false)"
       />
       <button
-        v-if="tabs.length > 1"
+        v-if="tabs.length > 1 && editingId !== tab.id"
         type="button"
         class="tab-close"
         :class="{ active: tab.id === activeTabId }"

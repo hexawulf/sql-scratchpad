@@ -41,7 +41,6 @@ test.describe('WP2 safety: confirm before deleting & DB restart message', () => 
     await runSql(page, 'CREATE TABLE keep_me (id INT PRIMARY KEY);');
     await expect(page.getByTestId('schema-tree')).toContainText('keep_me');
 
-    await page.getByTestId('file-menu-btn').click();
     await page.getByTestId('reset-btn').click();
     const modal = page.getByTestId('confirm-delete-modal');
     await expect(modal).toBeVisible();
@@ -52,7 +51,6 @@ test.describe('WP2 safety: confirm before deleting & DB restart message', () => 
     await expect(modal).toBeHidden();
     await expect(page.getByTestId('schema-tree')).toContainText('keep_me');
 
-    await page.getByTestId('file-menu-btn').click();
     await page.getByTestId('reset-btn').click();
     await expect(modal).toBeVisible();
     await page.getByTestId('confirm-delete-btn').click();
@@ -136,7 +134,6 @@ test.describe('WP2 safety: confirm before deleting & DB restart message', () => 
       }),
     );
 
-    await page.getByTestId('file-menu-btn').click();
     await page.getByTestId('reset-btn').click();
     const modal = page.getByTestId('confirm-delete-modal');
     await expect(modal).toBeVisible();
@@ -156,7 +153,6 @@ test.describe('WP2 safety: confirm before deleting & DB restart message', () => 
     await p2.goto('/');
     await expect(p2.getByTestId('schema-tree')).toContainText('shared_tbl');
 
-    await p1.getByTestId('file-menu-btn').click();
     await p1.getByTestId('reset-btn').click();
     await expect(p1.getByTestId('confirm-delete-modal')).toBeVisible();
 

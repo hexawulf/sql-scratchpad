@@ -1,9 +1,31 @@
 export const MAX_IMPORT_BYTES = 6 * 1024 * 1024;
+const MAX_FILE_NAME_CHARS = 100;
 
 export function formatFileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / 1024 / 1024).toFixed(2)} MB`;
+}
+
+export function toSqlFileName(raw: string, oldName: string): string {
+  const trimmed = raw.trim();
+  if (trimmed === oldName.replace(/\.sql$/i, '')) return oldName;
+  const replaced = trimmed.replace(/[\p{Cc}/\\:*?"<>|]/gu, '_');
+  const hasExtension = /\.sql$/i.test(replaced);
+  const extension = hasExtension ? replaced.slice(-4) : '.sql';
+  const rawBase = hasExtension ? replaced.slice(0, -4) : replaced;
+  const cleanBase = rawBase.replace(/^[.\s]+|\s+$/gu, '');
+  if (!cleanBase) return oldName;
+
+  const maxBaseUnits = MAX_FILE_NAME_CHARS - extension.length;
+  let base = '';
+  for (const ch of cleanBase) {
+    if (base.length + ch.length > maxBaseUnits) break;
+    base += ch;
+  }
+  base = base.replace(/\s+$/u, '');
+  if (!base) return oldName;
+  return `${base}${extension}`;
 }
 
 interface FilePickerWindow extends Window {
@@ -56,7 +78,7 @@ export async function openSqlFile(): Promise<{ name: string; content: string } |
 }
 
 export async function saveSqlFile(filename: string, content: string | Blob): Promise<boolean> {
-  const safeName = filename.endsWith('.sql') ? filename : `${filename}.sql`;
+  const safeName = /\.sql$/i.test(filename) ? filename : `${filename}.sql`;
   const win = window as FilePickerWindow;
   if (typeof win.showSaveFilePicker === 'function') {
     try {

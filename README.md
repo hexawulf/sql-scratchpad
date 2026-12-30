@@ -16,6 +16,7 @@
 - **First minute on Campus:** Open the site and run the guided tour on a 5-table university dataset (`Departments`, `Lecturers`, `Courses`, `Students`, `Enrolments`; 1,000 students, 3,465 enrolments). Switch to **Sample: Library** or **Empty** any time, or import your own `.sql` file up to 6 MB.
 - **Explain:** Press **Explain** on a query to see how MariaDB reads each table, which index it uses, and how many rows it scans. Add an index and press **Explain** again to compare before and after. On statements without a query plan, such as `CREATE TABLE`, Explain says in words what they do.
 - **Diagram:** Open the **Diagram** tab to see every table and foreign key as a live crow's-foot SVG diagram. Click a table to highlight its links, or double-click to preview rows.
+- **SQL files:** Right-click a tab name (or press **F2**) to rename it; **File → Save .sql** downloads the file under that name.
 
 ![SQL Scratchpad live schema diagram of the Campus database](https://raw.githubusercontent.com/hexawulf/sql-scratchpad/main/docs/screenshot-diagram.png)
 

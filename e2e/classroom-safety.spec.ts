@@ -86,7 +86,6 @@ test.describe('Safe to use in a lesson', () => {
 
     await press(page, 'run-btn', sql);
     await expect(verdict).toContainText('Correct.');
-    await page.getByTestId('file-menu-btn').click();
     await page.getByTestId('reset-btn').click();
     await expect(verdict).toContainText('Press Run to check your query.');
   });

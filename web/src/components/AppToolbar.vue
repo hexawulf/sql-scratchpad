@@ -15,6 +15,7 @@ defineProps<{
   schemaDrawerOpen: boolean;
   shareDisabled: boolean;
   formatAction: AppAction;
+  resetAction: AppAction;
   fileMenuGroups: ActionGroup[];
   topMobileActions: AppAction[];
   mobileMenuGroups: ActionGroup[];
@@ -114,6 +115,16 @@ defineExpose({
       <button
         type="button"
         class="tb-btn tb-overflow"
+        :title="resetAction.title"
+        data-testid="reset-btn"
+        :disabled="resetAction.disabled"
+        @click="resetAction.run"
+      >
+        {{ resetAction.label }}
+      </button>
+      <button
+        type="button"
+        class="tb-btn tb-overflow"
         :title="formatAction.title"
         data-testid="format-btn"
         @click="formatAction.run"
@@ -180,7 +191,7 @@ defineExpose({
         data-testid="settings-btn"
         @click="emit('open-settings')"
       >
-        <AppIcon name="sliders" :size="14" /><span>Session</span>
+        <AppIcon name="sliders" :size="14" /><span class="tb-label settings-label">Session</span>
       </button>
       <button
         type="button"
@@ -255,6 +266,66 @@ defineExpose({
   clip: rect(0, 0, 0, 0);
   white-space: nowrap;
   border: 0;
+}
+
+@media (min-width: 1024px) and (max-width: 1159px) {
+  .toolbar {
+    gap: 4px;
+    padding-right: 6px;
+    padding-left: 6px;
+  }
+
+  .toolbar-group {
+    gap: 3px;
+  }
+
+  .brand {
+    margin-right: 0;
+    font-size: 13px;
+  }
+
+  .tb-select {
+    padding: 0 4px;
+  }
+
+  .toolbar :deep(.tb-btn:not(.icon-only)) {
+    gap: 4px;
+    padding: 0 6px;
+  }
+}
+
+@media (min-width: 768px) and (max-width: 1023px) {
+  .toolbar {
+    gap: 4px;
+    padding-right: 6px;
+    padding-left: 6px;
+  }
+
+  .toolbar-group {
+    gap: 3px;
+  }
+
+  .tb-select {
+    padding: 0 4px;
+  }
+
+  .toolbar :deep(.tb-btn:not(.icon-only)) {
+    padding: 0 6px;
+  }
+
+  .toolbar .brand,
+  .toolbar .tb-label,
+  .toolbar .settings-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+  }
 }
 
 @media (max-width: 767px) {

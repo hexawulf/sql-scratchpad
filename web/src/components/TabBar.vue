@@ -19,6 +19,8 @@ const editingId = ref<string | null>(null);
 const draftTitle = ref('');
 const renameInput = ref<HTMLInputElement | null>(null);
 const tabButtonRefs = new Map<string, HTMLButtonElement>();
+let previousClickWasAddButton = false;
+let skipTabDoubleClick = false;
 
 function setTabButtonRef(
   id: string,
@@ -67,6 +69,25 @@ function handleContextMenu(tab: EditorTab): void {
   emit('select', tab.id);
   startRename(tab);
 }
+
+function handleTabClick(tab: EditorTab, event: MouseEvent): void {
+  skipTabDoubleClick = event.detail === 2 && previousClickWasAddButton;
+  previousClickWasAddButton = false;
+  emit('select', tab.id);
+}
+
+function handleTabDoubleClick(tab: EditorTab): void {
+  if (skipTabDoubleClick) {
+    skipTabDoubleClick = false;
+    return;
+  }
+  startRename(tab);
+}
+
+function handleAddClick(): void {
+  previousClickWasAddButton = true;
+  emit('add');
+}
 </script>
 
 <template>
@@ -92,8 +113,8 @@ function handleContextMenu(tab: EditorTab): void {
         "
         role="tab"
         :aria-selected="tab.id === activeTabId"
-        @click="emit('select', tab.id)"
-        @dblclick="startRename(tab)"
+        @click="handleTabClick(tab, $event)"
+        @dblclick="handleTabDoubleClick(tab)"
         @contextmenu.prevent="handleContextMenu(tab)"
         @keydown.f2.prevent="startRename(tab)"
       >
@@ -133,7 +154,7 @@ function handleContextMenu(tab: EditorTab): void {
       title="New SQL tab"
       aria-label="New SQL tab"
       data-testid="add-tab-btn"
-      @click="emit('add')"
+      @click="handleAddClick"
     >
       +
     </button>

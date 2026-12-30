@@ -49,6 +49,17 @@ describe('TabBar rename', () => {
     expect(wrapper.find('input[aria-label="Tab name"]').exists()).toBe(true);
   });
 
+  it('does not treat the second click of + as a file-tab double-click', async () => {
+    const wrapper = mountTabBar();
+    await wrapper.get('[data-testid="add-tab-btn"]').trigger('click', { detail: 1 });
+    const tab = wrapper.find('[role="tab"]');
+    await tab.trigger('click', { detail: 2 });
+    await tab.trigger('dblclick', { detail: 2 });
+
+    expect(wrapper.emitted('add')).toHaveLength(1);
+    expect(wrapper.find('input[aria-label="Tab name"]').exists()).toBe(false);
+  });
+
   it('Enter accepts once and returns focus to the tab', async () => {
     const wrapper = mountTabBar();
     const tab = wrapper.findAll('[role="tab"]')[0]!;

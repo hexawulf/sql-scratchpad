@@ -4,13 +4,17 @@ All notable changes to SQL Scratchpad are documented in this file.
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-30
+
+Reset DB is now in the top toolbar, SQL tabs can be renamed by right-clicking (or pressing F2), and new tabs always receive a distinct query number. No change to the database: an existing volume works as it is.
+
 ### Added
 
 - **Reset DB in the toolbar and SQL tab renaming:** Reset the selected dataset from the desktop toolbar, or right-click a tab name to rename the file before saving it.
 
 ### Fixed
 
-- New SQL tabs always get a distinct number; Escape cancels a rename; the toolbar no longer overflows at 768–1023 px.
+- New SQL tabs always get a distinct number; Escape cancels a rename; renamed filenames stay within Share's 100-UTF-16-unit limit without splitting surrogate pairs; and the toolbar no longer overflows at 768–1159 px.
 
 ## [1.1.0] - 2026-12-28
 

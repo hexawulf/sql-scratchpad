@@ -2,7 +2,7 @@ name: sql-scratchpad
 
 services:
   db:
-    image: 0xwulf/sql-scratchpad-db:1.1.0@sha256:15b1375e9efa19f14ded7107a11c9efdab62df87ed2a17831a220c7f3cab8029
+    image: 0xwulf/sql-scratchpad-db:1.2.0@sha256:3c45ebef9b9de74fb1f5f1797e0772052f76b2581fa36e4949a987ddc0a08d86
     restart: unless-stopped
     env_file:
       - db.env
@@ -39,7 +39,7 @@ services:
       start_period: 45s
 
   app:
-    image: 0xwulf/sql-scratchpad:1.1.0@sha256:bad3f6fa82ed0d4b16fde0af411cd1583155724226b516db02bb11fe2846aed0
+    image: 0xwulf/sql-scratchpad:1.2.0@sha256:7cceea3cf30351e671c59c863a259b946facf3e2c9e51fd40ef1f7e55db40efe
     restart: unless-stopped
     env_file:
       - app.env

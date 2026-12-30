@@ -114,11 +114,16 @@ for (const width of [768, 820, 900, 980, 1024, 1280] as const) {
         expect(metrics.height).toBeLessThan(48);
         expect(metrics.aboutRight).toBeLessThanOrEqual(metrics.viewportWidth);
 
+        const brandWidth = (await page.locator('.brand').boundingBox())?.width ?? 0;
+        const settingsLabelWidth =
+          (await page.locator('.settings-label').boundingBox())?.width ?? 0;
         if (width >= 1024) {
-          await expect(page.locator('.brand')).toBeVisible();
+          expect(brandWidth).toBeGreaterThan(20);
+          expect(settingsLabelWidth).toBeGreaterThan(20);
           await expect(page.getByTestId('settings-btn')).toContainText('Session');
         } else {
-          await expect(page.locator('.brand')).toBeVisible();
+          expect(brandWidth).toBeLessThanOrEqual(1);
+          expect(settingsLabelWidth).toBeLessThanOrEqual(1);
           await expect(page.getByTestId('run-btn')).toHaveAccessibleName('Run');
           await expect(page.getByTestId('settings-btn')).toHaveAccessibleName('Session');
         }

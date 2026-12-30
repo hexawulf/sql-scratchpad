@@ -10,14 +10,22 @@ export function formatFileSize(bytes: number): string {
 export function toSqlFileName(raw: string, oldName: string): string {
   const trimmed = raw.trim();
   if (trimmed === oldName.replace(/\.sql$/i, '')) return oldName;
-  const sanitized = trimmed.replace(/[\p{Cc}/\\:*?"<>|]/gu, '_').replace(/^\.+/, '');
-  if (!sanitized) return oldName;
+  const replaced = trimmed.replace(/[\p{Cc}/\\:*?"<>|]/gu, '_');
+  const hasExtension = /\.sql$/i.test(replaced);
+  const extension = hasExtension ? replaced.slice(-4) : '.sql';
+  const rawBase = hasExtension ? replaced.slice(0, -4) : replaced;
+  const cleanBase = rawBase.replace(/^[.\s]+|\s+$/gu, '');
+  if (!cleanBase) return oldName;
 
-  const hasExtension = /\.sql$/i.test(sanitized);
-  const extension = hasExtension ? sanitized.slice(-4) : '.sql';
-  const base = hasExtension ? sanitized.slice(0, -4) : sanitized;
-  const maxBaseLength = MAX_FILE_NAME_CHARS - extension.length;
-  return `${Array.from(base).slice(0, maxBaseLength).join('')}${extension}`;
+  const maxBaseUnits = MAX_FILE_NAME_CHARS - extension.length;
+  let base = '';
+  for (const ch of cleanBase) {
+    if (base.length + ch.length > maxBaseUnits) break;
+    base += ch;
+  }
+  base = base.replace(/\s+$/u, '');
+  if (!base) return oldName;
+  return `${base}${extension}`;
 }
 
 interface FilePickerWindow extends Window {

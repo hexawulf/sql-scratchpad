@@ -61,8 +61,8 @@ async function main(): Promise<void> {
     await page.keyboard.insertText(QUERY);
     await page.getByTestId('run-btn').click();
 
-    await expect(page.getByTestId('status-log')).toContainText('Query finished');
-    await expect(page.getByTestId('row-count-summary')).toContainText('Total rows loaded: 15');
+    await expect(page.getByTestId('status-log')).toContainText(/15 rows in \d+(\.\d+)? (ms|s)/);
+    await expect(page.getByTestId('row-count-summary')).toContainText('15 rows');
     await expect(page.getByTestId('error-banner')).toHaveCount(0);
 
     // Move the caret off the editor so no blinking cursor or hover state ends up in the image.

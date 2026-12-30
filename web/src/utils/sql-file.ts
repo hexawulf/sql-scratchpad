@@ -10,9 +10,7 @@ export function formatFileSize(bytes: number): string {
 export function toSqlFileName(raw: string, oldName: string): string {
   const trimmed = raw.trim();
   if (trimmed === oldName.replace(/\.sql$/i, '')) return oldName;
-  const sanitized = trimmed
-    .replace(/[\u0000-\u001f\u007f-\u009f/\\:*?"<>|]/g, '_')
-    .replace(/^\.+/, '');
+  const sanitized = trimmed.replace(/[\p{Cc}/\\:*?"<>|]/gu, '_').replace(/^\.+/, '');
   if (!sanitized) return oldName;
 
   const hasExtension = /\.sql$/i.test(sanitized);

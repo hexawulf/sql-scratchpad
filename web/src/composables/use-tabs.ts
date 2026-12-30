@@ -16,6 +16,18 @@ export function touchTab(tab: EditorTab): void {
   tab.edited = Math.max(Date.now(), tab.edited + 1);
 }
 
+export function nextQueryTitle(tabs: readonly Pick<EditorTab, 'title'>[]): string {
+  const usedTitles = new Set(tabs.map((tab) => tab.title.toLowerCase()));
+  let highest = tabs.length;
+  for (const { title } of tabs) {
+    const match = /^query_(\d{1,6})\.sql$/i.exec(title);
+    if (match) highest = Math.max(highest, Number(match[1]));
+  }
+  let number = highest + 1;
+  while (usedTitles.has(`query_${number}.sql`)) number += 1;
+  return `query_${number}.sql`;
+}
+
 /** Manages editor tabs, history loading, table preview tabs, and local .sql file open/save. */
 export function useTabs(persisted: PersistedStateV1 | null) {
   const initialTabs: EditorTab[] =
@@ -75,10 +87,10 @@ export function useTabs(persisted: PersistedStateV1 | null) {
   function loadHistory(entry: HistoryEntry): void {
     const tab = activeTab.value;
     if (!isUnchanged(tab)) {
-      openTab(`query_${tabs.value.length + 1}.sql`, entry.sql, 'history');
+      openTab(nextQueryTitle(tabs.value), entry.sql, 'history');
       return;
     }
-    if (tab.origin === 'preview') tab.title = `query_${tabs.value.indexOf(tab) + 1}.sql`;
+    if (tab.origin === 'preview') tab.title = nextQueryTitle(tabs.value);
     tab.sql = entry.sql;
     tab.cursor = 0;
     tab.origin = 'history';
@@ -103,7 +115,7 @@ export function useTabs(persisted: PersistedStateV1 | null) {
   }
 
   function addTab(): void {
-    openTab(`query_${tabs.value.length + 1}.sql`, '');
+    openTab(nextQueryTitle(tabs.value), '');
   }
 
   function closeTab(id: string, noteClosed: (tabId: string) => void): void {

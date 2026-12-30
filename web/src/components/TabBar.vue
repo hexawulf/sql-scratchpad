@@ -22,10 +22,7 @@ const tabButtonRefs = new Map<string, HTMLButtonElement>();
 let previousClickWasAddButton = false;
 let skipTabDoubleClick = false;
 
-function setTabButtonRef(
-  id: string,
-  element: Element | ComponentPublicInstance | null,
-): void {
+function setTabButtonRef(id: string, element: Element | ComponentPublicInstance | null): void {
   if (element instanceof HTMLButtonElement) tabButtonRefs.set(id, element);
   else tabButtonRefs.delete(id);
 }

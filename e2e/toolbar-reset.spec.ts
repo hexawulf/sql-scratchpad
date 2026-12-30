@@ -57,9 +57,9 @@ test('desktop Reset DB sits between Stop and Format and preserves its confirmati
   await expect(page.getByTestId('schema-tree')).toContainText('keep_me');
 
   await page.getByTestId('file-menu-btn').click();
-  await expect(page.getByTestId('file-menu').getByRole('menuitem', { name: 'Reset DB' })).toHaveCount(
-    0,
-  );
+  await expect(
+    page.getByTestId('file-menu').getByRole('menuitem', { name: 'Reset DB' }),
+  ).toHaveCount(0);
 });
 
 test('the mobile overflow menu keeps a working Reset DB action', async ({ page }) => {

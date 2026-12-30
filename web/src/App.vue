@@ -495,24 +495,25 @@ async function applySessionToggle(sqlText: string, change: Partial<AppSettings>)
   if (res && !res.results.some((r) => r.kind === 'error')) Object.assign(settings, change);
 }
 
-const { formatAction, resetAction, topMobileActions, fileMenuGroups, mobileMenuGroups } = useAppMenus({
-  running,
-  importing,
-  exporting,
-  theme: () => settings.theme,
-  shareDisabled: () => !activeTab.value.sql.trim(),
-  onFormat: () => editorRef.value?.formatDocument(),
-  onExplain: runExplain,
-  onOpenLocal: () => openLocalFile(openSqlInEditorTab),
-  onSaveLocal: () => saveLocalFile(pushStatus),
-  onImportPick: importDialog.pick,
-  onExport: handleExport,
-  onReset: () => confirmOrRun(() => resetWorkspaceTo(currentDataset.value).then(() => {})),
-  onShare: handleShare,
-  onToggleTheme: () => (settings.theme = settings.theme === 'dark' ? 'light' : 'dark'),
-  onOpenSettings: handleOpenSettings,
-  onOpenAbout: handleOpenAbout,
-});
+const { formatAction, resetAction, topMobileActions, fileMenuGroups, mobileMenuGroups } =
+  useAppMenus({
+    running,
+    importing,
+    exporting,
+    theme: () => settings.theme,
+    shareDisabled: () => !activeTab.value.sql.trim(),
+    onFormat: () => editorRef.value?.formatDocument(),
+    onExplain: runExplain,
+    onOpenLocal: () => openLocalFile(openSqlInEditorTab),
+    onSaveLocal: () => saveLocalFile(pushStatus),
+    onImportPick: importDialog.pick,
+    onExport: handleExport,
+    onReset: () => confirmOrRun(() => resetWorkspaceTo(currentDataset.value).then(() => {})),
+    onShare: handleShare,
+    onToggleTheme: () => (settings.theme = settings.theme === 'dark' ? 'light' : 'dark'),
+    onOpenSettings: handleOpenSettings,
+    onOpenAbout: handleOpenAbout,
+  });
 
 function handlePageHide(event: PageTransitionEvent): void {
   if (!event.persisted) adapter.leaveWithBeacon();

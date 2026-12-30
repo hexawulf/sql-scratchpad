@@ -268,6 +268,32 @@ defineExpose({
   border: 0;
 }
 
+@media (min-width: 1024px) and (max-width: 1159px) {
+  .toolbar {
+    gap: 4px;
+    padding-right: 6px;
+    padding-left: 6px;
+  }
+
+  .toolbar-group {
+    gap: 3px;
+  }
+
+  .brand {
+    margin-right: 0;
+    font-size: 13px;
+  }
+
+  .tb-select {
+    padding: 0 4px;
+  }
+
+  .toolbar :deep(.tb-btn:not(.icon-only)) {
+    gap: 4px;
+    padding: 0 6px;
+  }
+}
+
 @media (min-width: 768px) and (max-width: 1023px) {
   .toolbar {
     gap: 4px;
@@ -276,7 +302,15 @@ defineExpose({
   }
 
   .toolbar-group {
-    gap: 4px;
+    gap: 3px;
+  }
+
+  .tb-select {
+    padding: 0 4px;
+  }
+
+  .toolbar :deep(.tb-btn:not(.icon-only)) {
+    padding: 0 6px;
   }
 
   .toolbar .brand,

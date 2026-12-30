@@ -495,7 +495,7 @@ async function applySessionToggle(sqlText: string, change: Partial<AppSettings>)
   if (res && !res.results.some((r) => r.kind === 'error')) Object.assign(settings, change);
 }
 
-const { formatAction, topMobileActions, fileMenuGroups, mobileMenuGroups } = useAppMenus({
+const { formatAction, resetAction, topMobileActions, fileMenuGroups, mobileMenuGroups } = useAppMenus({
   running,
   importing,
   exporting,
@@ -570,6 +570,7 @@ onBeforeUnmount(() => {
       :schema-drawer-open="schemaDrawerOpen"
       :share-disabled="!activeTab.sql.trim()"
       :format-action="formatAction"
+      :reset-action="resetAction"
       :file-menu-groups="fileMenuGroups"
       :top-mobile-actions="topMobileActions"
       :mobile-menu-groups="mobileMenuGroups"

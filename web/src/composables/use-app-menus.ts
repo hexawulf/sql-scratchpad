@@ -29,6 +29,14 @@ export function useAppMenus(opts: AppMenusOptions) {
     run: opts.onFormat,
   };
 
+  const resetAction = computed<AppAction>(() => ({
+    id: 'reset',
+    label: 'Reset DB',
+    title: 'Reset the database to the selected dataset',
+    disabled: opts.running.value,
+    run: opts.onReset,
+  }));
+
   const topMobileActions = computed<AppAction[]>(() => [
     {
       id: 'explain',
@@ -77,13 +85,6 @@ export function useAppMenus(opts: AppMenusOptions) {
           disabled: opts.exporting.value || opts.importing.value,
           run: opts.onExport,
         },
-        {
-          id: 'reset',
-          label: 'Reset DB',
-          title: 'Reset workspace database',
-          disabled: opts.running.value,
-          run: opts.onReset,
-        },
       ],
     },
   ]);
@@ -105,7 +106,10 @@ export function useAppMenus(opts: AppMenusOptions) {
           },
         ],
       },
-      fileMenuGroups.value[1]!,
+      {
+        ...fileMenuGroups.value[1]!,
+        actions: [...fileMenuGroups.value[1]!.actions, resetAction.value],
+      },
       {
         id: 'app',
         actions: [
@@ -127,5 +131,5 @@ export function useAppMenus(opts: AppMenusOptions) {
     ];
   });
 
-  return { formatAction, topMobileActions, fileMenuGroups, mobileMenuGroups };
+  return { formatAction, resetAction, topMobileActions, fileMenuGroups, mobileMenuGroups };
 }

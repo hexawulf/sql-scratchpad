@@ -9,7 +9,7 @@
 [![Docker Hub](https://img.shields.io/docker/v/0xwulf/sql-scratchpad?sort=semver&label=docker&color=2496ED&logo=docker&logoColor=white)](https://hub.docker.com/r/0xwulf/sql-scratchpad)
 [![CI](https://github.com/hexawulf/sql-scratchpad/actions/workflows/ci.yml/badge.svg)](https://github.com/hexawulf/sql-scratchpad/actions/workflows/ci.yml)
 
-![SQL Scratchpad showing Campus data and an execution plan after adding an index](https://raw.githubusercontent.com/hexawulf/sql-scratchpad/main/docs/screenshot.png)
+![SQL Scratchpad showing a Library JOIN with 15 result rows and the Reset DB toolbar button](https://raw.githubusercontent.com/hexawulf/sql-scratchpad/main/docs/screenshot.png)
 
 ## What to try
 

@@ -397,6 +397,10 @@ export function buildImportErrorHint(
   dataset: string,
   alreadyApplied: boolean,
 ): string | undefined {
+  // --max-session-mem-used
+  if (errno === 1290) {
+    return 'This statement needs more memory than one session may use. Split a long INSERT into shorter ones, for example with mysqldump --net-buffer-length=256K.';
+  }
   if (errno !== 1146) return undefined;
   if (!alreadyApplied) {
     return `Current dataset is '${dataset}'. This script references a table that doesn't exist — it may be a query script. Open it in an editor tab instead, or import the schema script first.`;
@@ -668,16 +672,16 @@ export class ImportEngine {
       }
 
       const deadlineMs = Date.now() + this.config.IMPORT_TIMEOUT_MS;
-      let uncommittedOps = 0;
-
-      for (let i = 0; i < statements.length; i += 1) {
-        const stmt = statements[i]!;
       const timeoutError = {
         code: 'IMPORT_TIMEOUT',
         message: `Import exceeded wall-clock limit of ${Math.round(this.config.IMPORT_TIMEOUT_MS / 1000)} s`,
       };
       const killQuery = (): Promise<void> =>
         this.workspaceManager.killSessionQuery(ws.wsId, 'A').catch(() => {});
+      let uncommittedOps = 0;
+
+      for (let i = 0; i < statements.length; i += 1) {
+        const stmt = statements[i]!;
 
         if (i === 0 || i % 250 === 0) {
           const currentBytes = await queryWorkspaceSizeBytes(session.conn);
@@ -761,19 +765,19 @@ export class ImportEngine {
         }
 
         statementsRun += 1;
+        const watchdog = killAtDeadline(deadlineMs, killQuery);
         try {
           const res = await executeImportStatementStreaming(
             session.conn,
             execSql,
-        const watchdog = killAtDeadline(deadlineMs, killQuery);
             this.config.RESPONSE_CAP_BYTES,
             killQuery,
           );
+          await watchdog.stop();
           warningsCount += res.warningStatus;
           statementsOk += 1;
 
           if (batchedAutocommit) {
-          await watchdog.stop();
             uncommittedOps += 1;
             if (uncommittedOps >= BATCH_COMMIT_INTERVAL) {
               await session.conn.query('COMMIT');
@@ -781,11 +785,11 @@ export class ImportEngine {
             }
           }
         } catch (err) {
+          await watchdog.stop();
           const mysqlErr = err as {
             code?: string;
             errno?: number;
             sqlState?: string;
-          await watchdog.stop();
             sqlMessage?: string;
             message?: string;
             fatal?: boolean;
@@ -804,10 +808,6 @@ export class ImportEngine {
           }
 
           const alreadyApplied = statementsOk > 0;
-          const hint = buildImportErrorHint(mysqlErr.errno, ws.dataset, alreadyApplied);
-          importError = {
-            index: i,
-            startLine: stmt.startLine,
           if (
             watchdog.fired() &&
             mysqlErr.errno === 1317 &&
@@ -816,6 +816,10 @@ export class ImportEngine {
             importError = { index: i, startLine: stmt.startLine, ...timeoutError, alreadyApplied };
             break;
           }
+          const hint = buildImportErrorHint(mysqlErr.errno, ws.dataset, alreadyApplied);
+          importError = {
+            index: i,
+            startLine: stmt.startLine,
             code: mysqlErr.code ?? 'SQL_ERROR',
             errno: mysqlErr.errno,
             sqlState: mysqlErr.sqlState,

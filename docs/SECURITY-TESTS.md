@@ -51,7 +51,7 @@ Every vector below is verified to be **denied or bounded** with a sensible error
 
 | Control | Verification | Result |
 |---|---|---|
-| Connection budget (`max_connections = 150`) | `SHOW VARIABLES LIKE 'max_connections'` = `150` | PASS |
+| Connection budget (`max_connections = 165`) | `SHOW VARIABLES LIKE 'max_connections'` = `165` | PASS |
 | Global live-workspace cap (50) | Returns HTTP `503` `"SQL Scratchpad is busy, try again in a few minutes"` | PASS |
 | Per-IP live-workspace cap (40, `MAX_WORKSPACES_PER_IP`) | 41st create returns HTTP `429` with `Retry-After` and `"40 people on your network are already using SQL Scratchpad. A place becomes free about 2 minutes after someone closes the page."`; deleting or leaving one (`/close`) makes room | PASS |
 | IPv6 `/64` & mapped-IPv4 normalisation (`F1`, `IPV6_PREFIX_BITS`) | Two IPv6 addresses in the same `/64` share one rate-limit bucket and one 40-workspace cap; different `/64`s stay isolated; `::ffff:a.b.c.d` maps to plain `a.b.c.d` before hashing (`IPV6_PREFIX_BITS` defaults to `64`) | PASS |

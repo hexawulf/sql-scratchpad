@@ -297,6 +297,11 @@ async function runIntrospectionOnSingleConnection(
       tables: [...tableMap.values()],
       views,
     };
+  } catch (err) {
+    // The list needs more than --max-session-mem-used.
+    if ((err as { errno?: number }).errno !== 1290) throw err;
+    const message = 'Your database needs too much memory to list its tables here.';
+    throw new ApiError(422, 'SCHEMA_TOO_LARGE', message);
   } finally {
     conn?.release();
   }

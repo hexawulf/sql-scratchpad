@@ -1,4 +1,11 @@
-import { endsDashes } from './sql-statement';
+/**
+ * As in sql-statement.ts. An import of that file from this one, which loads later, would make one
+ * more file for the start of the page.
+ */
+function endsDashes(ch: string | undefined): boolean {
+  return ch === undefined || ch <= ' ' || ch === '\x7f';
+}
+
 export type ExplainDecision =
   | { kind: 'analyze'; sql: string; normalized: string }
   | { kind: 'explain'; sql: string; normalized: string }

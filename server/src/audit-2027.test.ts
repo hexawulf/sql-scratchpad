@@ -8,7 +8,7 @@ import { buildApp, type AppContext } from './app.js';
 import { loadConfig } from './config.js';
 import { isDbRestartError } from './errors.js';
 import { checkDenylistDetail, killAtDeadline, splitMariaDbStatements } from './exec-engine.js';
-import { buildImportErrorHint } from './import-engine.js';
+import { buildImportErrorHint, rewriteDefinerClauses } from './import-engine.js';
 import { WorkspaceManager, type PinnedSession, type WorkspaceEntry } from './workspace-manager.js';
 
 const split = (sql: string): string[] => splitMariaDbStatements(sql).map((s) => s.sql);
@@ -51,6 +51,26 @@ describe('audit of 2027-01-01', () => {
         expect(run.status, run.stderr.slice(-500)).toBe(0);
       }
     }, 60_000);
+
+    it('removes a DEFINER only outside strings and comments', () => {
+      const body = `SELECT 'DEFINER=\`a\`@\`b\` it''s \\' DEFINER=a@b', 1 -- DEFINER=a@b\n /* DEFINER=a@b */ # DEFINER=a@b`;
+      for (const definer of [
+        'DEFINER=`a`@`%` ',
+        "definer = 'a''b'@'h' ",
+        'DEFINER=CURRENT_USER() ',
+      ]) {
+        const { sql } = rewriteDefinerClauses(
+          `CREATE ${definer}SQL SECURITY DEFINER VIEW my_definer AS ${body}`,
+        );
+        expect(sql).toBe(`CREATE VIEW my_definer AS ${body}`);
+      }
+      expect(
+        rewriteDefinerClauses('/*!50013 DEFINER=`a`@`b` SQL SECURITY DEFINER */').reason,
+      ).toBeNull();
+      const dump =
+        '/*!50003 CREATE*/ /*!50017 DEFINER=`a`@`b`*/ /*!50003 TRIGGER t BEFORE INSERT ON x FOR EACH ROW SET @a = 1 */';
+      expect(rewriteDefinerClauses(dump).sql).toBe(dump.replace('/*!50017 DEFINER=`a`@`b`*/ ', ''));
+    });
 
     it('INJECTION-302: nothing hides from the denylist behind -- and a wide space', () => {
       for (const space of ['\u00a0', '\u2003', '\ufeff', '\u2028']) {

@@ -42,10 +42,10 @@ describe('audit of 2027-01-01', () => {
 
     it('needs little memory for a script of nothing but # or -', () => {
       const unit = pathToFileURL(resolve(import.meta.dirname, '../dist/exec-engine.js')).href;
-      for (const text of ['-', '#\n', '#;', '-;#\n']) {
-        const script = `const { splitMariaDbStatements } = await import(${JSON.stringify(unit)});
-          const sql = ${JSON.stringify(text)}.repeat(${Math.floor(5_900_000 / text.length)});
-          try { splitMariaDbStatements(sql, 5000); } catch (e) { if (e.code !== 'TOO_MANY_STATEMENTS') throw e; }`;
+      for (const text of ['-', '#\n', '#;', '-;#\n', '1--1#\n', '-- \n']) {
+        const script = `const { splitMariaDbStatements, checkDenylistDetail } = await import(${JSON.stringify(unit)});
+          const sql = 'SELECT 1 ' + ${JSON.stringify(text)}.repeat(${Math.floor(5_900_000 / text.length)});
+          try { for (const s of splitMariaDbStatements(sql, 5000)) checkDenylistDetail(s.sql, 'ws_1'); } catch (e) { if (e.code !== 'TOO_MANY_STATEMENTS') throw e; }`;
         const args = ['--max-old-space-size=128', '--input-type=module', '-e', script];
         const run = spawnSync(process.execPath, args, { encoding: 'utf8' });
         expect(run.status, run.stderr.slice(-500)).toBe(0);

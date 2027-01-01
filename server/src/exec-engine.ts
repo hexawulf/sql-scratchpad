@@ -48,6 +48,23 @@ export function endsDashes(ch: string | undefined): boolean {
   return ch === undefined || ch <= ' ' || ch === '\x7f';
 }
 
+/** Joins often: a script of nothing but short comments would make millions of small strings. */
+class TextBuilder {
+  private text = '';
+  private pieces: string[] = [];
+
+  push(...pieces: string[]): void {
+    this.pieces.push(...pieces);
+    if (this.pieces.length >= 10_000) this.flush();
+  }
+
+  flush(): string {
+    this.text += this.pieces.join('');
+    this.pieces = [];
+    return this.text;
+  }
+}
+
 /**
  * Strip SQL comments and string literals (replacing them with spaces) for safe denylist inspection.
  * With `ansiQuotes`, "x" is a name and not a string.
@@ -57,7 +74,7 @@ export function stripCommentsAndLiterals(
   backslashEscapes = true,
   ansiQuotes = false,
 ): string {
-  const parts: string[] = [];
+  const parts = new TextBuilder();
   let segStart = 0;
   let i = 0;
   const n = sql.length;
@@ -182,7 +199,7 @@ export function stripCommentsAndLiterals(
   }
 
   flushUpTo(n);
-  return parts.join('');
+  return parts.flush();
 }
 
 /**
@@ -261,17 +278,11 @@ function checkScript(sql: string, maxStatements = Infinity): string {
   let hasToken = false;
   let hasComment = false;
   let dataOnLine = false;
-  let masked = '';
-  let pieces: string[] = [];
+  const masked = new TextBuilder();
   let copied = 0;
-  /** Joins often: a script of nothing but # would make millions of small strings. */
   const mask = (end: number, replacement: string): void => {
-    pieces.push(sql.slice(copied, end), replacement);
+    masked.push(sql.slice(copied, end), replacement);
     copied = end + replacement.length;
-    if (pieces.length >= 10_000) {
-      masked += pieces.join('');
-      pieces = [];
-    }
   };
 
   const endPiece = (): void => {
@@ -333,7 +344,8 @@ function checkScript(sql: string, maxStatements = Infinity): string {
     }
   }
   endPiece();
-  return masked + pieces.join('') + sql.slice(copied);
+  masked.push(sql.slice(copied));
+  return masked.flush();
 }
 
 function checkDelimiter(delimiter: string): string {

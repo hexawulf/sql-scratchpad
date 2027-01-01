@@ -6,7 +6,7 @@ Commit `78dcc0f` (version 1.2.0). The fixes are in version 1.2.1.
 
 The audit looked at 14 layers: authentication, authorization, injection, secrets, cryptography, API, web, logging, business logic, infrastructure, containers, dependencies, CI/CD and LLM features (none exist). It gives most attention to the code that is new since the audit of 2026-12-27, which is published here too.
 
-No way was found to read or change the data of another visitor. The most important fixes: an import of one visitor can no longer end the app, one session can no longer use most of the memory of the database, and a visitor can no longer switch off the time limit of a statement.
+No way was found to read or change the data of another visitor. The most important fixes: the checks of a large import need much less memory, one session can no longer use most of the memory of the database, and a visitor can no longer switch off the time limit of a statement.
 
 **One High finding is open: INFRA-301.** It concerns availability, not data. Findings that are not fixed have only a neutral title here. To report a problem, see [SECURITY.md](../../SECURITY.md).
 
@@ -23,7 +23,7 @@ No way was found to read or change the data of another visitor. The most importa
 |---|---|---|---|
 | INFRA-301 | High | Resource limits of the database container | **Open**, partly reduced. Needs a decision of the maintainer |
 | INFRA-302 | High | Memory of one database session | **Fixed** in 544a2b5 |
-| API-302 | High | A large import of very short comments or strings ends the app | **Fixed** in 08255cc |
+| API-302 | High | A large import of unusual text ends the app | **Fixed** in 08255cc, 14c2f7b |
 | INJECTION-301 | Medium | A visitor can switch off the time limit of a statement | **Fixed** in 93e5331 |
 | LOGIC-201 | Medium | Explain sends a script with a DELIMITER line, and does not note a change of the database | **Fixed** in 714c65b |
 | LOGIC-202 | Medium | The server runs SQL in a # comment, or behind a -- that is no comment | **Fixed** in 714c65b |

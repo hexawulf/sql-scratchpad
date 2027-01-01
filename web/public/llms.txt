@@ -15,7 +15,7 @@ There are no accounts and no analytics, and nothing is kept: each workspace is i
 - [README](https://github.com/hexawulf/sql-scratchpad#readme): features, install and configuration
 - [Changelog](https://github.com/hexawulf/sql-scratchpad/blob/main/CHANGELOG.md): release history
 - [Security policy](https://github.com/hexawulf/sql-scratchpad/blob/main/SECURITY.md): how to report a vulnerability
-- [Security audit](https://github.com/hexawulf/sql-scratchpad/blob/main/docs/security/SECURITY_AUDIT_2026-11-25.md): latest published audit and its fixes
+- [Security audit](https://github.com/hexawulf/sql-scratchpad/blob/main/docs/security/SECURITY_AUDIT_2027-01-01.md): latest published audit and its fixes
 
 ## Optional
 - [0xwulf.dev](https://0xwulf.dev/): the author, 0xWulf, and other projects

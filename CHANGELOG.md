@@ -4,6 +4,32 @@ All notable changes to SQL Scratchpad are documented in this file.
 
 ## [Unreleased]
 
+## [1.2.1] - 2027-01-01
+
+Security and dependency fixes from a full audit of the code since 1.0.0. Update both images together: the database image has new memory settings, and existing data stays. The report is in [docs/security](https://github.com/hexawulf/sql-scratchpad/blob/main/docs/security/SECURITY_AUDIT_2027-01-01.md).
+
+### Security
+
+- **Comments with `#`:** the server ran a statement that stood behind a `;` inside a `#` comment, although the editor and the preview of a shared link showed it as a comment. Now it is a comment everywhere, also for Explain and in imported files. The same for `--` without a space, as in `5--3`: it is not a comment in MariaDB, and the server took it for one.
+- **Time limit:** a visitor could switch off the 5-second limit of a statement. Whatever still runs 30 seconds after the start of a run (75 seconds for an import) is now stopped.
+- **Memory of a session:** one database session can use at most about 40 MB. Dumps with normal line lengths load as before. A very long `INSERT` gets an error that says how to split it.
+- **After a restart of the database**, Stop and a cancelled export no longer use the connection number from before the restart, which could belong to another visitor.
+- Explain refuses a script with a `DELIMITER` line. The dialog of a shared exercise says how many statements its starter SQL has. The editor marks more characters that are invisible or change the reading order.
+- A table name or a `SIGNAL` with an own number can no longer look like a restart of the database.
+
+### Fixed
+
+- A shared schema with very many relations, or a JSON value with thousands of levels, no longer freezes the page.
+- Text typed in a background tab is kept as a copy when another window changes the same tab.
+- A workspace that had more than 8 tabs open is freed 2 minutes after the last one closes.
+- Exercise check: very small and very large `DOUBLE` and `DECIMAL` values with the same value count as equal. An exercise link made earlier whose result has `DOUBLE` values below 0.000001 or from 1e21 must be made again.
+- `20-sample-campus.sh` can run while visitors use the site, without a moment in which the Campus tables are missing.
+
+### Changed
+
+- The release stops before the images are published if the changelog has no section for the version.
+- Development dependencies: `glob` 15 and `minimatch` 11.0.25 close all open advisories. None of them was in the images.
+
 ## [1.2.0] - 2026-12-30
 
 Reset DB is now in the top toolbar, SQL tabs can be renamed by right-clicking (or pressing F2), and new tabs always receive a distinct query number. No change to the database: an existing volume works as it is.

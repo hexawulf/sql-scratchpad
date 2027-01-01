@@ -137,7 +137,7 @@ onBeforeUnmount(() => {
       class="diagram-empty"
       data-testid="diagram-too-large"
     >
-      Too many tables to draw a diagram ({{ layout.tableCount }}).
+      Too many tables or relations to draw a diagram ({{ layout.tableCount }} tables).
     </div>
 
     <template v-else>

@@ -1,5 +1,18 @@
 import type { StatementResult } from '@sql-scratchpad/shared';
 
+/** As in MariaDB: -- is a comment only before a space, a control character or the end. */
+export function endsDashes(ch: string | undefined): boolean {
+  return ch === undefined || ch <= ' ' || ch === '\x7f';
+}
+
+/**
+ * Characters that are invisible or change the reading order, so that they cannot hide SQL.
+ * Emoji and several scripts need joiners and variation selectors, but not next to ASCII.
+ * A \r without \n looks like nothing, but the editor starts a line there.
+ */
+export const HIDDEN_CHARS_RE =
+  /(?![\t\n\p{Join_Control}\p{Variation_Selector}]|\r\n)[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\p{Zl}\p{Zp}\u2800]|(?<=[ -~])[\p{Join_Control}\p{Variation_Selector}]/gu;
+
 interface ExtractedStatement {
   sql: string;
   startLine: number;

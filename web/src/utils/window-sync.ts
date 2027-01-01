@@ -17,6 +17,8 @@ export interface Shared {
 export interface Merged extends Shared {
   /** The tab in use here was changed in the other window. The text of this window is in `to`. */
   moved?: { from: string; to: string };
+  /** The same for the tabs in the background. */
+  copied: { from: string; to: string }[];
 }
 
 const historyKey = (entry: HistoryEntry): string => `${entry.ts} ${entry.sql}`;
@@ -27,6 +29,8 @@ export function mergeWindows(
   /** The tab that is shown, if the visitor has typed in it in this window. */
   typedIn: string | null,
   newId: () => string,
+  /** Every tab in which the visitor has typed in this window. */
+  typedTabs: ReadonlySet<string> = new Set(),
 ): Merged {
   const closedTabs = [...new Set([...stored.closedTabs, ...mine.closedTabs])].slice(
     -MAX_CLOSED_TABS,
@@ -36,6 +40,7 @@ export function mergeWindows(
   const own = new Set(mine.tabs.map((tab) => tab.id));
   const tabs: EditorTab[] = [];
   let moved: Merged['moved'];
+  const copied: Merged['copied'] = [];
 
   for (const tab of mine.tabs) {
     const other = theirs.get(tab.id);
@@ -44,10 +49,11 @@ export function mergeWindows(
       continue;
     }
     tabs.push({ ...other, cursor: Math.min(tab.cursor, other.sql.length) });
-    if (tab.id === typedIn && tab.sql !== other.sql) {
+    if ((tab.id === typedIn || typedTabs.has(tab.id)) && tab.sql !== other.sql) {
       const copy = { ...tab, id: newId(), title: tab.title.replace(/(\.sql)?$/i, ' (2)$1') };
       tabs.push(copy);
-      moved = { from: tab.id, to: copy.id };
+      if (tab.id === typedIn) moved = { from: tab.id, to: copy.id };
+      else copied.push({ from: tab.id, to: copy.id });
     }
   }
   tabs.push(...stored.tabs.filter((tab) => !own.has(tab.id)));
@@ -68,6 +74,7 @@ export function mergeWindows(
     closedTabs,
     history,
     historyClearedAt,
+    copied,
     ...(moved ? { moved } : {}),
   };
 }

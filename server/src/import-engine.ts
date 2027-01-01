@@ -15,6 +15,7 @@ import {
   checkDenylistDetail,
   endsDashes,
   isConnectionLostError,
+  killAtDeadline,
   onRawConnectionFailure,
   splitMariaDbStatements,
   stripCommentsAndLiterals,
@@ -671,6 +672,12 @@ export class ImportEngine {
 
       for (let i = 0; i < statements.length; i += 1) {
         const stmt = statements[i]!;
+      const timeoutError = {
+        code: 'IMPORT_TIMEOUT',
+        message: `Import exceeded wall-clock limit of ${Math.round(this.config.IMPORT_TIMEOUT_MS / 1000)} s`,
+      };
+      const killQuery = (): Promise<void> =>
+        this.workspaceManager.killSessionQuery(ws.wsId, 'A').catch(() => {});
 
         if (i === 0 || i % 250 === 0) {
           const currentBytes = await queryWorkspaceSizeBytes(session.conn);
@@ -702,8 +709,7 @@ export class ImportEngine {
           importError = {
             index: i,
             startLine: stmt.startLine,
-            code: 'IMPORT_TIMEOUT',
-            message: `Import exceeded wall-clock limit of ${Math.round(this.config.IMPORT_TIMEOUT_MS / 1000)} s`,
+            ...timeoutError,
             alreadyApplied: statementsOk > 0,
           };
           break;
@@ -759,13 +765,15 @@ export class ImportEngine {
           const res = await executeImportStatementStreaming(
             session.conn,
             execSql,
+        const watchdog = killAtDeadline(deadlineMs, killQuery);
             this.config.RESPONSE_CAP_BYTES,
-            () => this.workspaceManager.killSessionQuery(ws.wsId, 'A').catch(() => {}),
+            killQuery,
           );
           warningsCount += res.warningStatus;
           statementsOk += 1;
 
           if (batchedAutocommit) {
+          await watchdog.stop();
             uncommittedOps += 1;
             if (uncommittedOps >= BATCH_COMMIT_INTERVAL) {
               await session.conn.query('COMMIT');
@@ -777,6 +785,7 @@ export class ImportEngine {
             code?: string;
             errno?: number;
             sqlState?: string;
+          await watchdog.stop();
             sqlMessage?: string;
             message?: string;
             fatal?: boolean;
@@ -799,6 +808,14 @@ export class ImportEngine {
           importError = {
             index: i,
             startLine: stmt.startLine,
+          if (
+            watchdog.fired() &&
+            mysqlErr.errno === 1317 &&
+            !this.workspaceManager.isSessionAbortRequested(ws, 'A')
+          ) {
+            importError = { index: i, startLine: stmt.startLine, ...timeoutError, alreadyApplied };
+            break;
+          }
             code: mysqlErr.code ?? 'SQL_ERROR',
             errno: mysqlErr.errno,
             sqlState: mysqlErr.sqlState,

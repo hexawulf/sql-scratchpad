@@ -677,6 +677,36 @@ export function onRawConnectionFailure(rawConn: unknown, onFail: (err: Error) =>
   };
 }
 
+/**
+ * Stops a statement that still runs at the deadline. The limit of 5 s is a session variable, which
+ * the visitor can switch off. Repeats the KILL, because the first one can fail or come too early.
+ * The returned function must be awaited, or a KILL on its way could hit the next statement.
+ */
+export function killAtDeadline(
+  deadlineMs: number,
+  kill: () => Promise<void>,
+): { stop: () => Promise<void>; fired: () => boolean } {
+  let inFlight: Promise<void> | undefined;
+  let stopped = false;
+  const fire = (): void => {
+    inFlight = Promise.resolve()
+      .then(kill)
+      .catch(() => {})
+      .then(() => {
+        if (!stopped) timer = setTimeout(fire, 1000);
+      });
+  };
+  let timer = setTimeout(fire, Math.max(1, deadlineMs - Date.now()));
+  return {
+    fired: () => inFlight !== undefined,
+    stop: async () => {
+      stopped = true;
+      clearTimeout(timer);
+      await inFlight;
+    },
+  };
+}
+
 interface StreamedQueryResult {
   /** Only for a statement that returned no rows. */
   header?: ResultSetHeader;
@@ -892,6 +922,13 @@ export class ExecEngine {
 
       const deadlineMs = Date.now() + this.config.EXEC_TIMEOUT_MS;
 
+      const timeoutError = {
+        code: 'EXEC_TIMEOUT',
+        message: `Execution exceeded wall-clock limit of ${Math.round(this.config.EXEC_TIMEOUT_MS / 1000)} s`,
+      };
+      const killQuery = (): Promise<void> =>
+        this.workspaceManager.killSessionQuery(ws.wsId, req.session).catch(() => {});
+
       for (let i = 0; i < statements.length; i += 1) {
         const stmt = statements[i]!;
         const t0 = process.hrtime.bigint();
@@ -924,10 +961,7 @@ export class ExecEngine {
 
         const remainingMs = deadlineMs - Date.now();
         if (remainingMs <= 0) {
-          fail({
-            code: 'EXEC_TIMEOUT',
-            message: `Execution exceeded wall-clock limit of ${Math.round(this.config.EXEC_TIMEOUT_MS / 1000)} s`,
-          });
+          fail(timeoutError);
           break;
         }
 
@@ -953,6 +987,7 @@ export class ExecEngine {
           continue;
         }
 
+        const watchdog = killAtDeadline(deadlineMs, killQuery);
         try {
           const remainingSec = remainingMs / 1000;
           if (remainingSec < 5) {
@@ -965,8 +1000,9 @@ export class ExecEngine {
             stmt.sql,
             this.config.ROW_CAP,
             answer,
-            () => this.workspaceManager.killSessionQuery(ws.wsId, req.session).catch(() => {}),
+            killQuery,
           );
+          await watchdog.stop();
           const durationMs = elapsedMs();
           if (streamed.crowded && streamed.rows.length === 0) {
             // Without this, the visitor would see an empty result, which is a wrong one.
@@ -1011,6 +1047,7 @@ export class ExecEngine {
           if (warnings.length > 0) result.warnings = warnings;
           results.push(result);
         } catch (err) {
+          await watchdog.stop();
           const mysqlErr = err as {
             code?: string;
             errno?: number;
@@ -1019,6 +1056,14 @@ export class ExecEngine {
             message?: string;
             fatal?: boolean;
           };
+          if (
+            watchdog.fired() &&
+            mysqlErr.errno === 1317 &&
+            !this.workspaceManager.isSessionAbortRequested(ws, req.session)
+          ) {
+            fail(timeoutError, elapsedMs());
+            break;
+          }
 
           if (isConnectionLostError(mysqlErr) || isDbRestartError(mysqlErr)) {
             connectionBroken = true;

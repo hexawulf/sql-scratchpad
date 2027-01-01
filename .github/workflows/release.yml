@@ -266,6 +266,8 @@ jobs:
             echo "::error::package.json version (${pkg_version}) does not match tag (${TAG})"
             exit 1
           fi
+          # Without release notes, the release job would fail after the images are public.
+          bash scripts/release-files.sh notes "$pkg_version" sha256:app sha256:db > /dev/null
           {
             echo "version=${pkg_version}"
             echo "short_sha=$(git rev-parse --short HEAD)"

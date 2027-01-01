@@ -15,6 +15,16 @@
 **/*.pfx
 *.jks
 **/*.jks
+**/*.ppk
+**/*.kdbx
+**/id_rsa*
+**/id_ecdsa*
+**/id_ed25519*
+**/.npmrc
+**/.envrc
+**/.netrc
+**/credentials.json
+**/secrets.json
 node_modules
 **/node_modules
 **/dist

@@ -141,6 +141,12 @@ check(
   /merge-base --is-ancestor "\$\{TARGET_SHA\}" refs\/remotes\/origin\/main/.test(publish),
 );
 check('tag must match package.json version', /package\.json version/.test(publish));
+check(
+  'the changelog section is checked before the registry login',
+  publish.indexOf('release-files.sh notes "$pkg_version"') > 0 &&
+    publish.indexOf('release-files.sh notes "$pkg_version"') <
+      publish.indexOf('docker/login-action@'),
+);
 
 // 5. Every image build refreshes the OS package layer.
 const builds = (wf.match(/uses: docker\/build-push-action@/g) || []).length;

@@ -21,7 +21,7 @@ function stripLeadingCommentsAndWhitespace(sql: string): { text: string; leading
       i += 1;
       continue;
     }
-    if (ch === '-' && sql[i + 1] === '-' && (i + 2 >= n || /\s/.test(sql[i + 2]!))) {
+    if (ch === '-' && sql[i + 1] === '-' && endsDashes(sql[i + 2])) {
       const nl = sql.indexOf('\n', i + 2);
       i = nl === -1 ? n : nl + 1;
       continue;
@@ -113,7 +113,7 @@ export function splitStatementsWithOffsets(sql: string): ExtractedStatement[] {
       continue;
     }
 
-    if (ch === '-' && next === '-' && (i + 2 >= n || /\s/.test(sql[i + 2]!))) {
+    if (ch === '-' && next === '-' && endsDashes(sql[i + 2])) {
       inLineComment = true;
       i += 2;
       continue;
@@ -187,7 +187,9 @@ export function changesDatabase(results: StatementResult[]): boolean {
   return results.some((res) => {
     const text = stripAllCommentsAndLiterals(res.sql).trim();
     if (COMPOUND_RE.test(text)) return true;
-    return res.kind !== 'error' && !isReadOnlyStatement(res.sql) && !KEEPS_DATA_RE.test(text);
+    // ANALYZE runs the statement behind it.
+    const run = text.replace(/^ANALYZE\s+(?:FORMAT\s*=\s*\w+\s+)?(?=WITH\b|\()/i, '');
+    return res.kind !== 'error' && !isReadOnlyStatement(run) && !KEEPS_DATA_RE.test(text);
   });
 }
 
@@ -217,7 +219,7 @@ function stripAllCommentsAndLiterals(sql: string): string {
     const ch = sql[i]!;
     const next = i + 1 < n ? sql[i + 1] : '';
 
-    if (ch === '-' && next === '-' && (i + 2 >= n || /\s/.test(sql[i + 2]!))) {
+    if (ch === '-' && next === '-' && endsDashes(sql[i + 2])) {
       i += 2;
       while (i < n && sql[i] !== '\n') i += 1;
       out += ' ';
@@ -397,7 +399,7 @@ function splitScriptWithDelimiters(rawSql: string): string[] {
       }
     }
 
-    if (ch === '-' && next === '-' && (i + 2 >= n || /\s/.test(sql[i + 2]!))) {
+    if (ch === '-' && next === '-' && endsDashes(sql[i + 2])) {
       inLineComment = true;
       i += 2;
       continue;

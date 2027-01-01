@@ -13,6 +13,7 @@ import { dropFinishedColumns } from './db.js';
 import { ApiError, dbRestartingError, isDbRestartError } from './errors.js';
 import {
   checkDenylistDetail,
+  endsDashes,
   isConnectionLostError,
   onRawConnectionFailure,
   splitMariaDbStatements,
@@ -146,7 +147,7 @@ function stripLeadingComments(sql: string): string {
     const ch = sql[i]!;
     const next = i + 1 < n ? sql[i + 1] : '';
 
-    if (ch === '-' && next === '-' && (i + 2 >= n || /\s/.test(sql[i + 2]!))) {
+    if (ch === '-' && next === '-' && endsDashes(sql[i + 2])) {
       i += 2;
       while (i < n && sql[i] !== '\n') i += 1;
       continue;
@@ -336,7 +337,7 @@ const LITERAL_OR_COMMENT = [
   String.raw`'(?:[^'\\]|\\[^]|'')*(?:'|\\?$)`,
   String.raw`"(?:[^"\\]|\\[^]|"")*(?:"|\\?$)`,
   '`(?:[^`]|``)*(?:`|$)',
-  String.raw`(?:--(?=\s)|#)[^\n]*`,
+  String.raw`(?:--(?=[\x00-\x20\x7f])|#)[^\n]*`,
   String.raw`\/\*(?!M?!)(?:[^*]|\*(?!\/))*(?:\*\/|$)`,
 ].join('|');
 

@@ -4,6 +4,7 @@ import { splitQuery, mysqlSplitterOptions } from 'dbgate-query-splitter';
 interface RichSplitItem {
   text: string;
   trimStart: { position: number; line: number; column: number };
+  trimEnd: { position: number };
 }
 import type { Connection, FieldPacket, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import type {
@@ -40,6 +41,14 @@ function serverRuns(version: number, onlyMariaDb: boolean): boolean | undefined 
 }
 
 /**
+ * MariaDB reads -- as a comment only before a space, a control character or the end. \s would also
+ * accept U+00A0 and others, and then GET_LOCK behind 1--<U+00A0>a looked like a part of a comment.
+ */
+export function endsDashes(ch: string | undefined): boolean {
+  return ch === undefined || ch <= ' ' || ch === '\x7f';
+}
+
+/**
  * Strip SQL comments and string literals (replacing them with spaces) for safe denylist inspection.
  * With `ansiQuotes`, "x" is a name and not a string.
  */
@@ -64,7 +73,7 @@ export function stripCommentsAndLiterals(
     const next = i + 1 < n ? sql[i + 1] : '';
 
     // Single-line -- comment
-    if (ch === '-' && next === '-' && (i + 2 >= n || /\s/.test(sql[i + 2]!))) {
+    if (ch === '-' && next === '-' && endsDashes(sql[i + 2])) {
       flushUpTo(i);
       i += 2;
       while (i < n && sql[i] !== '\n') i += 1;
@@ -199,7 +208,7 @@ function stripLeadingNonConditionalComments(sql: string): {
     const ch = sql[i]!;
     const next = i + 1 < n ? sql[i + 1] : '';
 
-    if (ch === '-' && next === '-' && (i + 2 >= n || /\s/.test(sql[i + 2]!))) {
+    if (ch === '-' && next === '-' && endsDashes(sql[i + 2])) {
       i += 2;
       while (i < n && sql[i] !== '\n') i += 1;
       continue;
@@ -238,8 +247,12 @@ const DELIMITER_LINE_RE = /DELIMITER[ \t]+([^\n]+)/iy;
 /**
  * One pass over a script with the rules of dbgate-query-splitter, before the splitter gets it.
  * The splitter keeps an object for every piece, so there must not be more than the server can hold.
+ *
+ * It also does not know # comments, and takes the -- in 5--3 for one: it would run what stands behind
+ * a ; in a comment. So it gets the returned text, where # comments are blank and such a - is replaced. Every position
+ * in it is the same as in the original.
  */
-function checkScript(sql: string, maxStatements = Infinity): void {
+function checkScript(sql: string, maxStatements = Infinity): string {
   const n = sql.length;
   let delimiter = ';';
   let i = 0;
@@ -248,6 +261,18 @@ function checkScript(sql: string, maxStatements = Infinity): void {
   let hasToken = false;
   let hasComment = false;
   let dataOnLine = false;
+  let masked = '';
+  let pieces: string[] = [];
+  let copied = 0;
+  /** Joins often: a script of nothing but # would make millions of small strings. */
+  const mask = (end: number, replacement: string): void => {
+    pieces.push(sql.slice(copied, end), replacement);
+    copied = end + replacement.length;
+    if (pieces.length >= 10_000) {
+      masked += pieces.join('');
+      pieces = [];
+    }
+  };
 
   const endPiece = (): void => {
     if (hasToken) statements += 1;
@@ -273,6 +298,17 @@ function checkScript(sql: string, maxStatements = Infinity): void {
     } else if (ch === delimiter[0] && sql.startsWith(delimiter, i)) {
       endPiece();
       i += delimiter.length;
+    } else if (ch === '#') {
+      const newline = sql.indexOf('\n', i);
+      const close = newline === -1 ? n : newline;
+      mask(i, ' '.repeat(close - i));
+      i = close;
+      hasComment = true;
+    } else if (ch === '-' && sql[i + 1] === '-' && !endsDashes(sql[i + 2])) {
+      // Two minus signs, as in 5--3. For the splitter, every -- is a comment.
+      mask(i, '\x01');
+      i += 1;
+      hasToken = dataOnLine = true;
     } else if (ch === '\n') {
       dataOnLine = false;
       i += 1;
@@ -297,6 +333,7 @@ function checkScript(sql: string, maxStatements = Infinity): void {
     }
   }
   endPiece();
+  return masked + pieces.join('') + sql.slice(copied);
 }
 
 function checkDelimiter(delimiter: string): string {
@@ -318,15 +355,15 @@ export function splitMariaDbStatements(sql: string, maxStatements?: number): Spl
   // Strip UTF-8 BOM before splitting so dbgate-query-splitter does not treat it
   // as a data token on line 1 (which would break line-1 DELIMITER directives).
   const normalized = sql.charCodeAt(0) === 0xfeff ? sql.slice(1) : sql;
-  checkScript(normalized, maxStatements);
-  const items = splitQuery(normalized, {
+  const items = splitQuery(checkScript(normalized, maxStatements), {
     ...mysqlSplitterOptions,
     returnRichInfo: true,
   }) as RichSplitItem[];
 
   const result: SplitStatement[] = [];
   for (const item of items) {
-    const { sql: cleanedSql, skippedNewlines } = stripLeadingNonConditionalComments(item.text);
+    const text = normalized.slice(item.trimStart.position, item.trimEnd.position);
+    const { sql: cleanedSql, skippedNewlines } = stripLeadingNonConditionalComments(text);
     if (!cleanedSql) continue;
 
     // Skip pure-comment chunks

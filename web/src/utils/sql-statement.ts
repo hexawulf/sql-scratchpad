@@ -536,7 +536,7 @@ function isWithSelectStatement(cleaned: string): boolean {
     }
 
     // Main statement following the final CTE
-    const main = afterParen.replace(/^\(+\s*/, '');
+    const main = afterParen.replace(/^[(\s]+/, '');
     return /^(?:SELECT|TABLE|VALUES)\b/i.test(main);
   }
 

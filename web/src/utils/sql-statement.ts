@@ -548,7 +548,7 @@ function isReadOnlyStatement(stmt: string): boolean {
   if (!cleaned) return true;
 
   // Unwrap leading parentheses for e.g. `(SELECT 1) UNION (SELECT 2)`
-  const unwrapped = cleaned.replace(/^\(+\s*/, '');
+  const unwrapped = cleaned.replace(/^[(\s]+/, '');
   if (READ_ONLY_START_RE.test(unwrapped)) {
     return true;
   }

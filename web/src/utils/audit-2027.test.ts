@@ -24,7 +24,11 @@ describe('audit of 2027-01-01', () => {
   });
 
   it('Explain of a query does not count as a change of the database', () => {
-    for (const sql of ['WITH a AS (SELECT 1) SELECT * FROM a', '(SELECT 1) UNION (SELECT 2)']) {
+    for (const sql of [
+      'WITH a AS (SELECT 1) SELECT * FROM a',
+      '( (SELECT 1))',
+      '(SELECT 1) UNION (SELECT 2)',
+    ]) {
       const decision = classifyForExplain(sql);
       expect(decision.kind).toBe('analyze');
       expect(mayChangeDatabase((decision as { sql: string }).sql), sql).toBe(false);

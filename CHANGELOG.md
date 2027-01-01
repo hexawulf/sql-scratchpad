@@ -12,7 +12,7 @@ Security and dependency fixes from a full audit of the code since 1.0.0. Update 
 
 - **Comments with `#`:** the server ran a statement that stood behind a `;` inside a `#` comment, although the editor and the preview of a shared link showed it as a comment. Now it is a comment everywhere, also for Explain and in imported files. The same for `--` without a space, as in `5--3`: it is not a comment in MariaDB, and the server took it for one.
 - **Time limit:** a visitor could switch off the 5-second limit of a statement. Whatever still runs 30 seconds after the start of a run (75 seconds for an import) is now stopped.
-- **Large imports:** a file of a few MB with nothing but very short comments or strings could end the app. The checks of a script need much less memory now.
+- **Large imports:** a file of a few MB with unusual text could end the app. The checks of a script need much less memory now.
 - **Memory of a session:** one database session can use at most about 40 MB. Dumps with normal line lengths load as before. A very long `INSERT` gets an error that says how to split it.
 - **After a restart of the database**, Stop and a cancelled export no longer use the connection number from before the restart, which could belong to another visitor.
 - Explain refuses a script with a `DELIMITER` line. The dialog of a shared exercise says how many statements its starter SQL has. The editor marks more characters that are invisible or change the reading order.

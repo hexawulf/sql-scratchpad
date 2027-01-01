@@ -114,6 +114,8 @@ export interface PinnedSession {
   txOpen: boolean;
   /** The switches of the Session panel are set once, before the first batch of a visitor. */
   settingsApplied: boolean;
+  /** The connection ended. After a restart of the database, its thread id can belong to anybody. */
+  closed?: boolean;
   /** It took the place of a connection that the visitor did not end by a reset. */
   replaced: boolean;
 }
@@ -517,7 +519,7 @@ export class WorkspaceManager {
 
   private async killSessionThread(ws: WorkspaceEntry, sid: SessionId): Promise<void> {
     const session = ws.sessions[sid];
-    if (!session) return;
+    if (!session || session.closed) return;
     try {
       await this.adminPool.query(`KILL QUERY ${Math.trunc(session.threadId)}`);
     } catch (err) {
@@ -797,6 +799,8 @@ export class WorkspaceManager {
       settingsApplied: false,
       replaced: ws.hadSession[sessionId] ?? false,
     };
+    conn.on('error', () => (pinned.closed = true));
+    conn.on('end', () => (pinned.closed = true));
     ws.hadSession[sessionId] = true;
     ws.sessions[sessionId] = pinned;
     return pinned;

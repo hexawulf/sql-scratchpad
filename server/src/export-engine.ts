@@ -156,6 +156,8 @@ export class ExportEngine {
     const stats = { tables: 0, rows: 0, bytes: 0, complete: false };
     const startedAt = Date.now();
     let conn: Connection | undefined;
+    /** After a restart of the database, the thread id can belong to anybody. */
+    let lost = false;
     let finished: Promise<void> | undefined;
     const finish = (): Promise<void> => {
       finished ??= (async () => {
@@ -163,7 +165,9 @@ export class ExportEngine {
         stop.abort(new ExportStopped('the export was cancelled'));
         if (conn) {
           // A statement may still be running, and the workspace may be waiting to be dropped.
-          await this.adminPool.query(`KILL CONNECTION ${conn.threadId}`).catch(() => {});
+          if (!lost) {
+            await this.adminPool.query(`KILL CONNECTION ${conn.threadId}`).catch(() => {});
+          }
           conn.destroy();
         }
         this.active -= 1;
@@ -201,7 +205,8 @@ export class ExportEngine {
         ...VISITOR_CONNECTION,
       });
       // Without a listener, a lost connection between two statements would end the process.
-      conn.on('error', () => {});
+      conn.on('error', () => (lost = true));
+      conn.on('end', () => (lost = true));
       const isolation = 'SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ';
       await conn.query(isolation);
       await conn.query("SET time_zone = '+00:00', sql_mode = '', max_statement_time = 5");

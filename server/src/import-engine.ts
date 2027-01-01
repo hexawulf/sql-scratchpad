@@ -178,6 +178,10 @@ function stripLeadingComments(sql: string): string {
   return sql.slice(i).trim();
 }
 
+/** The header of a dump has about ten. */
+const MAX_ASSIGNMENTS = 100;
+
+/** Returns nothing if there are more than MAX_ASSIGNMENTS. */
 function splitTopLevelCommas(input: string): string[] {
   const parts: string[] = [];
   let start = 0;
@@ -208,6 +212,7 @@ function splitTopLevelCommas(input: string): string[] {
       depth = Math.max(0, depth - 1);
     } else if (ch === ',' && depth === 0) {
       parts.push(input.slice(start, i).trim());
+      if (parts.length > MAX_ASSIGNMENTS) return [];
       start = i + 1;
     }
   }
@@ -327,24 +332,56 @@ export function classifyImportSkip(sql: string): string | null {
   return null;
 }
 
+// A user has at most 128 characters, and a host 255.
 const QUOTED_OR_IDENT =
-  `(?:` + '`(?:[^`]|``)*`' + `|'(?:[^']|'')*'` + `|"(?:[^"]|"")*"` + `|[A-Za-z0-9_.%$-]+)`;
+  `(?:` +
+  '`(?:[^`]|``){0,256}`' +
+  `|'(?:[^']|''){0,256}'` +
+  `|"(?:[^"]|""){0,256}"` +
+  `|[A-Za-z0-9_.%$-]{1,256})`;
 
 const DEFINER_CLAUSE = `DEFINER\\s*=\\s*(?:CURRENT_USER(?:\\s*\\(\\s*\\))?|${QUOTED_OR_IDENT}\\s*@\\s*${QUOTED_OR_IDENT})\\s*`;
 
-// Strings, quoted names and plain comments. An open end runs to the end of the statement, so a
-// hostile one cannot make the search start over at every quote.
-const LITERAL_OR_COMMENT = [
-  String.raw`'(?:[^'\\]|\\[^]|'')*(?:'|\\?$)`,
-  String.raw`"(?:[^"\\]|\\[^]|"")*(?:"|\\?$)`,
-  '`(?:[^`]|``)*(?:`|$)',
-  String.raw`(?:--(?=[\x00-\x20\x7f])|#)[^\n]*`,
-  String.raw`\/\*(?!M?!)(?:[^*]|\*(?!\/))*(?:\*\/|$)`,
-].join('|');
+/** The end of the string, quoted name or plain comment that starts at `i`, or `i` if there is none. */
+function skipLiteralOrComment(sql: string, i: number): number {
+  const ch = sql[i]!;
+  const end = (at: number, length: number): number => (at === -1 ? sql.length : at + length);
+  if (ch === "'" || ch === '"' || ch === '`') {
+    let k = i + 1;
+    while (k < sql.length && sql[k] !== ch) k += ch !== '`' && sql[k] === '\\' ? 2 : 1;
+    return Math.min(k + 1, sql.length);
+  }
+  if (ch === '#' || (ch === '-' && sql[i + 1] === '-' && endsDashes(sql[i + 2]))) {
+    return end(sql.indexOf('\n', i), 0);
+  }
+  if (ch === '/' && sql[i + 1] === '*' && !/^M?!/.test(sql.slice(i + 2, i + 4))) {
+    return end(sql.indexOf('*/', i + 2), 2);
+  }
+  return i;
+}
 
+/** A loop and not one expression: that needs memory for every character of a long string. */
 function removeOutsideLiterals(sql: string, clause: string): string {
-  const search = new RegExp(`(${LITERAL_OR_COMMENT})|${clause}`, 'gi');
-  return sql.replace(search, (_match, literal?: string) => literal ?? '');
+  const search = new RegExp(clause, 'iy');
+  let out = '';
+  let copied = 0;
+  let i = 0;
+  while (i < sql.length) {
+    const next = skipLiteralOrComment(sql, i);
+    if (next > i) {
+      i = next;
+      continue;
+    }
+    search.lastIndex = i;
+    const match = /[ds/]/i.test(sql[i]!) ? search.exec(sql) : null;
+    if (match) {
+      out += sql.slice(copied, i);
+      i = copied = i + match[0].length;
+    } else {
+      i += 1;
+    }
+  }
+  return out + sql.slice(copied);
 }
 
 function isDefinerBearingCreate(sql: string): boolean {

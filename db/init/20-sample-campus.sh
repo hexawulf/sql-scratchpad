@@ -4,6 +4,7 @@ set -eu
 SEED_FILE="/opt/sql-scratchpad-seeds/sample-campus.sql"
 TARGET_DB="tpl_sample_campus"
 STAGE_DB="tpl_sample_campus_stage"
+OLD_DB="tpl_sample_campus_old"
 
 if [ ! -f "${SEED_FILE}" ]; then
   echo "ERROR: Seed file not found at ${SEED_FILE}" >&2
@@ -40,14 +41,20 @@ if [ "${ROWS}" != "5,12,20,1000,3465," ]; then
   exit 1
 fi
 
-# Swap into place atomically with a single multi-table RENAME TABLE statement.
+# One RENAME TABLE statement moves the old tables out and the new ones in, so a visitor who gets a
+# copy in this moment sees either all of the old tables or all of the new ones.
+OLD=$(printf '%s\n' \
+  "SELECT CONCAT('\`${TARGET_DB}\`.', TABLE_NAME, ' TO \`${OLD_DB}\`.', TABLE_NAME, ', ') FROM information_schema.TABLES WHERE TABLE_SCHEMA = '${TARGET_DB}' AND TABLE_NAME IN ('Departments', 'Lecturers', 'Courses', 'Students', 'Enrolments');" \
+  | run_sql -N | tr '\n' ' ')
 printf '%s\n' \
-  "DROP DATABASE IF EXISTS \`${TARGET_DB}\`;" \
-  "CREATE DATABASE \`${TARGET_DB}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;" \
+  "DROP DATABASE IF EXISTS \`${OLD_DB}\`;" \
+  "CREATE DATABASE \`${OLD_DB}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;" \
+  "CREATE DATABASE IF NOT EXISTS \`${TARGET_DB}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;" \
   "SET FOREIGN_KEY_CHECKS = 0;" \
-  "RENAME TABLE \`${STAGE_DB}\`.Departments TO \`${TARGET_DB}\`.Departments, \`${STAGE_DB}\`.Lecturers TO \`${TARGET_DB}\`.Lecturers, \`${STAGE_DB}\`.Courses TO \`${TARGET_DB}\`.Courses, \`${STAGE_DB}\`.Students TO \`${TARGET_DB}\`.Students, \`${STAGE_DB}\`.Enrolments TO \`${TARGET_DB}\`.Enrolments;" \
+  "RENAME TABLE ${OLD}\`${STAGE_DB}\`.Departments TO \`${TARGET_DB}\`.Departments, \`${STAGE_DB}\`.Lecturers TO \`${TARGET_DB}\`.Lecturers, \`${STAGE_DB}\`.Courses TO \`${TARGET_DB}\`.Courses, \`${STAGE_DB}\`.Students TO \`${TARGET_DB}\`.Students, \`${STAGE_DB}\`.Enrolments TO \`${TARGET_DB}\`.Enrolments;" \
   "SET FOREIGN_KEY_CHECKS = 1;" \
   "DROP DATABASE IF EXISTS \`${STAGE_DB}\`;" \
+  "DROP DATABASE IF EXISTS \`${OLD_DB}\`;" \
   | run_sql
 
 echo "${TARGET_DB} seeded from ${SEED_FILE}."

@@ -2,8 +2,8 @@
 
 SQL Scratchpad runs as two prebuilt multi-arch (`linux/amd64`, `linux/arm64`) Docker images published on Docker Hub — no local Node.js or build toolchain is required:
 
-- **`0xwulf/sql-scratchpad-db:1.2.0`** — MariaDB 11.4 LTS with conservative memory settings and the `sample-campus` and `sample-library` template databases.
-- **`0xwulf/sql-scratchpad:1.2.0`** — Node 24 Fastify API + prebuilt Vue 3 static SPA.
+- **`0xwulf/sql-scratchpad-db:1.2.1`** — MariaDB 11.4 LTS with conservative memory settings and the `sample-campus` and `sample-library` template databases.
+- **`0xwulf/sql-scratchpad:1.2.1`** — Node 24 Fastify API + prebuilt Vue 3 static SPA.
 
 ## Resource Requirements
 
@@ -48,7 +48,7 @@ SQL Scratchpad runs as two prebuilt multi-arch (`linux/amd64`, `linux/arm64`) Do
 
    ```bash
    curl -s http://127.0.0.1:5050/api/health
-   # Expected: {"status":"ok","db":"ok","version":"1.2.0"}
+   # Expected: {"status":"ok","db":"ok","version":"1.2.1"}
    ```
 
    Open `http://127.0.0.1:5050` in your browser.
@@ -112,10 +112,10 @@ docker compose -f deploy/docker-compose.build.yml up -d --build
 MariaDB runs `/docker-entrypoint-initdb.d/*.sh` only when initializing a brand-new data volume. After upgrading an existing deployment from `0.6.0` to a newer database image, seed `tpl_sample_campus` once in the running container:
 
 ```bash
-docker compose exec db sh /docker-entrypoint-initdb.d/20-sample-campus.sh
+docker compose -f deploy/docker-compose.yml exec -T db sh /docker-entrypoint-initdb.d/20-sample-campus.sh
 ```
 
-The script builds in a staging database, verifies row counts and zero triggers, and swaps the template into place atomically. It is safe to run again if interrupted. While `tpl_sample_campus` is missing, the app hides Campus from the dataset list and opens Library on first visit; it re-checks template availability at most once per minute so Campus appears without restarting the app.
+The script builds in a staging database, verifies row counts and zero triggers, and swaps the tables into place with one `RENAME TABLE` statement. It is safe to run again, also while visitors use the site. While `tpl_sample_campus` is missing, the app hides Campus from the dataset list and opens Library on first visit; it re-checks template availability at most once per minute so Campus appears without restarting the app.
 
 ## Placing Behind a Reverse Proxy
 
@@ -229,7 +229,7 @@ sql-scratchpad.example.com {
 The passwords in `db.env` are used only when the volume is created. To change the password of the app later, set it in the database, then in both env files, and restart the app:
 
 ```bash
-docker compose -f deploy/docker-compose.yml exec db sh -c 'mariadb -uroot -p"$MARIADB_ROOT_PASSWORD"'
+docker compose -f deploy/docker-compose.yml exec db sh -c 'MYSQL_PWD="$MARIADB_ROOT_PASSWORD" exec mariadb -uroot'
 # MariaDB> ALTER USER 'scratchpad_admin'@'%' IDENTIFIED BY '<new password>';
 docker compose -f deploy/docker-compose.yml up -d
 ```

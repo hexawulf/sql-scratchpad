@@ -3,11 +3,13 @@
 innodb_buffer_pool_size = 96M
 innodb_log_file_size    = 32M
 performance_schema      = OFF
-max_connections         = 150
+# 50 workspaces with 3 connections each, 10 for the app, and some for the operator
+max_connections         = 165
 table_open_cache        = 400
 tmp_table_size          = 16M
 max_heap_table_size     = 16M
 key_buffer_size         = 8M
+aria_pagecache_buffer_size = 32M
 
 # safety
 local_infile            = 0
@@ -26,6 +28,10 @@ maximum-read_rnd_buffer_size  = 1M
 maximum-tmp_table_size        = 16M
 maximum-tmp_memory_table_size = 16M
 maximum-max_heap_table_size   = 16M
+# One session gets an error before it can fill the container. A line of 1 MB from mysqldump needs about
+# 30 MB. A visitor can run four statements at a time, and four times this still fits.
+max_session_mem_used          = 40M
+maximum-max_session_mem_used  = 40M
 # Nothing limits the number of MEMORY tables, so every new table is InnoDB, whatever its ENGINE says.
 enforce_storage_engine        = InnoDB
 # Temporary InnoDB tables count for no workspace. The file shrinks only when the server starts.

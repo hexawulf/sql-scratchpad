@@ -80,7 +80,7 @@ jobs:
       - name: Unit and component tests
         run: |
           pnpm exec vitest run --project unit --project web --reporter=default --reporter=json --outputFile.json=test-results/unit.json
-          node scripts/assert-results.ts test-results/unit.json 329
+          node scripts/assert-results.ts test-results/unit.json 350
 
       - name: Provision admin user and seed MariaDB template
         env:
@@ -95,10 +95,11 @@ jobs:
             FLUSH PRIVILEGES;
             CREATE DATABASE IF NOT EXISTS tpl_sample_library CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
             CREATE DATABASE IF NOT EXISTS tpl_sample_campus CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
-            SET GLOBAL max_connections = 150;
+            SET GLOBAL max_connections = 165;
             SET GLOBAL max_allowed_packet = 4194304;
             SET GLOBAL local_infile = 0;
             SET GLOBAL max_recursive_iterations = 1000;
+            SET GLOBAL max_session_mem_used = 41943040;
           "
           mysql --protocol=TCP -h 127.0.0.1 -P 3307 -u root tpl_sample_library < seeds/sample-library.sql
           mysql --protocol=TCP -h 127.0.0.1 -P 3307 -u root tpl_sample_campus < seeds/sample-campus.sql
@@ -117,7 +118,7 @@ jobs:
           SQLSCRATCHPAD_ADMIN_PASSWORD: ci-admin-password
         run: |
           pnpm test:int --reporter=default --reporter=json --outputFile.json=test-results/int.json
-          node scripts/assert-results.ts test-results/int.json 119
+          node scripts/assert-results.ts test-results/int.json 122
 
   e2e:
     name: E2E Tests (Playwright Chromium)
@@ -174,10 +175,11 @@ jobs:
             FLUSH PRIVILEGES;
             CREATE DATABASE IF NOT EXISTS tpl_sample_library CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
             CREATE DATABASE IF NOT EXISTS tpl_sample_campus CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
-            SET GLOBAL max_connections = 150;
+            SET GLOBAL max_connections = 165;
             SET GLOBAL max_allowed_packet = 4194304;
             SET GLOBAL local_infile = 0;
             SET GLOBAL max_recursive_iterations = 1000;
+            SET GLOBAL max_session_mem_used = 41943040;
           "
           mysql --protocol=TCP -h 127.0.0.1 -P 3307 -u root tpl_sample_library < seeds/sample-library.sql
           mysql --protocol=TCP -h 127.0.0.1 -P 3307 -u root tpl_sample_campus < seeds/sample-campus.sql

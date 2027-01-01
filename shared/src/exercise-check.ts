@@ -58,7 +58,19 @@ async function sha256Short(text: string): Promise<string> {
   return bytesToBase64Url(new Uint8Array(digest, 0, 16));
 }
 
-function normalizeNumber(s: string): string {
+/** 1.5e-7 as 0.00000015: a DOUBLE and a DECIMAL with the same value look different as text. */
+function withoutExponent(s: string): string {
+  const [, sign, int, frac = '', exp] = /^(-?)(\d)(?:\.(\d+))?e([+-]?\d+)$/i.exec(s) ?? [];
+  if (int === undefined) return s;
+  const digits = int + frac;
+  const point = 1 + Number(exp);
+  if (point <= 0) return `${sign}0.${'0'.repeat(-point)}${digits}`;
+  if (point >= digits.length) return sign + digits + '0'.repeat(point - digits.length);
+  return `${sign}${digits.slice(0, point)}.${digits.slice(point)}`;
+}
+
+function normalizeNumber(text: string): string {
+  const s = withoutExponent(text);
   if (!PLAIN.test(s)) {
     const n = Number(s);
     return Number.isFinite(n) ? `n${String(Number(n.toPrecision(12)))}` : `s${s}`;

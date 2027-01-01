@@ -8,6 +8,7 @@ import {
   drawSelection,
   highlightActiveLine,
   highlightActiveLineGutter,
+  highlightSpecialChars,
   keymap,
   lineNumbers,
 } from '@codemirror/view';
@@ -34,7 +35,7 @@ import {
 } from '@codemirror/autocomplete';
 import { highlightSelectionMatches, searchKeymap } from '@codemirror/search';
 import type { SchemaTree } from '@sql-scratchpad/shared';
-import { extractStatementAtCursor } from '../utils/sql-statement';
+import { extractStatementAtCursor, HIDDEN_CHARS_RE } from '../utils/sql-statement';
 import { createLazyLoader, loadChunk } from '../utils/lazy-load';
 
 const props = defineProps<{
@@ -313,6 +314,7 @@ function createState(): EditorState {
       lineNumbers(),
       highlightActiveLineGutter(),
       highlightActiveLine(),
+      highlightSpecialChars({ addSpecialChars: HIDDEN_CHARS_RE }),
       history(),
       drawSelection(),
       bracketMatching(),

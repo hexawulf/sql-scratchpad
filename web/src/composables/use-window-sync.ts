@@ -42,13 +42,23 @@ export function useWindowSync(persisted: PersistedStateV1 | null, state: State, 
       history: historyEntries.value,
       historyClearedAt,
     };
-    const merged = mergeWindows(mine, stored, typedTabs.has(active) ? active : null, app.makeTabId);
+    const merged = mergeWindows(
+      mine,
+      stored,
+      typedTabs.has(active) ? active : null,
+      app.makeTabId,
+      typedTabs,
+    );
     const differs = (a: unknown, b: unknown): boolean => JSON.stringify(a) !== JSON.stringify(b);
     if (differs(merged.tabs, tabs.value)) tabs.value = merged.tabs;
     if (differs(merged.history, historyEntries.value)) historyEntries.value = merged.history;
     ({ closedTabs, historyClearedAt } = merged);
+    // The first tab has the text of the other window now. Only the copy has what was typed here.
+    for (const { from, to } of [...merged.copied, ...(merged.moved ? [merged.moved] : [])]) {
+      typedTabs.delete(from);
+      typedTabs.add(to);
+    }
     if (merged.moved) {
-      typedTabs.add(merged.moved.to);
       app.renameShownTab(merged.moved.to);
       activeTabId.value = merged.moved.to;
     } else if (!merged.tabs.some((t) => t.id === active)) {

@@ -10,6 +10,8 @@ const MAXC = 12;
 const MAX_BOX_W = 320;
 const COMPACT_THRESHOLD = 60;
 const MAX_TABLES = 200;
+/** Each line takes one lane in every layer it crosses. */
+const MAX_LANES = 10_000;
 
 export interface DiagramColumnRow {
   name: string;
@@ -130,18 +132,17 @@ export function buildDiagramLayout(tables: SchemaTable[]): DiagramLayout {
       relations: [],
     };
   }
-  if (tables.length > MAX_TABLES) {
-    return {
-      kind: 'too-large',
-      tableCount: tables.length,
-      compact: true,
-      width: 0,
-      height: 0,
-      boxes: [],
-      edges: [],
-      relations: [],
-    };
-  }
+  const tooLarge: DiagramLayout = {
+    kind: 'too-large',
+    tableCount: tables.length,
+    compact: true,
+    width: 0,
+    height: 0,
+    boxes: [],
+    edges: [],
+    relations: [],
+  };
+  if (tables.length > MAX_TABLES) return tooLarge;
 
   const compact = tables.length > COMPACT_THRESHOLD;
   const by = new Map<string, SchemaTable>(tables.map((t) => [t.name, t]));
@@ -187,6 +188,15 @@ export function buildDiagramLayout(tables: SchemaTable[]): DiagramLayout {
     return d;
   };
   for (const t of tables) depth(t.name);
+
+  let laneCount = 0;
+  for (const t of tables) {
+    for (const fk of t.foreignKeys) {
+      if (!by.has(fk.refTable)) continue;
+      laneCount += Math.max(1, Math.abs(layer.get(fk.refTable)! - layer.get(t.name)!) - 1);
+    }
+  }
+  if (laneCount > MAX_LANES) return tooLarge;
 
   const cols: string[][] = [];
   for (const t of tables) {
@@ -246,14 +256,15 @@ export function buildDiagramLayout(tables: SchemaTable[]): DiagramLayout {
   }
 
   // 4-sweep barycenter ordering using precomputed adjacency (O(T + E + D) per sweep).
+  const pos = new Map<string, number>();
+  const notePositions = (col: string[]): void => {
+    const denom = Math.max(1, col.length - 1);
+    for (let i = 0; i < col.length; i++) pos.set(col[i]!, i / denom);
+  };
+  cols.forEach(notePositions);
   for (let s = 0; s < 4; s++) {
     const order = s % 2 === 1 ? [...cols].reverse() : cols;
     for (const col of order) {
-      const pos = new Map<string, number>();
-      for (const c of cols) {
-        const denom = Math.max(1, c.length - 1);
-        for (let i = 0; i < c.length; i++) pos.set(c[i]!, i / denom);
-      }
       const weight = new Map<string, number>();
       for (const n of col) {
         const neighbors = adj.get(n);
@@ -266,6 +277,7 @@ export function buildDiagramLayout(tables: SchemaTable[]): DiagramLayout {
         }
       }
       col.sort((a, b) => weight.get(a)! - weight.get(b)! || a.localeCompare(b));
+      notePositions(col);
     }
   }
 

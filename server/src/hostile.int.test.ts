@@ -148,11 +148,11 @@ describe('SQL Scratchpad M8-lite hostile corpus & hardening integration (real Ma
     expect(users).toEqual([]);
   });
 
-  it('verifies DB max_connections=150, global workspace 503 message, and idle/absolute TTLs + idle session rollback', async () => {
+  it('verifies DB max_connections=165, global workspace 503 message, and idle/absolute TTLs + idle session rollback', async () => {
     const [rows] = await ctx.adminPool.query<RowDataPacket[]>(
       "SHOW VARIABLES LIKE 'max_connections'",
     );
-    expect(Number(rows[0]?.Value)).toBe(150);
+    expect(Number(rows[0]?.Value)).toBe(165);
 
     // Test global workspace cap 503 message on a tiny-cap app instance
     const tinyCfg = loadConfig({
@@ -1283,7 +1283,7 @@ describe('SQL Scratchpad M8-lite hostile corpus & hardening integration (real Ma
         ]);
     }
     const [[limit]] = await ctx.adminPool.query<RowDataPacket[]>('SELECT @@max_connections AS n');
-    expect(limit!.n).toBe(150);
+    expect(limit!.n).toBe(165);
     // Not on the list, but the rights of the user stop it.
     const other = await open(
       `CREATE VIEW v AS SELECT * FROM \`${bystander.database}\`.Books;\n-- Export complete\n`,
@@ -1324,7 +1324,7 @@ describe('SQL Scratchpad M8-lite hostile corpus & hardening integration (real Ma
       expect((await ask('GET', 'schema', theirs.wsId, id, theirs.wsId)).statusCode).toBe(200);
     }
     for (let i = 10; i < 400; i += 1) ctx.workspaceManager.pageSeen(theirs.wsId, page(i));
-    expect(pages().size).toBe(8);
+    expect(pages().size).toBe(64);
     expect(capturedLogs.join('')).not.toContain(page(1));
   });
 });

@@ -1,5 +1,18 @@
 import type { StatementResult } from '@sql-scratchpad/shared';
 
+/** As in MariaDB: -- is a comment only before a space, a control character or the end. */
+export function endsDashes(ch: string | undefined): boolean {
+  return ch === undefined || ch <= ' ' || ch === '\x7f';
+}
+
+/**
+ * Characters that are invisible or change the reading order, so that they cannot hide SQL.
+ * Emoji and several scripts need joiners and variation selectors, but not next to ASCII.
+ * A \r without \n looks like nothing, but the editor starts a line there.
+ */
+export const HIDDEN_CHARS_RE =
+  /(?![\t\n\p{Join_Control}\p{Variation_Selector}]|\r\n)[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\p{Zl}\p{Zp}\u2800]|(?<=[ -~])[\p{Join_Control}\p{Variation_Selector}]/gu;
+
 interface ExtractedStatement {
   sql: string;
   startLine: number;
@@ -21,7 +34,7 @@ function stripLeadingCommentsAndWhitespace(sql: string): { text: string; leading
       i += 1;
       continue;
     }
-    if (ch === '-' && sql[i + 1] === '-' && (i + 2 >= n || /\s/.test(sql[i + 2]!))) {
+    if (ch === '-' && sql[i + 1] === '-' && endsDashes(sql[i + 2])) {
       const nl = sql.indexOf('\n', i + 2);
       i = nl === -1 ? n : nl + 1;
       continue;
@@ -113,7 +126,7 @@ export function splitStatementsWithOffsets(sql: string): ExtractedStatement[] {
       continue;
     }
 
-    if (ch === '-' && next === '-' && (i + 2 >= n || /\s/.test(sql[i + 2]!))) {
+    if (ch === '-' && next === '-' && endsDashes(sql[i + 2])) {
       inLineComment = true;
       i += 2;
       continue;
@@ -187,7 +200,9 @@ export function changesDatabase(results: StatementResult[]): boolean {
   return results.some((res) => {
     const text = stripAllCommentsAndLiterals(res.sql).trim();
     if (COMPOUND_RE.test(text)) return true;
-    return res.kind !== 'error' && !isReadOnlyStatement(res.sql) && !KEEPS_DATA_RE.test(text);
+    // ANALYZE runs the statement behind it.
+    const run = text.replace(/^ANALYZE\s+(?:FORMAT\s*=\s*\w+\s+)?(?=WITH\b|\()/i, '');
+    return res.kind !== 'error' && !isReadOnlyStatement(run) && !KEEPS_DATA_RE.test(text);
   });
 }
 
@@ -217,7 +232,7 @@ function stripAllCommentsAndLiterals(sql: string): string {
     const ch = sql[i]!;
     const next = i + 1 < n ? sql[i + 1] : '';
 
-    if (ch === '-' && next === '-' && (i + 2 >= n || /\s/.test(sql[i + 2]!))) {
+    if (ch === '-' && next === '-' && endsDashes(sql[i + 2])) {
       i += 2;
       while (i < n && sql[i] !== '\n') i += 1;
       out += ' ';
@@ -397,7 +412,7 @@ function splitScriptWithDelimiters(rawSql: string): string[] {
       }
     }
 
-    if (ch === '-' && next === '-' && (i + 2 >= n || /\s/.test(sql[i + 2]!))) {
+    if (ch === '-' && next === '-' && endsDashes(sql[i + 2])) {
       inLineComment = true;
       i += 2;
       continue;
@@ -521,7 +536,7 @@ function isWithSelectStatement(cleaned: string): boolean {
     }
 
     // Main statement following the final CTE
-    const main = afterParen.replace(/^\(+\s*/, '');
+    const main = afterParen.replace(/^[(\s]+/, '');
     return /^(?:SELECT|TABLE|VALUES)\b/i.test(main);
   }
 
@@ -533,7 +548,7 @@ function isReadOnlyStatement(stmt: string): boolean {
   if (!cleaned) return true;
 
   // Unwrap leading parentheses for e.g. `(SELECT 1) UNION (SELECT 2)`
-  const unwrapped = cleaned.replace(/^\(+\s*/, '');
+  const unwrapped = cleaned.replace(/^[(\s]+/, '');
   if (READ_ONLY_START_RE.test(unwrapped)) {
     return true;
   }

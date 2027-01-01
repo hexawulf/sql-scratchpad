@@ -101,6 +101,8 @@ export function registerStaticSpa(
     }
 
     applySecurityHeaders(reply, { isApi: false, isHttps: req.protocol === 'https' });
+    // For every refusal below. A file sets its own.
+    void reply.header('Cache-Control', 'no-store');
 
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       return reply.code(404).send(formatApiError('NOT_FOUND', 'Route not found'));

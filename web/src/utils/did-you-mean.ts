@@ -1,3 +1,4 @@
+import { endsDashes } from './sql-statement';
 import type { SchemaTree } from '@sql-scratchpad/shared';
 
 export interface DidYouMeanSuggestion {
@@ -75,7 +76,7 @@ export function findIdentifierSpans(sql: string, target: string): IdentSpan[] {
     const next = i + 1 < n ? sql[i + 1]! : '';
 
     // -- comment
-    if (ch === '-' && next === '-' && (i + 2 >= n || /\s/.test(sql[i + 2]!))) {
+    if (ch === '-' && next === '-' && endsDashes(sql[i + 2])) {
       i += 2;
       while (i < n && sql[i] !== '\n') i += 1;
       continue;

@@ -8,7 +8,7 @@
 #   volume and repeats the query. Each time it compares the settings, users and rights of the
 #   database with scripts/compose-smoke-db.txt. Removes everything it started.
 # Usage: scripts/compose-smoke.sh <app image> <db image>   (SMOKE_PORT, default 5254)
-# Modified: 2026-12-27
+# Modified: 2027-01-01
 set -euo pipefail
 
 app_image="${1:?app image}" db_image="${2:?db image}" port="${SMOKE_PORT:-5254}"
@@ -51,8 +51,8 @@ SELECT CONCAT(User, '@', Host) FROM mysql.user WHERE User NOT IN ('mariadb.sys',
 SQL
   # A visitor must not get more memory by asking for it.
   compose exec -T db sh -c 'exec mariadb -uroot -p"$MARIADB_ROOT_PASSWORD" -N' >>"$dir/db.txt" <<'SQL'
-SET sort_buffer_size = 1 << 30, join_buffer_size = 1 << 30, read_buffer_size = 1 << 30, read_rnd_buffer_size = 1 << 30, tmp_table_size = 1 << 30, tmp_memory_table_size = 1 << 30, max_heap_table_size = 1 << 30;
-SELECT @@sort_buffer_size, @@join_buffer_size, @@read_buffer_size, @@read_rnd_buffer_size, @@tmp_table_size, @@tmp_memory_table_size, @@max_heap_table_size;
+SET sort_buffer_size = 1 << 30, join_buffer_size = 1 << 30, read_buffer_size = 1 << 30, read_rnd_buffer_size = 1 << 30, tmp_table_size = 1 << 30, tmp_memory_table_size = 1 << 30, max_heap_table_size = 1 << 30, max_session_mem_used = 1 << 40;
+SELECT @@sort_buffer_size, @@join_buffer_size, @@read_buffer_size, @@read_rnd_buffer_size, @@tmp_table_size, @@tmp_memory_table_size, @@max_heap_table_size, @@max_session_mem_used;
 SQL
   sed -E "s/ IDENTIFIED BY PASSWORD '[^']+'//" "$dir/db.txt" | diff - scripts/compose-smoke-db.txt
 }

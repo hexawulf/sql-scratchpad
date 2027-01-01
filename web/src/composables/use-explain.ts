@@ -17,7 +17,6 @@ interface ExplainDeps {
     opts: {
       lineOffset?: number;
       recordHistory?: boolean;
-      markDbChanged?: boolean;
       keepResultTab?: boolean;
     },
   ) => Promise<ExecResponse | null>;
@@ -70,7 +69,6 @@ export function useExplain(deps: ExplainDeps) {
       await deps.executeSql(decision.sql, {
         lineOffset: payload.startLine - 1,
         recordHistory: false,
-        markDbChanged: false,
       });
       return;
     }
@@ -103,7 +101,6 @@ export function useExplain(deps: ExplainDeps) {
     const response = await deps.executeSql(sql, {
       lineOffset: payload.startLine - 1 + queryLine,
       recordHistory: false,
-      markDbChanged: false,
       keepResultTab: true,
     });
 

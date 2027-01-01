@@ -617,4 +617,38 @@ describe('audit regressions against real MariaDB 11.4', () => {
       expect((await exec(ws.wsId, 'SHOW TABLES')).results[0]!.rows).toEqual([['fresh']]);
     });
   });
+
+  describe('audit of 2027-01-01', () => {
+    it('INJECTION-301: no statement outlives the wall-clock limit, whatever the session says', async () => {
+      const ws = await createWs();
+      const endless = `DELIMITER $
+CREATE PROCEDURE endless() BEGIN
+  DECLARE CONTINUE HANDLER FOR SQLEXCEPTION BEGIN END;
+  WHILE 1 DO SET @a = 1; END WHILE;
+END$`;
+      await exec(ws.wsId, endless);
+      for (const sql of [
+        'SET SESSION max_statement_time = 0; SELECT SLEEP(20); SELECT 1',
+        'SET STATEMENT max_statement_time = 0 FOR SELECT SLEEP(20); SELECT 1',
+        'SET SESSION max_statement_time = 0; CALL endless(); SELECT 1',
+      ]) {
+        const t0 = Date.now();
+        const { results } = await exec(ws.wsId, sql);
+        expect(Date.now() - t0, sql).toBeLessThan(6000);
+        // 1969: near the end of the time, the app sets max_statement_time again before a statement.
+        const { code, errno } = results.at(-1)!.error!;
+        expect(code === 'EXEC_TIMEOUT' || errno === 1969, sql).toBe(true);
+      }
+      // The session is still there and works.
+      const after = await exec(ws.wsId, 'SELECT 7');
+      expect([after.sessionReplaced, after.results[0]?.rows]).toEqual([undefined, [[7]]]);
+    }, 30_000);
+
+    it('LOGIC-202: a statement in a # comment does not run', async () => {
+      const ws = await createWs();
+      const sql = 'CREATE TABLE t (a INT); SELECT 1 # ; DROP TABLE t\n + 1; SELECT COUNT(*) FROM t';
+      const { results } = await exec(ws.wsId, sql);
+      expect(results.map((r) => r.rows?.[0]?.[0] ?? r.kind)).toEqual(['ok', 2, 0]);
+    });
+  });
 });

@@ -1,4 +1,4 @@
-import { editorLines } from './sql-statement';
+import { editorLines, HIDDEN_CHARS_RE } from './sql-statement';
 
 /** Chat programs cut longer links. */
 export const MAX_LINK_CHARS = 8000;
@@ -222,14 +222,6 @@ export async function readShareFragment(
     check: validCheck,
   };
 }
-
-/**
- * Characters that are invisible or change the reading order, so that they cannot hide SQL.
- * Emoji and several scripts need joiners and variation selectors, but not next to ASCII.
- * A \r without \n looks like nothing, but the editor starts a line there.
- */
-const HIDDEN_CHARS_RE =
-  /(?![\t\n\p{Join_Control}\p{Variation_Selector}]|\r\n)[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\p{Zl}\p{Zp}\u2800]|(?<=[ -~])[\p{Join_Control}\p{Variation_Selector}]/gu;
 
 export function showHiddenChars(text: string): string {
   return text.replace(

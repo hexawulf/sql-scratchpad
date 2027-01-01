@@ -2,7 +2,12 @@ import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { finished } from 'node:stream';
 import { fileURLToPath } from 'node:url';
-import Fastify, { LogController, type FastifyInstance, type FastifyRequest } from 'fastify';
+import Fastify, {
+  LogController,
+  type FastifyInstance,
+  type FastifyReply,
+  type FastifyRequest,
+} from 'fastify';
 import rateLimit from '@fastify/rate-limit';
 import type { Pool } from 'mysql2/promise';
 import type {
@@ -209,6 +214,13 @@ export async function buildApp(options: BuildAppOptions): Promise<AppContext> {
     connectionTimeout: CONNECTION_TIMEOUT_MS,
     keepAliveTimeout: 30_000,
     requestTimeout: Math.max(90_000, config.IMPORT_TIMEOUT_MS + 15_000),
+    // The router refuses a malformed URL before any hook, so this answer sets its own headers.
+    frameworkErrors: (err, req, reply: FastifyReply) => {
+      applySecurityHeaders(reply, { isApi: true, isHttps: req.protocol === 'https' });
+      void reply
+        .code(err.statusCode ?? 400)
+        .send(formatApiError('BAD_REQUEST', 'Malformed URL path'));
+    },
   });
   app.server.maxConnections = 256;
 

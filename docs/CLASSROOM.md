@@ -62,6 +62,8 @@ When students open the link, they see the task and expected columns, press **Ope
 - Row order when **Row order matters** is ticked.
 
 **Cannot check:**
+- Who wrote the query. The check is for practice, not for grades: a short result, such as one count, can be guessed from the data in the link, and `SELECT 42` passes if the answer is 42.
+- Ties. With **Row order matters**, two rows with the same sort value can come in either order, and a correct query can then be judged wrong. Add a column to `ORDER BY` that makes the order unique.
 - Nondeterministic queries (`RAND()`, `NOW()`, unordered `LIMIT` without deterministic `ORDER BY`).
 - Results truncated at 1,000 rows.
 - DDL or DML side effects (`CREATE TABLE`, `INSERT`, `UPDATE`, `DELETE`) — exercises check the output of a single `SELECT` / `WITH`.

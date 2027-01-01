@@ -1,3 +1,11 @@
+/**
+ * As in sql-statement.ts. An import of that file from this one, which loads later, would make one
+ * more file for the start of the page.
+ */
+function endsDashes(ch: string | undefined): boolean {
+  return ch === undefined || ch <= ' ' || ch === '\x7f';
+}
+
 export type ExplainDecision =
   | { kind: 'analyze'; sql: string; normalized: string }
   | { kind: 'explain'; sql: string; normalized: string }
@@ -10,9 +18,16 @@ export type ExplainDecision =
  * Splits SQL into top-level semicolon-delimited statements while ignoring strings,
  * backtick identifiers, and comments. Detects executable conditional comments anywhere.
  */
-function scanStatements(raw: string): { statements: string[]; hasConditionalComment: boolean } {
+function scanStatements(raw: string): {
+  statements: string[];
+  hasConditionalComment: boolean;
+  hasDelimiterLine: boolean;
+} {
   const statements: string[] = [];
   let hasConditionalComment = false;
+  let hasDelimiterLine = false;
+  /** Only blanks since the last line start: here the server reads a DELIMITER line. */
+  let atLineStart = true;
   let start = 0;
   let i = 0;
   const n = raw.length;
@@ -21,8 +36,11 @@ function scanStatements(raw: string): { statements: string[]; hasConditionalComm
     const ch = raw[i]!;
     const next = i + 1 < n ? raw[i + 1]! : '';
 
+    if (atLineStart && /^DELIMITER[ \t]/i.test(raw.slice(i, i + 10))) hasDelimiterLine = true;
+    atLineStart = ch === '\n' || (atLineStart && /\s|\uFEFF/.test(ch));
+
     // Single-line -- comment
-    if (ch === '-' && next === '-' && (i + 2 >= n || /\s/.test(raw[i + 2]!))) {
+    if (ch === '-' && next === '-' && endsDashes(raw[i + 2])) {
       i += 2;
       while (i < n && raw[i] !== '\n') i += 1;
       continue;
@@ -95,7 +113,7 @@ function scanStatements(raw: string): { statements: string[]; hasConditionalComm
 
   const tail = raw.slice(start);
   if (stripLeadingComments(tail).length > 0) statements.push(tail.trim());
-  return { statements, hasConditionalComment };
+  return { statements, hasConditionalComment, hasDelimiterLine };
 }
 
 /** Strips leading BOM, whitespace, and non-conditional comments (--, #, /* ... *\/). */
@@ -107,7 +125,7 @@ export function stripLeadingComments(raw: string): string {
     if (i >= n) break;
     const ch = raw[i]!;
     const next = i + 1 < n ? raw[i + 1]! : '';
-    if (ch === '-' && next === '-' && (i + 2 >= n || /\s/.test(raw[i + 2]!))) {
+    if (ch === '-' && next === '-' && endsDashes(raw[i + 2])) {
       i += 2;
       while (i < n && raw[i] !== '\n') i += 1;
       continue;
@@ -142,7 +160,7 @@ function keywordAfterWith(sql: string): string | null {
     while (i < n) {
       if (/\s/.test(sql[i]!)) {
         i += 1;
-      } else if (sql[i] === '-' && sql[i + 1] === '-' && (i + 2 >= n || /\s/.test(sql[i + 2]!))) {
+      } else if (sql[i] === '-' && sql[i + 1] === '-' && endsDashes(sql[i + 2])) {
         i += 2;
         while (i < n && sql[i] !== '\n') i += 1;
       } else if (sql[i] === '#') {
@@ -273,8 +291,8 @@ const NO_PLAN_RE = /^(?:CREATE|ALTER|DROP|TRUNCATE|RENAME)\s/i;
  * Decides how Explain should run a SQL fragment (and whether a query is a single
  * read-only SELECT/WITH for WP5b exercise links).
  */
-export function classifyForExplain(rawSql: string): ExplainDecision {
-  const { statements, hasConditionalComment } = scanStatements(rawSql);
+export function classifyForExplain(rawSql: string, afterAnalyze = false): ExplainDecision {
+  const { statements, hasConditionalComment, hasDelimiterLine } = scanStatements(rawSql);
   if (hasConditionalComment) {
     return { kind: 'refused', reason: 'Explain does not support conditional comments.' };
   }
@@ -284,7 +302,8 @@ export function classifyForExplain(rawSql: string): ExplainDecision {
   // The body of a procedure or trigger has its own semicolons.
   const start = stripLeadingComments(rawSql).replace(/^DELIMITER[ \t]+\S+\s*/i, '');
   if (ROUTINE_RE.test(start)) return { kind: 'describe', sql: start };
-  if (statements.length > 1) {
+  // After a DELIMITER line, the server finds statements that this scan does not see.
+  if (statements.length > 1 || hasDelimiterLine) {
     return { kind: 'refused', reason: 'Explain works on one statement at a time.' };
   }
 
@@ -313,14 +332,16 @@ export function classifyForExplain(rawSql: string): ExplainDecision {
     if (/^(?:(?:LOCAL|NO_WRITE_TO_BINLOG)\s+)?TABLE\b/i.test(rest)) {
       return { kind: 'passthrough', sql: cleaned };
     }
+    const runs: ExplainDecision = {
+      kind: 'refused',
+      reason: 'ANALYZE runs the statement. Remove ANALYZE to see the plan, or press Run.',
+    };
+    if (afterAnalyze) return runs;
     const format = /^FORMAT\s*=\s*\w+/i.exec(rest);
     if (format) rest = rest.slice(format[0].length);
-    return classifyForExplain(rest).kind === 'analyze'
+    return classifyForExplain(rest, true).kind === 'analyze'
       ? { kind: 'passthrough', sql: cleaned }
-      : {
-          kind: 'refused',
-          reason: 'ANALYZE runs the statement. Remove ANALYZE to see the plan, or press Run.',
-        };
+      : runs;
   }
   if (keyword === 'SELECT') {
     return { kind: 'analyze', sql: `ANALYZE FORMAT=JSON ${cleaned}`, normalized };

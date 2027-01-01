@@ -48,6 +48,12 @@ const expectedColumns = computed(() => props.query.check?.columns.join(', ') ?? 
           {{ query.check.rows }} {{ query.check.rows === 1 ? 'row' : 'rows' }}, columns
           {{ expectedColumns }}{{ query.check.ordered ? ' (order matters)' : '' }}
         </dd>
+        <template v-if="query.sql.trim().length > 0">
+          <dt>Starter SQL</dt>
+          <dd data-testid="shared-starter-count">
+            {{ statements }}. It runs only when you press Run.
+          </dd>
+        </template>
       </dl>
       <pre
         v-if="query.sql.trim().length > 0"

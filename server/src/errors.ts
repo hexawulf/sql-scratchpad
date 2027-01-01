@@ -32,10 +32,16 @@ export function isDbRestartError(err: unknown): boolean {
     code?: unknown;
     errno?: unknown;
     message?: unknown;
+    sqlState?: unknown;
     cause?: unknown;
     errors?: unknown;
   };
   if (typeof e.errno === 'number' && e.errno === 1317) return false;
+  // An answer of the server: a visitor can choose its text with a table name, and its number, from
+  // which the driver makes the code, with SIGNAL.
+  if (typeof e.sqlState === 'string' && e.sqlState !== '') {
+    return e.sqlState === '08S01' && e.errno === 1053;
+  }
   if (typeof e.code === 'string' && DB_RESTART_CODES.has(e.code)) return true;
   if (typeof e.errno === 'number' && DB_RESTART_ERRNOS.has(e.errno)) return true;
   if (

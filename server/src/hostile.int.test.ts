@@ -1324,7 +1324,7 @@ describe('SQL Scratchpad M8-lite hostile corpus & hardening integration (real Ma
       expect((await ask('GET', 'schema', theirs.wsId, id, theirs.wsId)).statusCode).toBe(200);
     }
     for (let i = 10; i < 400; i += 1) ctx.workspaceManager.pageSeen(theirs.wsId, page(i));
-    expect(pages().size).toBe(8);
+    expect(pages().size).toBe(64);
     expect(capturedLogs.join('')).not.toContain(page(1));
   });
 });

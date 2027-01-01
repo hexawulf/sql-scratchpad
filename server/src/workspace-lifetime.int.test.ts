@@ -195,21 +195,28 @@ describe('workspace lifetime across reloads and tabs (real MariaDB 11.4)', () =>
     expect(ctx.workspaceManager.getWorkspace(ws.wsId).openPages.size).toBe(1);
   });
 
-  it('keeps at most 8 page ids and ignores malformed ones', async () => {
+  it('keeps at most 64 page ids and ignores malformed ones', async () => {
     const { ws } = await create(page(1));
-    for (let i = 2; i <= 12; i += 1) await schema(ws, page(i));
+    for (let i = 2; i <= 68; i += 1) await schema(ws, page(i));
     for (const bad of ['x', 'g'.repeat(32), 'a'.repeat(33), '../'.repeat(10)])
       await schema(ws, bad);
     const pages = [...ctx.workspaceManager.getWorkspace(ws.wsId).openPages];
-    expect(pages).toEqual([5, 6, 7, 8, 9, 10, 11, 12].map(page));
+    expect(pages).toEqual(Array.from({ length: 64 }, (_, i) => page(i + 5)));
   });
 
   it('with more pages than it can count, the workspace keeps its normal lifetime', async () => {
     const { ws } = await create(page(1));
-    for (let i = 2; i <= 9; i += 1) await schema(ws, page(i));
-    for (let i = 2; i <= 9; i += 1) await leave(ws, page(i));
+    for (let i = 2; i <= 65; i += 1) await schema(ws, page(i));
+    for (let i = 2; i <= 65; i += 1) await leave(ws, page(i));
     await sleep(GRACE_MS + 200);
     expect((await schema(ws, page(1))).status, 'page 1 was open all the time').toBe(200);
+  });
+
+  it('LOGIC-204: twenty tabs that were all closed do not keep the place', async () => {
+    const { ws } = await create(page(1));
+    for (let i = 2; i <= 20; i += 1) await schema(ws, page(i));
+    for (let i = 1; i <= 20; i += 1) await leave(ws, page(i));
+    expect(ctx.workspaceManager.getWorkspace(ws.wsId).leftAt).not.toBeNull();
   });
 
   it('visitor number 41 gets the slot of the workspace that was left first, never one in use', async () => {

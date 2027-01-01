@@ -102,7 +102,7 @@ export function topoSortTables(
 
 /** The client makes a random page id per page load: 32 hex digits. */
 const PAGE_ID_RE = /^[0-9a-f]{32}$/;
-const MAX_OPEN_PAGES = 8;
+const MAX_OPEN_PAGES = 64;
 
 export interface PinnedSession {
   id: SessionId;

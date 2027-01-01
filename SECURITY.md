@@ -42,3 +42,7 @@ SQL Scratchpad executes **arbitrary user-supplied SQL** on a real MariaDB 11.4 s
 ## Security Test Results
 
 Automated hostile-SQL and abuse-resistance tests run in CI against real MariaDB 11.4. See [docs/SECURITY-TESTS.md](docs/SECURITY-TESTS.md) for the full corpus and verification results.
+
+## Audits
+
+The latest audit is [docs/security/SECURITY_AUDIT_2027-01-01.md](docs/security/SECURITY_AUDIT_2027-01-01.md).
